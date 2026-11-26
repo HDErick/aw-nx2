@@ -42,8 +42,8 @@ captures/
 *.mp4
 *.jpg
 !docs/**/*.jpg
-tools/ref/*.png
-!tools/ref/hbmenu_*.png
+switch/dev/ref/*.png
+!switch/dev/ref/hbmenu_*.png
 __pycache__/
 *.pyc
 .vscode/
