@@ -27,6 +27,12 @@ namespace horizon
     void ScreenSize(uint32_t& width, uint32_t& height);
     bool Docked();
 
+    // The CPU, GPU and memory clocks the game wants (MW2_CPU_MHZ, MW2_GPU_MHZ,
+    // MW2_EMC_MHZ; MW2_CLOCKS=0 leaves the system's), after the switches are
+    // read; and the system's own again, on every way out.
+    void SetClocks();
+    void RestoreClocks();
+
     // The console's IPv4 address and netmask, host byte order. False offline.
     bool NetworkAddress(uint32_t& address, uint32_t& netmask);
 

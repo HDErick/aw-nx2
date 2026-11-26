@@ -1,6 +1,7 @@
 // crash.h for Horizon: the CPU exceptions exception_entry.S hands over, the
 // thread registry the report reads, and the watchdog.
 #include "../crash.h"
+#include "horizon.h"
 #include "../diagnostics.h"
 #include "../guest_memory.h"
 #include "../kernel/kernel.h"
@@ -253,6 +254,7 @@ extern "C" void aw_nx_report_exit(const char* how, int code)
     }
     std::fflush(stderr);
     if (g_report) { std::fclose(g_report); g_report = nullptr; }
+    horizon::RestoreClocks();
 }
 
 // libnx's own fatal path: a service it could not start, a heap it could not get.
