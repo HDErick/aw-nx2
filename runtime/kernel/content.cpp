@@ -195,6 +195,19 @@ namespace
         found.push_back({ name, volume });
     }
 
+    // fs::absolute, except that Horizon's paths begin with their device
+    // ("sdmc:/aw-nx/game"), which std::filesystem takes for a relative path
+    // and would put the current folder in front of.
+    fs::path Absolute(const fs::path& path)
+    {
+#if defined(MW2_SWITCH)
+        const std::string text = path.generic_string();
+        const size_t colon = text.find(':');
+        if (colon != std::string::npos && colon < text.find('/')) return path;
+#endif
+        return fs::absolute(path);
+    }
+
     // Every package of this title's downloadable content under `folder`, which
     // may be the console's own tree (Content\0000000000000000\<title>\00000002)
     // copied whole, or the packages alone; and its title update's package.
@@ -272,9 +285,9 @@ namespace
                     at = end + 1;
                 }
             }
-            FindDownloaded(fs::absolute(gameRoot ? *gameRoot : GameRoot()).parent_path() / "dlc", found);
+            FindDownloaded(Absolute(gameRoot ? *gameRoot : GameRoot()).parent_path() / "dlc", found);
             if (const auto& disc = Disc(); disc && !disc->Path().empty())
-                FindDownloaded(fs::absolute(disc->Path()).parent_path() / "dlc", found);
+                FindDownloaded(Absolute(disc->Path()).parent_path() / "dlc", found);
             if (const char* image = env::Text("MW2_INSTALL_DISC_IMAGE")) FindInImage(image, found);
             return found;
         }();

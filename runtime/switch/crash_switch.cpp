@@ -3,6 +3,9 @@
 #include "../crash.h"
 #include "horizon.h"
 #include "../diagnostics.h"
+#include "../gpu/gpu.h"
+#include "../gpu/internal.h"
+#include "../hang_marks.h"
 #include "../guest_memory.h"
 #include "../kernel/kernel.h"
 #include "../log.h"
@@ -14,19 +17,26 @@
 
 #include <malloc.h>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
+#include <vector>
 
 extern "C" char _start[];
 extern "C" char __start__[];
 extern "C" char __end__[];
+extern "C" char __rodata_start[];
 
 // gpu/vulkan/presenter.h, without the Vulkan headers beside <switch.h>.
 namespace vk { uint64_t PresentedFrames(); }
@@ -36,6 +46,34 @@ namespace
     std::mutex g_threadsLock;
     std::deque<std::string> g_names;
     thread_local const char* t_name = nullptr;
+    struct Registered { const char* name; Handle handle; };
+    std::deque<Registered> g_handles;
+
+    // Each registered thread's share of one core over `ms`: a thread stuck in
+    // a wait reads 0%, one going round a loop reads near 100%.
+    void ReportThreadTimes(unsigned ms)
+    {
+        std::vector<Registered> threads;
+        {
+            std::lock_guard g(g_threadsLock);
+            threads.assign(g_handles.begin(), g_handles.end());
+        }
+        std::vector<u64> before(threads.size(), ~0ull);
+        for (size_t i = 0; i < threads.size(); i++)
+            if (R_FAILED(svcGetInfo(&before[i], InfoType_ThreadTickCount, threads[i].handle, ~0ull)))
+                before[i] = ~0ull;
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        const double ticks = double(armGetSystemTickFreq()) * ms / 1000.0;
+        for (size_t i = 0; i < threads.size(); i++)
+        {
+            u64 after = 0;
+            if (before[i] == ~0ull ||
+                R_FAILED(svcGetInfo(&after, InfoType_ThreadTickCount, threads[i].handle, ~0ull)))
+                continue;
+            std::fprintf(stderr, "%s[w] cpu: %-28s %5.1f%%\n", mw2log::Stamp(), threads[i].name,
+                         double(after - before[i]) * 100.0 / ticks);
+        }
+    }
 
     // The report goes to the log, which is stderr when MW2_LOG_FILE is set, and
     // to a file of its own beside it either way: without a log there is no
@@ -103,6 +141,190 @@ namespace
             Line("[E]   #%02d %016lx  aw+%lx\n", depth, (unsigned long)address, (unsigned long)offset);
         else
             Line("[E]   #%02d %016lx\n", depth, (unsigned long)address);
+    }
+
+    // Every registered thread's registers, each paused only for as long as it
+    // takes to copy them -- a thread paused while it holds stderr's lock
+    // would hang the printing -- and then the frame-pointer chains, printed
+    // once all of them run again. For `addr2line -e aw.elf`.
+    void DumpThreadStacks()
+    {
+        std::vector<Registered> threads;
+        {
+            std::lock_guard g(g_threadsLock);
+            threads.assign(g_handles.begin(), g_handles.end());
+        }
+        if (const volatile uint32_t* word = hang::g_poolLock.load())
+            Line("%s[E] texture readers' mutex word %08x\n", mw2log::Stamp(), unsigned(*word));
+        for (const Registered& t : threads)
+        {
+            s32 priority = -1, ideal = -9;
+            u64 mask = 0;
+            svcGetThreadPriority(&priority, t.handle);
+            svcGetThreadCoreMask(&ideal, &mask, t.handle);
+            Line("%s[E] thread \"%s\": handle %08x priority %d ideal core %d mask %llx\n", mw2log::Stamp(),
+                 t.name, unsigned(t.handle), int(priority), int(ideal), (unsigned long long)mask);
+        }
+        std::vector<ThreadContext> contexts(threads.size());
+        std::vector<bool> got(threads.size(), false);
+        for (size_t i = 0; i < threads.size(); i++)
+        {
+            if (threads[i].handle == threadGetCurHandle()) continue;
+            if (R_FAILED(svcSetThreadActivity(threads[i].handle, ThreadActivity_Paused))) continue;
+            got[i] = R_SUCCEEDED(svcGetThreadContext3(&contexts[i], threads[i].handle));
+            svcSetThreadActivity(threads[i].handle, ThreadActivity_Runnable);
+        }
+        for (size_t i = 0; i < threads.size(); i++)
+        {
+            if (!got[i]) continue;
+            const ThreadContext& c = contexts[i];
+            Line("%s[E] ---- stack of \"%s\": pc %016lx (aw+%lx) lr %016lx (aw+%lx) sp %016lx\n",
+                 mw2log::Stamp(), threads[i].name, (unsigned long)c.pc.x, (unsigned long)Program(c.pc.x),
+                 (unsigned long)c.lr, (unsigned long)Program(c.lr), (unsigned long)c.sp);
+            uintptr_t fp = c.fp;
+            for (int depth = 0; depth < 24 && Readable(fp); depth++)
+            {
+                const auto* record = reinterpret_cast<const uintptr_t*>(fp);
+                if (!record[1]) break;
+                Frame(depth, record[1]);
+                if (record[0] <= fp) break;
+                fp = record[0];
+            }
+        }
+        std::fflush(stderr);
+    }
+
+    // MW2_PROFILE=<ms>: every registered thread's pc that often, each thread
+    // paused only while its registers are copied. One in a system call shows
+    // the instruction after its svc, which says what it waits in; the two
+    // frames above, from the frame-pointer chain, say who asked. The counts go
+    // to sdmc:/aw-nx/profile.txt with each MW2_REPORT_EVERY report, as
+    // program offsets for `addr2line -e aw.elf`. A thread resumed goes to the
+    // back of its priority's queue, a time slice Horizon would not otherwise
+    // give: the frame rate under the profiler is not quite the one without.
+    //
+    // Mesa is built without frame pointers, so the frame records skip its
+    // callers: `at` holds kFrames of them and then up to kScanned return
+    // addresses found on the stack itself (words just past a BL or BLR in the
+    // program's code), which reach past Mesa to the runtime that called it.
+    constexpr int kFrames = 4, kScanned = 16;
+    struct Sample
+    {
+        uint64_t pc, lr;
+        std::array<uint64_t, kFrames + kScanned> at;
+        uint32_t svc;   // ~0u: running
+        const char* mark;   // the consumer's or the recorder's hang mark, for those two
+        bool operator<(const Sample& o) const
+        {
+            return std::tie(pc, lr, at, svc, mark) < std::tie(o.pc, o.lr, o.at, o.svc, o.mark);
+        }
+    };
+
+    bool ReturnAddress(uintptr_t word)
+    {
+        const auto start = reinterpret_cast<uintptr_t>(_start);
+        const auto end = reinterpret_cast<uintptr_t>(__rodata_start);
+        if ((word & 3) || word < start + 4 || word >= end) return false;
+        const uint32_t insn = *reinterpret_cast<const uint32_t*>(word - 4);
+        return (insn & 0xFC000000u) == 0x94000000u || (insn & 0xFFFFFC1Fu) == 0xD63F0000u;
+    }
+    struct Profiled { const char* name; std::map<Sample, uint32_t> samples; uint32_t total = 0; };
+    std::mutex g_profileLock;
+    std::map<Handle, Profiled> g_profile;
+
+    void Profile(unsigned ms)
+    {
+        svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2A);
+        const Handle self = threadGetCurHandle();
+        std::vector<Registered> threads;
+        std::vector<std::pair<size_t, Sample>> taken;
+        for (;;)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+            {
+                std::lock_guard g(g_threadsLock);
+                threads.assign(g_handles.begin(), g_handles.end());
+            }
+            taken.clear();
+            for (size_t i = 0; i < threads.size(); i++)
+            {
+                if (threads[i].handle == self) continue;
+                if (R_FAILED(svcSetThreadActivity(threads[i].handle, ThreadActivity_Paused))) continue;
+                ThreadContext c{};
+                const bool got = R_SUCCEEDED(svcGetThreadContext3(&c, threads[i].handle));
+                Sample s{ Program(c.pc.x), Program(c.lr), {}, ~0u, nullptr };
+                const char* name = threads[i].name;
+                if (name && !std::strcmp(name, "gpu ring consumer")) s.mark = hang::g_at[hang::kConsumer].load();
+                else if (name && !std::strcmp(name, "recorder")) s.mark = hang::g_at[hang::kRecorder].load();
+                if (got)
+                {
+                    // Nothing that could take a lock while the thread is paused:
+                    // its code and its own stack, as far as the mapping goes.
+                    if (s.pc >= 4)
+                    {
+                        const uint32_t insn = *reinterpret_cast<const uint32_t*>(c.pc.x - 4);
+                        if ((insn & 0xFFE0001Fu) == 0xD4000001u) s.svc = (insn >> 5) & 0xFFFF;
+                    }
+                    uintptr_t fp = c.fp;
+                    for (int depth = 0; depth < kFrames && Readable(fp); depth++)
+                    {
+                        const auto* record = reinterpret_cast<const uintptr_t*>(fp);
+                        s.at[depth] = Program(record[1]);
+                        if (record[0] <= fp) break;
+                        fp = record[0];
+                    }
+                    MemoryInfo stack{};
+                    u32 page = 0;
+                    if (!(c.sp & 7) && R_SUCCEEDED(svcQueryMemory(&stack, &page, c.sp)) && (stack.perm & Perm_R))
+                    {
+                        const uintptr_t end = std::min<uintptr_t>(stack.addr + stack.size, c.sp + 8192);
+                        int found = 0;
+                        for (uintptr_t at = c.sp; at + 8 <= end && found < kScanned; at += 8)
+                        {
+                            const uintptr_t word = *reinterpret_cast<const uintptr_t*>(at);
+                            if (ReturnAddress(word)) s.at[kFrames + found++] = Program(word);
+                        }
+                    }
+                }
+                svcSetThreadActivity(threads[i].handle, ThreadActivity_Runnable);
+                if (got) taken.push_back({ i, s });
+            }
+            std::lock_guard g(g_profileLock);
+            for (const auto& [i, s] : taken)
+            {
+                Profiled& p = g_profile[threads[i].handle];
+                p.name = threads[i].name;
+                p.samples[s]++;
+                p.total++;
+            }
+        }
+    }
+
+    // The samples since the last report, appended, and then forgotten.
+    void WriteProfile()
+    {
+        std::map<Handle, Profiled> profile;
+        {
+            std::lock_guard g(g_profileLock);
+            profile.swap(g_profile);
+        }
+        if (profile.empty()) return;
+        FILE* out = std::fopen("sdmc:/aw-nx/profile.txt", "a");
+        if (!out) return;
+        std::fprintf(out, "== %s\n", mw2log::Stamp());
+        for (const auto& [handle, p] : profile)
+        {
+            std::fprintf(out, "T %08x %u %s\n", unsigned(handle), p.total, p.name);
+            for (const auto& [s, n] : p.samples)
+            {
+                std::fprintf(out, "%u %d %lx %lx", n, s.svc == ~0u ? -1 : int(s.svc), (unsigned long)s.pc,
+                             (unsigned long)s.lr);
+                for (uint64_t a : s.at) std::fprintf(out, " %lx", (unsigned long)a);
+                if (s.mark) std::fprintf(out, " |%s", s.mark);
+                std::fputc('\n', out);
+            }
+        }
+        std::fclose(out);
     }
 
     void Report(uint32_t type, const ThreadExceptionFrameA64& frame, const uint64_t* saved)
@@ -179,22 +401,91 @@ void crash::Install()
         LOGI("watchdog armed for %u seconds", seconds);
         std::thread(Watchdog, seconds).detach();
     }
+    if (const unsigned ms = unsigned(diag::Number("MW2_PROFILE")))
+    {
+        LOGI("profiling every registered thread every %u ms into sdmc:/aw-nx/profile.txt", ms);
+        std::thread(Profile, ms).detach();
+    }
     // MW2_HEARTBEAT=<ms>: a line that often, so a process that vanishes
     // without a word can at least be timed against what it was doing.
     if (const unsigned ms = unsigned(diag::Number("MW2_HEARTBEAT")))
     {
-        std::thread([ms] {
-            uint64_t lastPresented = 0;
+        // MW2_REPORT_EVERY=<s>: the GPU's counters and each thread's share of
+        // a core that often, for where a slow scene's time goes.
+        const unsigned every = unsigned(diag::Number("MW2_REPORT_EVERY"));
+        std::thread([ms, every] {
+            uint64_t lastPresented = 0, lastSwapped = 0;
+            unsigned stalled = 0;
+            bool reported = false;
+            auto lastReport = std::chrono::steady_clock::now();
             for (unsigned beat = 1;; beat++)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+                if (every && std::chrono::steady_clock::now() - lastReport >= std::chrono::seconds(every))
+                {
+                    lastReport = std::chrono::steady_clock::now();
+                    gpu::Report();
+                    ReportThreadTimes(1000);
+                    WriteProfile();
+                }
                 u64 used = 0;
                 svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
                 const uint64_t presented = vk::PresentedFrames();
-                LOGI("heartbeat %u: %.1f fps, %llu MB in use, last step %s", beat,
-                     double(presented - lastPresented) * 1000.0 / ms, (unsigned long long)(used >> 20),
-                     crash::LastStep());
+                const uint64_t swapped = gpu::FrameCount();
+                // Past the log's repeat counting: every beat is wanted, as a
+                // frame rate over the run.
+                std::fprintf(stderr, "%s[i] heartbeat %u: %.1f fps, %.1f swaps/s, %llu MB in use, last step %s\n",
+                             mw2log::Stamp(), beat, double(presented - lastPresented) * 1000.0 / ms,
+                             double(swapped - lastSwapped) * 1000.0 / ms, (unsigned long long)(used >> 20),
+                             crash::LastStep());
+                // Frames that stop for three beats, once they have begun: what
+                // every guest thread waits on and where the GPU's ring is.
+                stalled = (presented == lastPresented && presented) ? stalled + 1 : 0;
+                if (stalled >= 3 && stalled % 5 == 3)
+                {
+                    const auto batch = gpu::detail::CurrentBatchStatus();
+                    const auto op = gpu::detail::CurrentOpcodeStatus();
+                    const char* stage = gpu::detail::CurrentDrawStage();
+                    std::fprintf(stderr, "%s[w] heartbeat: no frame for %u ms; ring batch %s for %llu ms"
+                                 " (read %u, write %u, %u available), opcode %s depth %u, work %llu,"
+                                 " draw stage %s, vs %016llX ps %016llX; consumer at \"%s\", recorder at \"%s\"\n",
+                                 mw2log::Stamp(), stalled * ms, batch.inBatch ? "running" : "idle",
+                                 (unsigned long long)batch.elapsedMs, batch.readIndex, batch.wptr,
+                                 batch.available, op.name ? op.name : "?", op.depth,
+                                 (unsigned long long)op.batchWork, stage ? stage : "none",
+                                 (unsigned long long)op.lastVertexHash, (unsigned long long)op.lastPixelHash,
+                                 hang::Where(hang::kConsumer), hang::Where(hang::kRecorder));
+                    {
+                        hang::Pool& pool = hang::g_pool;
+                        std::string slots;
+                        const uint32_t used = std::min<uint32_t>(pool.slots.load(), hang::kPoolSlots);
+                        for (uint32_t i = 0; i < used; i++)
+                        {
+                            const char* at = pool.at[i].load(std::memory_order_relaxed);
+                            char one[96];
+                            std::snprintf(one, sizeof one, " [%u: %u/%u %s]", i, pool.taken[i].load(),
+                                          pool.done[i].load(), at ? at : "-");
+                            slots += one;
+                        }
+                        std::fprintf(stderr, "%s[w] heartbeat: readers batch %u count %u next %u finished %u;%s;"
+                                     " touches %llu last %08X now %08X, commits %llu now %08X\n",
+                                     mw2log::Stamp(), pool.batches.load(), pool.count.load(), pool.next.load(),
+                                     pool.finished.load(), slots.c_str(),
+                                     (unsigned long long)hang::g_touches.load(), hang::g_lastTouch.load(),
+                                     hang::g_touching.load(), (unsigned long long)hang::g_commits.load(),
+                                     hang::g_committing.load());
+                    }
+                    if (!reported)
+                    {
+                        reported = true;
+                        kernel::ReportWaits();
+                        gpu::Report();
+                        ReportThreadTimes(1000);
+                        DumpThreadStacks();
+                    }
+                }
                 lastPresented = presented;
+                lastSwapped = swapped;
             }
         }).detach();
     }
@@ -211,6 +502,7 @@ void crash::RegisterThread(const char* name)
     report::ThreadStarted(name);
     std::lock_guard g(g_threadsLock);
     t_name = g_names.emplace_back(name).c_str();
+    g_handles.push_back({ t_name, threadGetCurHandle() });
 }
 
 const char* crash::CurrentThreadName() { return t_name; }

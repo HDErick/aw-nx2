@@ -28,4 +28,7 @@ namespace vk::gpu_time
     void Collect();
     // All the time collected so far, in nanoseconds; 0 when it is not kept.
     uint64_t Busy();
+    // A timestamp tick in nanoseconds: the device's timestampPeriod, except
+    // where the driver has it wrong (NVK on the Switch, gpu_time.cpp).
+    double NanosecondsPerTick(const VkPhysicalDeviceLimits& limits);
 }

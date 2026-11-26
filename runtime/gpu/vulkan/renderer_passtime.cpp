@@ -7,6 +7,7 @@
 // split is close to what each costs. Uploads and copies between passes go to
 // "between passes".
 #include "renderer_state.h"
+#include "gpu_time.h"
 #include "../../log.h"
 
 #include <algorithm>
@@ -51,6 +52,10 @@ namespace vk::renderer::detail
             bool counting = false;
             uint64_t framesAtStart = 0, submissions = 0;
             std::vector<uint64_t> results;
+            // MW2_TIME_PASSES_EVERY=<seconds>: the table that often as well,
+            // each over the frames since the one before.
+            unsigned every = 0;
+            std::chrono::steady_clock::time_point printed;
         } t;
 
         uint16_t LabelFor(const std::string& name)
@@ -99,6 +104,24 @@ namespace vk::renderer::detail
             labels.clear();
             draws.clear();
         }
+
+        void PrintPassTimes()
+        {
+            const uint64_t frames = std::max<uint64_t>(1, g.frames - t.framesAtStart);
+            uint64_t all = 0;
+            for (const Label& label : t.table) all += label.ticks;
+            std::vector<const Label*> order;
+            for (const Label& label : t.table) if (label.ticks) order.push_back(&label);
+            std::sort(order.begin(), order.end(), [](const Label* a, const Label* b) { return a->ticks > b->ticks; });
+            auto ms = [](uint64_t ticks) { return double(ticks) * t.nanosecondsPerTick / 1e6; };
+            LOGI("renderer: the GPU's passes over %llu frames (%llu submissions): %.2f ms a frame",
+                 (unsigned long long)frames, (unsigned long long)t.submissions, ms(all) / double(frames));
+            for (const Label* label : order)
+                LOGI("renderer:   %6.2f ms a frame %5.1f%%  %6.1f passes %7.1f draws  %s",
+                     ms(label->ticks) / double(frames), 100.0 * double(label->ticks) / double(std::max<uint64_t>(all, 1)),
+                     double(label->instances) / double(frames), double(label->draws) / double(frames),
+                     label->name.c_str());
+        }
     }
 
     void StartPassTimes()
@@ -115,13 +138,14 @@ namespace vk::renderer::detail
         const uint32_t bits = family < families ? properties[family].timestampValidBits : 0;
         if (!bits) { LOGW("renderer: MW2_TIME_PASSES: the queue keeps no time"); return; }
         t.mask = bits >= 64 ? ~0ull : (1ull << bits) - 1;
-        t.nanosecondsPerTick = device.limits.timestampPeriod;
+        t.nanosecondsPerTick = vk::gpu_time::NanosecondsPerTick(device.limits);
         VkQueryPoolCreateInfo queries{ VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
         queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
         queries.queryCount = kFrameSlots * kMarks;
         if (vkCreateQueryPool(g.device, &queries, nullptr, &t.pool) != VK_SUCCESS) return;
         t.table.push_back(Label{ "between passes: copies, resolves, clears, uploads" });
         t.from = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+        t.every = unsigned(diag::Number("MW2_TIME_PASSES_EVERY"));
         t.on = true;
         LOGI("renderer: timing the GPU's passes from %llu s into the run (MW2_TIME_PASSES)",
              (unsigned long long)seconds);
@@ -135,6 +159,15 @@ namespace vk::renderer::detail
         {
             t.counting = true;
             t.framesAtStart = g.frames;
+            t.printed = std::chrono::steady_clock::now();
+        }
+        else if (t.counting && t.every && std::chrono::steady_clock::now() - t.printed >= std::chrono::seconds(t.every))
+        {
+            PrintPassTimes();
+            for (Label& label : t.table) label.ticks = label.instances = label.draws = 0;
+            t.framesAtStart = g.frames;
+            t.submissions = 0;
+            t.printed = std::chrono::steady_clock::now();
         }
         t.slot = slot;
         t.open = kBetween;
@@ -181,19 +214,7 @@ namespace vk::renderer::detail
     {
         if (!t.on) return;
         for (uint32_t slot = 0; slot < kFrameSlots; slot++) Collect(slot);
-        const uint64_t frames = std::max<uint64_t>(1, g.frames - t.framesAtStart);
-        uint64_t all = 0;
-        for (const Label& label : t.table) all += label.ticks;
-        std::vector<const Label*> order;
-        for (const Label& label : t.table) if (label.ticks) order.push_back(&label);
-        std::sort(order.begin(), order.end(), [](const Label* a, const Label* b) { return a->ticks > b->ticks; });
-        auto ms = [](uint64_t ticks) { return double(ticks) * t.nanosecondsPerTick / 1e6; };
-        LOGI("renderer: the GPU's passes over %llu frames (%llu submissions): %.2f ms a frame",
-             (unsigned long long)frames, (unsigned long long)t.submissions, ms(all) / double(frames));
-        for (const Label* label : order)
-            LOGI("renderer:   %6.2f ms a frame %5.1f%%  %6.1f passes %7.1f draws  %s", ms(label->ticks) / double(frames),
-                 100.0 * double(label->ticks) / double(std::max<uint64_t>(all, 1)),
-                 double(label->instances) / double(frames), double(label->draws) / double(frames), label->name.c_str());
+        PrintPassTimes();
         vkDestroyQueryPool(g.device, t.pool, nullptr);
         t.pool = VK_NULL_HANDLE;
         t.on = false;

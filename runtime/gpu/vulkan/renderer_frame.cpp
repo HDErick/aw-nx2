@@ -5,11 +5,15 @@
 #include "gpu_time.h"
 #include "presenter.h"
 #include "texture_cache.h"
+#include "../../env.h"
 #include "../../log.h"
+#include "../../hang_marks.h"
 #include "../../pacing_trace.h"
 #include "../../report.h"
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 
 #include <cstring>
@@ -32,6 +36,54 @@ namespace vk::renderer::detail
         // that has to wait for the recorder (ReleaseGate).
         thread_local bool consumer = false;
         std::atomic<std::atomic<uint32_t>*> pending{ nullptr };
+
+        // MW2_WAIT_STATS_EVERY=<frames>: the title's occlusion brackets, the
+        // waits for the GPU that the query ring's reuse forced, and every wait
+        // for a submission (WaitForSlot) by what it was for and where the
+        // consumer was when it came.
+        struct QueryStats { uint64_t brackets, queries, waitsUnsubmitted, waitsInFlight; };
+        QueryStats queryStats{};
+        struct WaitStat { const char* what; const char* caller; uint64_t behind, count, ns; };
+        constexpr size_t kWaitStats = 16;
+        WaitStat waitStats[kWaitStats]{};
+
+        // `behind`: how many submissions were queued after the one waited for.
+        void NoteWait(const char* what, const char* caller, uint64_t behind, uint64_t ns)
+        {
+            for (WaitStat& stat : waitStats)
+            {
+                if (!stat.what) stat.what = what, stat.caller = caller, stat.behind = behind;
+                if (stat.what != what || stat.caller != caller || stat.behind != behind) continue;
+                stat.count++;
+                stat.ns += ns;
+                return;
+            }
+        }
+
+        uint64_t WaitStatsEvery()
+        {
+            static const uint64_t every = uint64_t(env::Number("MW2_WAIT_STATS_EVERY", 0));
+            return every;
+        }
+
+        void LogWaitStats()
+        {
+            const uint64_t every = WaitStatsEvery();
+            LOGI("renderer: waits over %llu frames: %llu occlusion brackets (%llu queries); the query ring"
+                 " waited for the GPU %llu times on unsubmitted and %llu on running submissions",
+                 (unsigned long long)every, (unsigned long long)queryStats.brackets,
+                 (unsigned long long)queryStats.queries, (unsigned long long)queryStats.waitsUnsubmitted,
+                 (unsigned long long)queryStats.waitsInFlight);
+            for (const WaitStat& stat : waitStats)
+                if (stat.what)
+                    LOGI("renderer: waits over %llu frames: %s (%llu queued after it), from %s: %llu waits,"
+                         " %.1f ms a frame",
+                         (unsigned long long)every, stat.what, (unsigned long long)stat.behind,
+                         stat.caller ? stat.caller : "-",
+                         (unsigned long long)stat.count, double(stat.ns) / 1e6 / double(every));
+            queryStats = {};
+            for (WaitStat& stat : waitStats) stat = {};
+        }
 
         // MW2_JOIN_SEGMENTS=0 gives every segment a command buffer and
         // rendering instance of its own, as before: what joining them saves,
@@ -133,6 +185,7 @@ namespace vk::renderer::detail
     // not made yet name it too, so it is waited for as well.
     void RetireBeforeDestroy()
     {
+        hang::At at(hang::kConsumer, "retire before destroy: device idle");
         const bool wasRecording = g.recording;
         if (wasRecording) Submit(true);
         vk::record::Drain();
@@ -246,7 +299,11 @@ namespace vk::renderer::detail
             EndPass();
             PassTimesBetween();
         }
-        void* uploads = vk::textures::EndSegment();
+        void* uploads;
+        {
+            hang::At at(hang::kConsumer, "CloseSegment: textures EndSegment");
+            uploads = vk::textures::EndSegment();
+        }
         SettleGate(uploads != nullptr);
         if (uploads) g.ended.push_back(static_cast<VkCommandBuffer>(uploads));
         g.segments++;
@@ -255,6 +312,7 @@ namespace vk::renderer::detail
         {
             // The recorder may be making calls into the pool's other buffers:
             // it has to be done with them before the pool is touched here.
+            hang::At at(hang::kConsumer, "CloseSegment: more command buffers");
             vk::record::Drain();
             VkCommandBufferAllocateInfo allocate{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
             allocate.commandPool = slot.commands;
@@ -278,8 +336,11 @@ namespace vk::renderer::detail
             const uint32_t dynamicOffsets = vk::pipeline::UniformPixelConstants() ? 1 : 0;
             Record([=, queued = g.command, next = g.gateNext](VkCommandBuffer command) {
                 uint32_t decision;
-                while ((decision = gate->load(std::memory_order_acquire)) == kPending)
-                    gate->wait(kPending, std::memory_order_acquire);
+                {
+                    hang::At at(hang::kRecorder, "segment gate");
+                    while ((decision = gate->load(std::memory_order_acquire)) == kPending)
+                        gate->wait(kPending, std::memory_order_acquire);
+                }
                 if (decision == kJoin) return;
                 EndRecordedPass(command);
                 if (vkEndCommandBuffer(command) != VK_SUCCESS)
@@ -379,7 +440,9 @@ namespace vk::renderer::detail
             VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
             submit.commandBufferCount = uint32_t(buffers.size());
             submit.pCommandBuffers = buffers.data();
+            hang::At at(hang::kRecorder, "frame submit: queue mutex");
             std::lock_guard lock(vk::pipeline::QueueMutex());
+            hang::Set(hang::kRecorder, "frame submit: vkQueueSubmit");
             vkResetFences(device, 1, &fence);
             // Whatever happens the fence is signalled, or whoever waits for
             // this slot waits for ever.
@@ -405,7 +468,7 @@ namespace vk::renderer::detail
         g.submits++;
         if (!wait) return true;
 
-        if (!WaitForSlot(slot, "a frame slot's fence")) return false;
+        if (!WaitForSlot(slot, "a waited submission's fence")) return false;
         // One queue, submitted in order: this one being done says all of them are.
         for (State::Slot& other : g.slots) other.inFlight = false;
         return true;
@@ -416,6 +479,9 @@ namespace vk::renderer::detail
         if (!slot.inFlight) return true;
         Stopwatch waited(g.fenceNanoseconds);
         stutters::Timed timed(stutters::kGpuWaits);
+        const char* caller = hang::g_at[hang::kConsumer].load(std::memory_order_relaxed);
+        const auto from = std::chrono::steady_clock::now();
+        hang::At at(hang::kConsumer, what);
         vk::record::WaitFor(slot.queuedAt);
         report::Timed spent(report::kGpuWait);
         // Waits for as long as it takes: the slot's command buffers are reused
@@ -427,6 +493,10 @@ namespace vk::renderer::detail
             LOGW("renderer: waiting for %s has taken over 2 seconds; still waiting", what);
             res = vkWaitForFences(g.device, 1, &slot.fence, VK_TRUE, UINT64_MAX);
         }
+        if (WaitStatsEvery())
+            NoteWait(what, caller, std::min<uint64_t>(g.submissionSerial - slot.serial, 3),
+                     uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                  std::chrono::steady_clock::now() - from).count()));
         if (vk::pipeline::Failed(res, what))
             return false;
         slot.inFlight = false;
@@ -468,6 +538,7 @@ namespace vk::renderer::detail
         if (plan.Any()) RecordReadBack(present);
         if (!Submit(plan.Any())) { Skip("frame submission failed"); return; }
         g.frames++;
+        if (WaitStatsEvery() && g.frames % WaitStatsEvery() == 0) LogWaitStats();
         vk::textures::NewFrame();
 
         // The title does not redraw the world every time it presents -- better than
@@ -584,7 +655,7 @@ void vk::renderer::BeginOcclusionQuery()
     // Any query still open belongs to a bracket the title abandoned.
     EndPass();
     if (!BeginFrame()) return;
-    if (g.guestQueryNext + kMaxGuestQueries > kGuestQueryRing) g.guestQueryNext = 0;
+    if (g.guestQueryNext + kMaxGuestQueries > g.guestQueryRing) g.guestQueryNext = 0;
     const uint32_t first = g.guestQueryNext, last = first + kMaxGuestQueries;
     // A bracket still out on this stretch of the ring is counted now, before
     // the reset below reaches the GPU.
@@ -594,13 +665,19 @@ void vk::renderer::BeginOcclusionQuery()
             // Not submitted yet: this recording holds it, and has to go first.
             if (query.serial > g.submissionSerial)
             {
+                queryStats.waitsUnsubmitted++;
                 EndPass();
                 if (!Submit(true) || !BeginFrame()) return;
             }
             State::Slot& slot = g.slots[query.slot];
-            if (slot.serial == query.serial) WaitForSlot(slot, "an occlusion query's submission");
+            if (slot.serial == query.serial && slot.inFlight)
+            {
+                queryStats.waitsInFlight++;
+                WaitForSlot(slot, "an occlusion query's submission");
+            }
             Read(query);
         }
+    queryStats.brackets++;
     const VkQueryPool pool = g.guestQueries;
     Record([=](VkCommandBuffer command) {
         vkCmdResetQueryPool(command, pool, first, kMaxGuestQueries);
@@ -624,6 +701,7 @@ bool vk::renderer::EndOcclusionQuery(uint32_t tag, uint64_t& samples)
     const uint32_t counted = g.guestQueryCount;
     g.guestQueryCount = 0;
     if (!counted) return true;
+    queryStats.queries += counted;
     g.guestQueryNext = g.guestQueryFirst + counted;
     g.pendingQueries.push_back({ g.guestQueryFirst, counted, tag, g.slot, g.submissionSerial + 1 });
     return false;
@@ -643,6 +721,7 @@ void vk::renderer::BeforeCompletion()
 {
     g.completions++;
     if (!g.device || !g.recording || !g.segmentDraws) return;
+    hang::At at(hang::kConsumer, "BeforeCompletion: CloseSegment");
     CloseSegment();
 }
 

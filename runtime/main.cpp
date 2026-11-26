@@ -204,6 +204,7 @@ int mw2::Run(int argc, char** argv)
     LOGI("--- MW2 recompilation runtime (%s) ---", MW2_TITLE_NAME);
     if (!kept.empty()) LOGI("settings: %s", kept.c_str());
 #if defined(MW2_SWITCH)
+    horizon::ApplyDefaults();
     horizon::SetClocks();
 #endif
     // MW2_DRIVER_ENV="NAME=value;NAME=value": variables for the graphics
@@ -281,6 +282,7 @@ int mw2::Run(int argc, char** argv)
     // is the ring consumer's alone (gpu.cpp), and the threads started from
     // here take this thread's cores with them.
     platform::SetThreadAffinity(platform::ThreadAffinityRole::PerformanceCore);
+    platform::GuestThreadPriority();
     player::Record();
     crash::Step("kernel", "the console's kernel and the game's files");
     // A player who plays from the disc image has only the executables in the

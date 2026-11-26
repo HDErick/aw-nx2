@@ -21,6 +21,7 @@
 // kyokoxdev/mw2nx did this first for Modern Warfare 2 on the Switch; the shape
 // of it, the process handle's in particular, follows that port.
 #include "../guest_memory.h"
+#include "../hang_marks.h"
 #include "../log.h"
 #include <ppc_config.h>
 
@@ -186,6 +187,9 @@ bool guest::Commit(uint32_t address, uint32_t size)
     const uint64_t end = AlignUp(uint64_t(address) + size);
     if (end > kSpace) return false;
     const uint32_t first = start / kChunk, count = uint32_t((end - start) / kChunk);
+    hang::g_commits.fetch_add(1, std::memory_order_relaxed);
+    hang::g_committing.store(start | 1, std::memory_order_relaxed);
+    struct Done { ~Done() { hang::g_committing.store(0, std::memory_order_relaxed); } } done;
     if (ClaimAll(first, count))
     {
         const bool ok = MapRange(start, uint32_t(end - start), { start });
@@ -202,7 +206,13 @@ bool guest::CommitOnTouch(const void* hostAddress)
     const auto* at = static_cast<const uint8_t*>(hostAddress);
     if (!g_base || at < g_base || at >= g_base + kSpace) return false;
     const uint32_t index = uint32_t(uint64_t(at - g_base) / kChunk);
-    return EnsureChunk(index);
+    const uint32_t address = uint32_t(at - g_base);
+    hang::g_touches.fetch_add(1, std::memory_order_relaxed);
+    hang::g_lastTouch.store(address, std::memory_order_relaxed);
+    hang::g_touching.store(address | 1, std::memory_order_relaxed);
+    const bool ok = EnsureChunk(index);
+    hang::g_touching.store(0, std::memory_order_relaxed);
+    return ok;
 }
 
 uint8_t* guest::Initialise()

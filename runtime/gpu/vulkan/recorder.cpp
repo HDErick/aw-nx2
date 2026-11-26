@@ -32,6 +32,7 @@
 #include "../../crash.h"
 #include "../../env.h"
 #include "../../log.h"
+#include "../../hang_marks.h"
 #include "../../platform.h"
 #include "../../report.h"
 
@@ -134,11 +135,13 @@ namespace
                 if (!due(q.written.load(std::memory_order_seq_cst)))
                 {
                     q.sleeps.fetch_add(1, std::memory_order_relaxed);
+                    hang::Set(hang::kRecorder, "asleep");
                     q.wakes.wait(seen, std::memory_order_seq_cst);
                 }
                 q.recorderAsleep.store(false, std::memory_order_relaxed);
                 continue;
             }
+            hang::Set(hang::kRecorder, "making calls");
             while (at != end)
             {
                 Header* header = reinterpret_cast<Header*>(ring + (at & (kBytes - 1)));
@@ -201,6 +204,7 @@ namespace
     void WaitMade(uint64_t position)
     {
         if (q.made.load(std::memory_order_acquire) >= position) return;
+        hang::At at(hang::kConsumer, "waiting for the recorder");
         Wake();
         for (uint32_t i = 0; i < kSpins; i++)
         {

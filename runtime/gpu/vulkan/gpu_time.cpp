@@ -1,9 +1,11 @@
 #include "gpu_time.h"
 #include "pipeline.h"
+#include "../../env.h"
 #include "../../log.h"
 #include "../../report.h"
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <vector>
 
@@ -47,11 +49,51 @@ namespace
         std::atomic<uint64_t> untimed{ 0 };
         std::atomic<uint64_t> busyNanoseconds{ 0 };
         std::vector<VkCommandBuffer> batch;   // under the queue's lock
+        // MW2_GPU_TIMELINE: the CPU's clock around each pair's vkQueueSubmit,
+        // and the burst being logged (Collect's thread only).
+        uint64_t submitNs[kPairs]{}, submittedNs[kPairs]{};
+        uint64_t timelineEvery = 0, timelineLeft = 0, timelineSeen = 0;
+        uint64_t timelineGpu0 = 0, timelineCpu0 = 0, timelineLastEnd = 0;
     } g;
 
     // Whether timestamp `a` is before `b`, both read through the mask: they
     // are never half the counter's range apart.
     bool Before(uint64_t a, uint64_t b) { return ((b - a) & g.mask) - 1 < (g.mask >> 1); }
+
+    uint64_t CpuNs()
+    {
+        return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
+
+    // A burst of consecutive submissions every MW2_GPU_TIMELINE of them: what
+    // each was, when the CPU handed it over, and when the chip ran it. The
+    // two clocks are not related, so the chip's times are from the burst's
+    // first start and the CPU's from its first submission; a start that
+    // falls behind its submission is the chip busy with, or held by, what
+    // was ahead of it in the queue.
+    void Timeline(uint32_t pair, uint64_t start, uint64_t end)
+    {
+        if (!g.timelineEvery) return;
+        if (!g.timelineLeft)
+        {
+            if (++g.timelineSeen % g.timelineEvery) return;
+            g.timelineLeft = 16;
+            g.timelineGpu0 = start;
+            g.timelineCpu0 = g.submitNs[pair];
+            g.timelineLastEnd = start;
+        }
+        g.timelineLeft--;
+        const double tick = g.nanosecondsPerTick / 1e6;
+        const double idle = Before(g.timelineLastEnd, start) ? double((start - g.timelineLastEnd) & g.mask) * tick : 0.0;
+        LOGI("gpu timeline: %s submitted at +%.1f ms (%.2f ms in vkQueueSubmit), ran +%.1f ms for %.1f ms,"
+             " %.1f ms idle before it",
+             g.source[pair] == uint8_t(vk::gpu_time::Source::kFrame) ? "frame" : "copy ",
+             double(g.submitNs[pair] - g.timelineCpu0) / 1e6,
+             double(g.submittedNs[pair] - g.submitNs[pair]) / 1e6,
+             double((start - g.timelineGpu0) & g.mask) * tick, double((end - start) & g.mask) * tick, idle);
+        if (Before(g.timelineLastEnd, end)) g.timelineLastEnd = end;
+    }
 }
 
 void vk::gpu_time::Start(VkPhysicalDevice physical, VkDevice device, VkQueue queue, uint32_t family, bool wanted)
@@ -71,7 +113,7 @@ void vk::gpu_time::Start(VkPhysicalDevice physical, VkDevice device, VkQueue que
     }
     g.device = device;
     g.mask = bits >= 64 ? ~0ull : (1ull << bits) - 1;
-    g.nanosecondsPerTick = limits.limits.timestampPeriod;
+    g.nanosecondsPerTick = vk::gpu_time::NanosecondsPerTick(limits.limits);
 
     VkQueryPoolCreateInfo queries{ VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
     queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
@@ -129,6 +171,7 @@ void vk::gpu_time::Start(VkPhysicalDevice physical, VkDevice device, VkQueue que
         return;
     }
     vkFreeCommandBuffers(device, g.commands, 1, &reset);
+    g.timelineEvery = env::Number("MW2_GPU_TIMELINE", 0);
     g.on.store(true, std::memory_order_release);
 }
 
@@ -180,7 +223,9 @@ VkResult vk::gpu_time::Submit(VkQueue queue, const VkSubmitInfo& submit, VkFence
     VkSubmitInfo timed = submit;
     timed.commandBufferCount = uint32_t(g.batch.size());
     timed.pCommandBuffers = g.batch.data();
+    g.submitNs[pair] = CpuNs();
     const VkResult result = vkQueueSubmit(queue, 1, &timed, fence);
+    g.submittedNs[pair] = CpuNs();
     if (result != VK_SUCCESS) g.live[pair].store(false, std::memory_order_release);
     return result;
 }
@@ -222,6 +267,7 @@ void vk::gpu_time::Collect()
             g.dropped++;
             continue;
         }
+        Timeline(pair, start, end);
         // The queue runs submissions in the order their pairs were taken, so
         // an end before the last one's is the chip's clock put back, and
         // counting on from the old end would count nothing until the clock
@@ -251,5 +297,17 @@ void vk::gpu_time::Collect()
 }
 
 uint64_t vk::gpu_time::Busy() { return g.busyNanoseconds.load(std::memory_order_relaxed); }
+
+// Horizon's GPU timer ticks at 19.2 MHz scaled by 384/625 -- a "nanosecond"
+// is 625/384 real ones, as NVN converts them -- and NVK reports 1. Left alone,
+// every GPU time read 1.63 times short: a level's frames 53 ms on the chip
+// when submissions came every 87 and the chip was never idle (MW2_GPU_TIMELINE).
+double vk::gpu_time::NanosecondsPerTick(const VkPhysicalDeviceLimits& limits)
+{
+#ifdef MW2_SWITCH
+    if (limits.timestampPeriod == 1.0f) return 625.0 / 384.0;
+#endif
+    return limits.timestampPeriod;
+}
 
 #endif

@@ -347,6 +347,8 @@ bool vk::renderer::Initialise()
     queries.queryCount = kGuestQueryRing;
     if (vkCreateQueryPool(g.device, &queries, nullptr, &g.guestQueries) != VK_SUCCESS)
         g.guestQueries = VK_NULL_HANDLE;
+    g.guestQueryRing = std::clamp(uint32_t(env::Number("MW2_QUERY_RING", kGuestQueryRing)),
+                                  2 * kMaxGuestQueries, kGuestQueryRing);
     vk::gpu_time::Start(g.physical, g.device, g.queue, vk::pipeline::QueueFamily(), StartScene());
     StartPassTimes();
 
