@@ -61,6 +61,32 @@ val awApplicationId = "com.aw.recomp$appSuffix"
 // (bundledDriverAssets, at the end of this file).
 val mw2DriverAssets = layout.buildDirectory.dir("mw2-driver-assets").get().asFile
 
+// The graphics driver the apps bundle and what loads it, both fetched by
+// android/fetch_deps.sh and neither committed: the Turnip package under
+// src/mw3/assets/drivers and third_party/libadrenotools. An app built without
+// either runs on the phone's own driver and only its log says so, and on an
+// Adreno 740 that is a picture in 32-pixel blocks at half the frame rate:
+// test apps built from worktrees that had neither were taken for a
+// regression of the renderer for a night. So the app is not built without
+// them unless the build says it means to: -PwithoutBundledDriver=true
+// (setup\setup.ps1, when the driver could not be downloaded).
+val withoutBundledDriver = (findProperty("withoutBundledDriver") as String?) == "true"
+val bundledDriverPackage = file("src/mw3/assets/drivers/turnip_v27_r2.zip")
+val adrenotoolsSources = rootProject.file("../third_party/libadrenotools/CMakeLists.txt")
+val bundledDriverCheck = tasks.register("bundledDriverCheck") {
+    doLast {
+        val missing = listOf(bundledDriverPackage, adrenotoolsSources).filterNot { it.isFile }
+        if (missing.isNotEmpty() && !withoutBundledDriver) {
+            throw GradleException(
+                "The bundled graphics driver is incomplete: ${missing.joinToString { it.path }} " +
+                    "is not there. Run android/fetch_deps.sh (bash), which fetches both, and build again. " +
+                    "To build an app that runs on the phone's own driver on purpose, add -PwithoutBundledDriver=true."
+            )
+        }
+    }
+}
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(bundledDriverCheck) }
+
 // The app's own sources have to be here. They went missing once -- written,
 // built against, and never committed -- and the result was an apk that
 // installed, launched, and died on a manifest pointing at classes that did
@@ -121,6 +147,12 @@ android {
         // the download against the same server; empty for the release
         // setup/toolchain.json names. The file's SHA-256 is that list's either way.
         buildConfigField("String", "TOOLCHAIN_URL", "\"${setting("MW2_TOOLCHAIN_URL") ?: ""}\"")
+        // The toolchain package's name: -PtoolchainSuffix=.test for a build
+        // that tries an update of it beside the published package, which the
+        // published apps on the same device go on using.
+        val toolchainPackage = "com.recomp.toolchain" + (findProperty("toolchainSuffix") as String?).orEmpty()
+        buildConfigField("String", "TOOLCHAIN_PACKAGE", "\"$toolchainPackage\"")
+        manifestPlaceholders["toolchainPackage"] = toolchainPackage
 
         ndk {
             // The guest's address space is 4 GiB reserved in one mapping, so
@@ -138,6 +170,10 @@ android {
                     "-DMW2_USE_SDL=OFF",
                     "-DMW2_LOGGING=ON",
                     "-DCMAKE_BUILD_TYPE=Release",
+                    // A tree configured before libadrenotools was fetched
+                    // keeps building without it: the argument makes it be
+                    // configured again, and CMake refuse a tree without it.
+                    "-DMW2_REQUIRE_ADRENOTOOLS=${if (withoutBundledDriver) "OFF" else "ON"}",
                 )
                 setting("MW2_COMPILER_LAUNCHER")?.let {
                     arguments += listOf(
@@ -534,11 +570,21 @@ tasks.configureEach {
 //                             besides, the compiler's and linker's options as
 //                             CMakeLists.txt and cmake/game_library.cmake give
 //                             them, and for each title the statement the
-//                             runtime expects (cmake/game_abi.cmake's, made
-//                             here the same way from config/abi/)
+//                             runtime expects and the earlier ones it takes
+//                             as well (cmake/game_abi.cmake's, made here the
+//                             same way from config/abi/)
 class KitTitle(
     val library: String, val executable: String, val sha256: List<String>, val toml: String,
     val tables: String, val tree: String, val defines: List<String>,
+    /**
+     * For a title a player's own title update makes of the one before it
+     * (Advanced Warfare's multiplayer for the map packs, docs/dlc.md): the
+     * folder its executable is made in on the device, from that title's
+     * executable and the update's patch. It has no SHA-256 here: the update's
+     * header differs with the disc's pressing, and the runtime checks the
+     * image (runtime/install/install.cpp).
+     */
+    val updateFolder: String? = null,
 )
 class KitGame(
     val folder: String, val titles: List<KitTitle>, val extraSources: List<String> = emptyList(),
@@ -588,6 +634,9 @@ val kitGames = mapOf(
                 "AW.toml", "aw_switch_tables.toml", "ppc_aw", listOf("AW_TITLE=1", "MW3_TITLE=1")),
             KitTitle("awmp", "default_mp.xex", listOf("3ef96359f96ee7994e43de70f56a9c2a019d5b841f11318ca2dffdb717b265f8"),
                 "AWMP.toml", "awmp_switch_tables.toml", "ppc_aw_mp", listOf("AW_TITLE=1", "AW_TITLE_MP=1", "MW3_TITLE=1")),
+            KitTitle("awmp17", "default_mp.xex", emptyList(),
+                "AWMP.tu17.toml", "awmp_switch_tables.tu17.toml", "ppc_aw_mp_tu17",
+                listOf("AW_TITLE=1", "AW_TITLE_MP=1", "AW_TITLE_TU17=1", "MW3_TITLE=1"), updateFolder = "aw/tu17"),
         ),
         // The instructions the configuration replaces by calls (CMakeLists.txt).
         listOf("runtime/recomp/ppc_extra_instructions.cpp"),
@@ -609,8 +658,9 @@ kitGames.forEach { (game, kit) ->
     val into = layout.buildDirectory.dir("build-kit/$game").get().asFile
     val copied = kit.titles.map { "config/${it.toml}" } + kit.extraSources + listOf("runtime/mmio_hook.h", "cmake/game_library.list")
     val hashed = copied + kit.titles.flatMap { title ->
-        listOf("kernel_imports.list", "ppc_config.h", "switch_tables.sha256").map { "config/abi/${title.library}/$it" }
-    } + listOf(
+        listOf("kernel_imports.list", "ppc_config.h", "generated_code.sha256", "earlier_statements.list")
+            .map { "config/abi/${title.library}/$it" }
+    }.filter { File(repositoryRoot, it).isFile } + listOf(
         "setup/setup.ps1", "setup/toolchain.json", "patches/xenonrecomp-mw2.patch", "tools/genshared.py",
         "XenonRecomp/XenonUtils/ppc_context.h",
     )
@@ -635,19 +685,27 @@ kitGames.forEach { (game, kit) ->
             val context = kitHash("#pragma once\n#include \"ppc_config.h\"\n\n" + kitText("XenonRecomp/XenonUtils/ppc_context.h"))
             val titles = kit.titles.map { title ->
                 val recorded = "config/abi/${title.library}"
-                val recompiledWith = "recompiler $commit\nrecompiler-patch $patch\n" +
-                    "configuration ${kitHash(kitText("config/${title.toml}"))}\nshared-header ${kitHash(shared)}\n"
+                val code = kitText("$recorded/generated_code.sha256").trim()
+                val shares = "code-extent ${kitHash(kitText("$recorded/ppc_config.h"))}\n" +
+                    "register-context $context\n" +
+                    "system-calls ${kitHash(kitText("$recorded/kernel_imports.list"))}\n" +
+                    "memory-hook $memoryHook\n"
+                // The statements of libraries built before the statement named
+                // the code, where they were made from this code and share what
+                // this app shares (cmake/game_abi.cmake).
+                val earlier = File(repositoryRoot, "$recorded/earlier_statements.list").takeIf { it.isFile }
+                    ?.let { kitText("$recorded/earlier_statements.list") }.orEmpty()
+                    .lines().filterNot { it.startsWith("#") }.joinToString("\n").split(Regex("\n\n+"))
+                    .map { it.trim() + "\n" }
+                    .filter { it.startsWith("generated-code $code\ntitle ${title.library}\n") && it.endsWith("\n" + shares) }
+                    .map { it.substringAfter('\n') }
                 mapOf(
                     "library" to title.library, "executable" to title.executable, "sha256" to title.sha256,
+                    "folder" to (title.updateFolder ?: kit.folder), "fromUpdate" to (title.updateFolder != null),
                     "toml" to title.toml, "tables" to title.tables, "tree" to title.tree,
                     "defines" to listOf("MW2_TRACE_INDIRECT=1") + title.defines,
-                    "recompiledWith" to recompiledWith,
-                    "expectedAbi" to "title ${title.library}\n" + recompiledWith +
-                        "jump-tables ${kitText("$recorded/switch_tables.sha256").trim()}\n" +
-                        "code-extent ${kitHash(kitText("$recorded/ppc_config.h"))}\n" +
-                        "register-context $context\n" +
-                        "system-calls ${kitHash(kitText("$recorded/kernel_imports.list"))}\n" +
-                        "memory-hook $memoryHook\n",
+                    "expectedAbi" to "title ${title.library}\ngenerated-code $code\n" + shares,
+                    "earlierAbis" to earlier,
                 )
             }
             // The release the toolchain package is published in and the file

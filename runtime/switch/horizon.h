@@ -49,6 +49,14 @@ namespace horizon
     // installed as a title of its own; otherwise it returns.
     void RestartProgram();
 
+    // The title asked for another start -- of `xex`, default.xex or
+    // default_mp.xex -- which a homebrew program cannot make itself: hbloader
+    // takes another program only from a process with no other threads, and a
+    // new process starts the homebrew menu. The title is left in next.txt, the
+    // launcher (switch/launcher) starts it when the player opens the game
+    // again, and the player is told so. The caller then ends the process.
+    void HandOver(const char* xex);
+
     namespace input
     {
         // XINPUT_GAMEPAD's fields, as kernel/input.cpp hands them to the title.

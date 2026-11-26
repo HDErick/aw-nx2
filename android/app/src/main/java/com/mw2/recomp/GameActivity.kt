@@ -93,6 +93,9 @@ class GameActivity : AppCompatActivity(), NativeListener {
     /** What the other title left for this run (RunRequest), as hexadecimal. */
     private var launchData = ""
 
+    /** The Special Ops level of a map pack this run starts in (RunRequest), empty for the game's menu. */
+    private var contentLevel = ""
+
     /**
      * Voice chat, for Modern Warfare 3's multiplayer: the player turned it
      * on in Settings and the microphone permission asked for there is still
@@ -403,10 +406,11 @@ class GameActivity : AppCompatActivity(), NativeListener {
         Trail.note(this, "game: starting")
         TitleUpdate.refresh(this)
         val request = RunRequest.read(this)
-        // Launch data is for the run it was left for, not for whichever run
-        // comes after it.
-        if (request.launchData.isNotEmpty()) RunRequest(request.title, "").write(this)
+        // Launch data, and a level to start in, are for the run they were
+        // left for, not for whichever run comes after it.
+        if (request.launchData.isNotEmpty() || request.level.isNotEmpty()) RunRequest(request.title, "").write(this)
         launchData = request.launchData
+        contentLevel = request.level
         // The last run's process, not gone yet, holds the other title's
         // library and cannot take this one: start again once it has ended.
         if (NativeBridge.title().let { it != null && it != request.title }) {
@@ -933,6 +937,9 @@ class GameActivity : AppCompatActivity(), NativeListener {
         // What the other title left for this one to read at its start
         // (XamLoaderGetLaunchData), across the restart between the two.
         if (launchData.isNotEmpty()) NativeBridge.nativeSetOption("MW2_LAUNCH_DATA", launchData)
+        // Set when empty as well: a process that outlived a run started in a
+        // level would start the next one there.
+        NativeBridge.nativeSetOption("MW2_CONTENT_LEVEL", contentLevel)
         NativeBridge.nativeSetOption("MW2_SHADER_CACHE", shaderCacheFile.absolutePath)
 
         // Identity on the network and lobby behaviour. The name is the
@@ -1063,7 +1070,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         // had a lobby nobody could be asked into or find.
         if (isMw2Multiplayer ||
             (isMultiplayer && (prefs.liveSignIn || prefs.networkBackend == "server"))) {
-            rows.add(GameMenu.Entry(getString(R.string.invite_players)) { menu.close(); inviteNetworkPlayers() })
+            rows.add(GameMenu.Entry(getString(R.string.invite_players)) { menu.close(); inviteNetworkPlayer() })
             rows.add(GameMenu.Entry(getString(R.string.join_game)) { menu.close(); pickNetworkPeer() })
         }
         // Modern Warfare 2's stat cheats write that game's stats file
@@ -1218,14 +1225,13 @@ class GameActivity : AppCompatActivity(), NativeListener {
         NativeBridge.nativeRunConsoleCommand("bots $count")
     }
 
-    // The title lobby's "Invite friends" for the network: invites every
-    // player this copy hears. Nothing happens with nobody heard yet -- the
-    // HUD's LAN line says how many that is.
-    private fun inviteNetworkPlayers() {
-        if (NativeBridge.isLoaded()) {
-            try {
-                NativeBridge.nativeInviteFriends()
-            } catch (_: Throwable) {
+    // The title lobby's "Invite friends" for the network: the players this
+    // copy hears, and the one tapped is invited. Never all of them: through
+    // a server most are strangers.
+    private fun inviteNetworkPlayer() {
+        pickPlayer(R.string.invite_players, nobodyHeard(R.string.no_players), { NativeBridge.nativeInvitable() }) { id ->
+            if (!NativeBridge.nativeInvitePlayer(id)) {
+                android.widget.Toast.makeText(this, R.string.invite_needs_lobby, android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1233,9 +1239,23 @@ class GameActivity : AppCompatActivity(), NativeListener {
     // Join a heard host right now, re-firing the join even if the automatic
     // one raced the menu and was swallowed.
     private fun pickNetworkPeer() {
-        // A line a peer: its id in hexadecimal, a tab, its name.
+        pickPlayer(R.string.join_game, nobodyHeard(R.string.no_peers), { NativeBridge.nativeLanJoinable() }) { id ->
+            NativeBridge.nativeLanJoinPeer(id)
+        }
+    }
+
+    // What an empty list says. On the local network with nobody heard at
+    // all it is nearly always two WiFi networks: a device on a second
+    // router or a mesh's own network hears nothing of the first, and
+    // nothing else on the screen says so.
+    private fun nobodyHeard(otherwise: Int): Int =
+        if (prefs.networkBackend == "lan" && NativeBridge.nativeLanPeers() == 0) R.string.nobody_on_lan else otherwise
+
+    // A list of players to tap one of. `lines` gives a line a player: the
+    // id in hexadecimal, a tab, the name.
+    private fun pickPlayer(title: Int, nobody: Int, lines: () -> String, chosen: (Long) -> Unit) {
         val peers = try {
-            NativeBridge.nativeLanJoinable().split("\n").mapNotNull { line ->
+            lines().split("\n").mapNotNull { line ->
                 val id = line.substringBefore('\t').toULongOrNull(16) ?: return@mapNotNull null
                 id.toLong() to line.substringAfter('\t', "")
             }
@@ -1244,7 +1264,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         }
         if (peers.isEmpty()) {
             AlertDialog.Builder(this)
-                .setMessage(R.string.no_peers)
+                .setMessage(nobody)
                 .setPositiveButton(R.string.close, null)
                 .setOnDismissListener { goFullscreen() }
                 .show()
@@ -1257,11 +1277,11 @@ class GameActivity : AppCompatActivity(), NativeListener {
             else getString(R.string.peer_of_many, name, "%04X".format(id and 0xFFFF))
         }
         AlertDialog.Builder(this)
-            .setTitle(R.string.join_game)
+            .setTitle(title)
             .setItems(labels.toTypedArray()) { dialog, which ->
                 dialog.dismiss()
                 try {
-                    NativeBridge.nativeLanJoinPeer(peers[which].first)
+                    chosen(peers[which].first)
                 } catch (_: Throwable) {
                 }
                 goFullscreen()
@@ -1703,9 +1723,9 @@ class GameActivity : AppCompatActivity(), NativeListener {
          * for the player's name before it, with the device's own filled in:
          * the other players see it, and few look for it in Settings.
          */
-        fun start(activity: Activity, title: Title, launchData: String = "", then: () -> Unit = {}) {
+        fun start(activity: Activity, title: Title, launchData: String = "", level: String = "", then: () -> Unit = {}) {
             val go = {
-                RunRequest(title, launchData).write(activity)
+                RunRequest(title, launchData, level).write(activity)
                 activity.startActivity(Intent(activity, GameActivity::class.java))
                 then()
             }

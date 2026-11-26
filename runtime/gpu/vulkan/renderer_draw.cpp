@@ -420,6 +420,21 @@ namespace vk::renderer::detail
     // the draw copies; nothing of the draw was recorded then, and what it
     // had copied is left where it lies (vk::renderer::Draw).
     void DrawInSlot(const gpu::RegisterFile& r, const DrawCall& call, bool& full);
+
+    // Whether a draw leaves no colour behind, whatever its pixel shader
+    // computes. In depth-only mode the console runs no pixel shader at all.
+    // With every channel masked it runs one, and that still decides which
+    // pixels there are when it kills some, when the alpha test or alpha to
+    // coverage reads what it wrote, and when it writes the depth itself or
+    // memory: such a draw keeps its shader.
+    bool WritesNoColour(const gpu::RegisterFile& r, gpu::EdramMode mode, const shader::Translation& pixel)
+    {
+        if (mode == gpu::EdramMode::DepthOnly) return true;
+        if (r[gpu::RB_COLOR_MASK] & 0xF) return false;
+        const gpu::ColorControl control{ r[gpu::RB_COLORCONTROL] };
+        return !pixel.kills && !pixel.writesDepth && !pixel.writesMemory && !control.AlphaToMask() &&
+               !(control.AlphaTest() && control.AlphaFunc() != 7);
+    }
 }
 
 void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall& call, bool& full)
@@ -450,6 +465,21 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     const gpu::EdramMode edramMode = gpu::EdramMode(r[gpu::RB_MODECONTROL] & 7);
     if (!surface.Pitch()) { Skip("no surface pitch"); return; }
 
+    // A draw that writes no colour is drawn with a pixel shader that does
+    // nothing and one blend and mask, whatever the title left loaded. The
+    // pipeline is then the vertex shader's alone. Named after the leftovers
+    // it was a new pipeline at every change of them: under
+    // MW2_ASYNC_PIPELINES the sun's shadow casters and the depth prepass
+    // were skipped for the frames it compiled in, and the models drawn
+    // against that prepass with them.
+    const bool depthOnly = DepthOnlyPipelines() && WritesNoColour(r, edramMode, pixel->translation);
+    if (depthOnly)
+    {
+        pixel = ShaderFor(shader::Type::Pixel, NoPixelHash(), vk::shaders::kNoPixelCode,
+                          std::size(vk::shaders::kNoPixelCode));
+        if (!pixel) { Skip("shader not translated"); return; }
+    }
+
     // MW2 clears EDRAM by drawing rectangles with the depth test ALWAYS, depth
     // writes on and the viewport transform off (see ClearAliasedDepth).
     const bool clearRectangles = call.primitive == 8 && depthState.ZWrite() &&
@@ -460,6 +490,58 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     // rectangle's scissor is left at its reset value -- 8192 square -- and
     // letting that decide how tall a surface is makes every depth buffer in the
     // frame the largest one this runtime allows.
+    //
+    // Not every such rectangle empties EDRAM. D3D's Clear of part of a depth
+    // surface is drawn the same way -- the tiles it covers whole as one
+    // rectangle of a surface half as wide at 4x, the columns and rows round
+    // them as strips of the surface itself -- and with the depth it was asked
+    // for. Advanced Warfare writes the nearest depth so into the middle of the
+    // sun's far shadow map, the part the near map is read for, to have the
+    // casters there fail the depth test: once in the pass' command buffer
+    // before the casters, and once more after the buffer has run, before the
+    // casters a worker did not get to record, which the title then draws
+    // itself. Answered by emptying every depth image, the second emptied the
+    // map the buffer's casters had just been drawn into: the far shadows were
+    // those of the casters drawn after it, none in most frames and all of
+    // them in a frame whose buffer was not ready, and they came and went with
+    // the workers' timing. Such a rectangle is left undrawn: a depth other
+    // than the cleared one, in columns short of the row's ends, where a depth
+    // surface is. The casters are then drawn into that part too, which costs
+    // their fill and changes nothing the title reads. Advanced Warfare only:
+    // the other titles' frames have not been looked at for such rectangles
+    // with their sun shadows on, and what one of theirs means is not known.
+    const auto masksDepthSurface = [&] {
+#if defined(AW_TITLE)
+        if (call.indexed || call.indexCount < 3) return false;
+        const uint32_t slot = uint32_t(std::countr_zero(vertex->translation.vertexFetchPairs[0]));
+        const uint32_t stride = slot < 32 ? vertex->translation.vertexFetchStride[slot] : 0;
+        const uint32_t* fetch = &r.values[gpu::kConstantBaseFetch + (slot & 31) * 2];
+        const uint32_t va = stride >= 3 && (fetch[0] & 3) == 3 ? kernel::FromPhysical(fetch[0] & ~3u) : 0;
+        if (!va || ((fetch[1] >> 2) & 0xFFFFFF) < call.indexCount * stride) return false;
+        const bool surfaceThere = std::any_of(g.targets.begin(), g.targets.end(), [&](const auto& entry) {
+            return entry.first.depth && entry.first.baseTile == depthInfo.BaseTile();
+        });
+        if (!surfaceThere) return false;
+        float left = 1e30f, right = -1e30f;
+        bool cleared = true;
+        for (uint32_t corner = 0; corner < call.indexCount; corner++)
+        {
+            uint32_t words[3];
+            std::memcpy(words, guest::Base() + va + corner * stride * 4, sizeof words);
+            const float x = std::bit_cast<float>(__builtin_bswap32(words[0]));
+            cleared &= words[2] == 0;
+            left = std::min(left, x); right = std::max(right, x);
+        }
+        return !cleared && left > 0.0f && right < float(surface.Pitch());
+#else
+        return false;
+#endif
+    };
+    if (clearRectangles && edramMode == gpu::EdramMode::DepthOnly && masksDepthSurface())
+    {
+        Skip("depth written into part of a surface");
+        return;
+    }
     if (clearRectangles && edramMode == gpu::EdramMode::DepthOnly)
     {
         if (!BeginFrame()) { Skip("no command buffer"); return; }
@@ -759,7 +841,7 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
 
     PipelineKey key;
     key.vertexShader = call.vertexHash;
-    key.pixelShader = call.pixelHash;
+    key.pixelShader = depthOnly ? NoPixelHash() : call.pixelHash;
     key.colourFormat = uint32_t(colourTarget->format);
     key.depthFormat = uint32_t(depthTarget->format);
     key.topology = uint32_t(topology);
@@ -770,8 +852,12 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     // not built into the pipeline.
     const uint32_t depthControl = noDepth ? 0 : r[gpu::RB_DEPTHCONTROL];
     const uint32_t modeCntl = r[gpu::PA_SU_SC_MODE_CNTL];
-    key.blendControl = r[gpu::RB_BLENDCONTROL0];
-    key.colourMask = r[gpu::RB_COLOR_MASK];
+    // One colour target, so four bits of the mask; and with none of them
+    // set the blend says nothing, so such a draw's pipeline is made with
+    // one blend (the title's prepass shaders came with two).
+    key.colourMask = depthOnly ? 0 : r[gpu::RB_COLOR_MASK] & 0xF;
+    const bool noColour = DepthOnlyPipelines() && !key.colourMask;
+    key.blendControl = noColour ? kPassThroughBlend : r[gpu::RB_BLENDCONTROL0];
     key.samples = colourTarget->samples;
     if (vk::pipeline::LegacyMode())
     {
@@ -784,21 +870,29 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     // MW2_ASYNC_PIPELINES: a draw whose pipeline is not built yet is skipped
     // while the workers compile it (PipelineWhenReady). A pair with
     // libraries is linked here all the same: that takes well under a
-    // millisecond, and loses no draw.
+    // millisecond, and loses no draw. So is a draw that writes no colour
+    // built here, its own pixel shader's or not: what it leaves out is not
+    // a surface that comes late but the shadows of a frame, or everything
+    // drawn against its depth, and its pipelines are a few in a map.
     //
     // The skip leaves nothing behind for the draws after it. No command was
     // queued and nothing in g.bound was touched, so the next draw sets what
     // it would have set anyway; and the indices this draw wrote lie between
     // bound.runEnd and the next draw's, so the next cannot join the run
     // before as though it followed it.
-    if (AsyncPipelines() && !(vertex->library && pixel->library))
+    if (AsyncPipelines() && !noColour && !(vertex->library && pixel->library))
     {
         bool compiling = false;
         {
             Stopwatch watch(g.pipelineNanoseconds);
             built = PipelineWhenReady(key, depthControl, modeCntl, compiling);
         }
-        if (compiling) { Skip("pipeline compiling in the background"); return; }
+        if (compiling)
+        {
+            if (!key.colourMask || edramMode == gpu::EdramMode::DepthOnly) g.depthDrawsAwaitingPipelines++;
+            Skip("pipeline compiling in the background");
+            return;
+        }
     }
     else
     {

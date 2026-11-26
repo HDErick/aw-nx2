@@ -2,14 +2,18 @@
 # Recompiles Advanced Warfare's executables to C++ for the Switch build, the way
 # setup/setup.sh does for Android (steps 3-4), without the Android SDK.
 #   ISO=<game disc image>   the 2014 game disc (default: the NAS share mounted at /mnt/media)
-#   TITLES="aw awmp"        which executables (default: aw, the campaign)
+#   TITLES="aw awmp awmp17" which executables (default: aw, the campaign)
+#   DLC=<folder>            for awmp17: the console's 41560914 content folder, with the title
+#                           update's package in 000B0000 (default: the NAS share's)
 #   JOBS=<n>                compiles for XenonRecomp's own build (default: nproc)
-# Writes aw/tu0/default(_mp).xex, XenonRecomp/ (patched, built) and ppc_aw/ (ppc_aw_mp/), all git-ignored.
+# Writes aw/tu0/default(_mp).xex, aw/tu17/default_mp.xex, XenonRecomp/ (patched, built) and
+# ppc_aw/ (ppc_aw_mp/, ppc_aw_mp_tu17/), all git-ignored.
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO"
 ISO=${ISO:-"/mnt/media/Xbox 360 ISOs/Call of Duty - Advanced Warfare (USA, Europe) (En,Fr,De,Es,It,Pl,Ru) (Game Disc).iso"}
 TITLES=${TITLES:-aw}
+DLC=${DLC:-"/mnt/media/Xbox 360 DLC/Advanced Warfare (41560914)/0000000000000000/41560914"}
 JOBS=${JOBS:-$(nproc)}
 CLANG=${CLANG:-clang++-18}
 XENON=$REPO/XenonRecomp
@@ -41,16 +45,38 @@ if [ ! -x "$XENON_EXE" ] || [ ! -x "$ANALYSE_EXE" ]; then
     cmake --build "$XENON/build" --target XenonAnalyse XenonRecomp -j "$JOBS" > "$LOGS/xenon_build.log"
 fi
 
+# The multiplayer as title update 17 makes it: the update's own patch applied
+# to the disc's executable, as setup/setup.sh --dlc does. The game makes it
+# again in memory at every start; this copy is for the recompiler.
+if [[ " $TITLES " == *" awmp17 "* ]] && [ ! -f aw/tu17/default_mp.xex ]; then
+    step "apply the title update's patch to default_mp.xex"
+    mkdir -p aw/tu17
+    patcher=$XENON/build/xexpatch
+    if [ ! -x "$patcher" ]; then
+        "$CLANG" -std=c++20 -O1 -w -DMW2_HAVE_XEX_PATCHER \
+            "-I$XENON/XenonUtils" "-I$XENON/thirdparty/simde" "-I$XENON/thirdparty/libmspack/libmspack/mspack" \
+            "-I$XENON/thirdparty/tiny-AES-c" "-I$XENON/thirdparty/TinySHA1" \
+            tools/xexpatch.cpp runtime/install/xex_patcher_moves.cpp \
+            "$XENON/build/XenonUtils/libXenonUtils.a" "$XENON/build/thirdparty/disasm/libdisasm.a" -o "$patcher"
+    fi
+    python3 tools/aw_dlc.py "$DLC" --patch aw/tu17/default_mp.xexp > "$LOGS/extract_update_patch.log" 2>&1
+    "$patcher" aw/tu0/default_mp.xex aw/tu17/default_mp.xexp aw/tu17/default_mp.xex.part > "$LOGS/xexpatch.log" 2>&1
+    mv -f aw/tu17/default_mp.xex.part aw/tu17/default_mp.xex
+    python3 tools/check_aw_xex.py aw/tu17/default_mp.xex || { rm -f aw/tu17/default_mp.xex; exit 1; }
+fi
+
 for t in $TITLES; do
+    DIR=aw/tu0
     case "$t" in
-        aw)   XEX=default;    PPC=ppc_aw;    TOML=AW.toml;   TABLES=aw_switch_tables.toml;   WANT="207 210 415" ;;
-        awmp) XEX=default_mp; PPC=ppc_aw_mp; TOML=AWMP.toml; TABLES=awmp_switch_tables.toml; WANT="204 230 415" ;;
-        *) echo "TITLES: aw or awmp, not $t" >&2; exit 1 ;;
+        aw)     XEX=default;    PPC=ppc_aw;         TOML=AW.toml;        TABLES=aw_switch_tables.toml;        WANT="207 210 415" ;;
+        awmp)   XEX=default_mp; PPC=ppc_aw_mp;      TOML=AWMP.toml;      TABLES=awmp_switch_tables.toml;      WANT="204 230 415" ;;
+        awmp17) XEX=default_mp; PPC=ppc_aw_mp_tu17; TOML=AWMP.tu17.toml; TABLES=awmp_switch_tables.tu17.toml; WANT="213 137 415"; DIR=aw/tu17 ;;
+        *) echo "TITLES: aw, awmp or awmp17, not $t" >&2; exit 1 ;;
     esac
     export MW2_TITLE=$t MW2_VERSION=tu0
-    step "recompile $XEX.xex ($t) into $PPC/"
-    python3 tools/xexdump.py aw/tu0/$XEX.xex aw/tu0/$XEX.pe > "$LOGS/${t}_xexdump.log" 2>&1
-    "$ANALYSE_EXE" aw/tu0/$XEX.xex config/$TABLES > "$LOGS/${t}_analyse.log" 2>&1
+    step "recompile $DIR/$XEX.xex ($t) into $PPC/"
+    python3 tools/xexdump.py $DIR/$XEX.xex $DIR/$XEX.pe > "$LOGS/${t}_xexdump.log" 2>&1
+    "$ANALYSE_EXE" $DIR/$XEX.xex config/$TABLES > "$LOGS/${t}_analyse.log" 2>&1
     python3 tools/intext_switch_tables.py > "$LOGS/${t}_intext_tables.log" 2>&1
     rm -rf "$PPC" && mkdir "$PPC"
     (cd config && "$XENON_EXE" "$TOML" ../XenonRecomp/XenonUtils/ppc_context.h) > "$LOGS/${t}_recomp.log" 2>&1

@@ -24,11 +24,12 @@
         android:textColor="#C8D0D8"
         android:textSize="13sp" />
 
+    <!-- Which folder of the console's, for this game (DlcActivity). -->
     <TextView
+        android:id="@+id/dlc_hint"
         style="@style/SettingHint"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="@string/dlc_hint" />
+        android:layout_height="wrap_content" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -56,6 +57,16 @@
             android:layout_marginStart="6dp"
             android:text="@string/dlc_add_files" />
     </LinearLayout>
+
+    <Button
+        android:id="@+id/dlc_build"
+        android:background="@drawable/bg_button_action"
+        android:textColor="#E8EAED"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/dlc_build_now"
+        android:visibility="gone" />
 
     <ProgressBar
         android:id="@+id/dlc_progress"

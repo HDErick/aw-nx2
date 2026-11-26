@@ -79,6 +79,18 @@ ISO="/path/to/Call of Duty - Advanced Warfare (Game Disc).iso" bash switch/build
 result is `out/switch-aw/aw.nro`. After the first build, `ninja -C out/switch-aw`
 rebuilds the runtime alone.
 
+The multiplayer is a program of its own, built the same way with `TITLE=awmp`
+(the disc's `default_mp.xex`, to `out/switch-awmp/awmp.nro`) or `TITLE=awmp17`
+(the same executable with title update 17 applied at its start, for the map
+packs and Exo Zombies, to `out/switch-awmp17/awmp17.nro`). The launcher, the
+homebrew menu's one entry, is a small libnx program:
+
+```sh
+cmake -S switch/launcher -B out/switch-launcher -G Ninja \
+      -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake
+ninja -C out/switch-launcher            # out/switch-launcher/aw-nx.nro
+```
+
 ## Installing
 
 ```sh
@@ -89,10 +101,13 @@ python3 tools/xdvdfs.py "<Install Disc>.iso" stage/dlc content/
 
 | On the SD card | From |
 | --- | --- |
-| `sdmc:/switch/aw-nx/aw.nro` | `out/switch-aw/aw.nro` |
-| `sdmc:/aw-nx/game/` | `stage/game/` (default.xex, the .ff and .bik files) |
-| `sdmc:/aw-nx/dlc/` | `stage/dlc/` |
-| `sdmc:/aw-nx/.env` | optional: `MW2_...=value` lines, see below |
+| `sdmc:/switch/aw-nx/aw-nx.nro` | `out/switch-launcher/aw-nx.nro` (the homebrew menu's entry) |
+| `sdmc:/aw-nx/bin/aw.nro` | `out/switch-aw/aw.nro` (the campaign) |
+| `sdmc:/aw-nx/bin/awmp.nro` | `out/switch-awmp/awmp.nro` (multiplayer, the disc's) |
+| `sdmc:/aw-nx/bin/awmp17.nro` | `out/switch-awmp17/awmp17.nro` (optional: multiplayer with title update 17) |
+| `sdmc:/aw-nx/game/` | `stage/game/` (default.xex, default_mp.xex, the .ff and .bik files) |
+| `sdmc:/aw-nx/dlc/` | `stage/dlc/`, and any map packs, Compatibility Packs and the title update (below) |
+| `sdmc:/aw-nx/.env` | the launcher writes it; more `MW2_...=value` lines can be added, see below |
 
 Copy them with the card in a reader, or over the network with
 `switch/dev/stage.py` (resumable, through nxdev). The first start of a level

@@ -550,6 +550,16 @@ extern "C" void aw_nx_report_exit(const char* how, int code)
     Line("[E] process memory %llu of %llu MB; heap arena %zu MB, %zu MB of it free; %zu MB of the heap free\n",
          (unsigned long long)(used >> 20), (unsigned long long)(total >> 20), size_t(heap.arena) >> 20,
          size_t(heap.fordblks) >> 20, HeapFree() >> 20);
+    Handle limits = INVALID_HANDLE;
+    s64 threads = -1, threadLimit = -1;
+    if (R_SUCCEEDED(svcGetInfo(reinterpret_cast<u64*>(&limits), InfoType_ResourceLimit, INVALID_HANDLE, 0)) &&
+        limits != INVALID_HANDLE)
+    {
+        svcGetResourceLimitCurrentValue(&threads, limits, LimitableResource_Threads);
+        svcGetResourceLimitLimitValue(&threadLimit, limits, LimitableResource_Threads);
+        svcCloseHandle(limits);
+    }
+    Line("[E] threads: %lld of the %lld the system allows\n", (long long)threads, (long long)threadLimit);
     auto fp = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
     for (int depth = 0; depth < 40 && Readable(fp); depth++)
     {

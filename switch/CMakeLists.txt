@@ -24,7 +24,7 @@ endif()
 
 get_filename_component(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 
-set(AW_NX_TITLE "aw" CACHE STRING "aw (campaign) or awmp (multiplayer)")
+set(AW_NX_TITLE "aw" CACHE STRING "aw (campaign), awmp (multiplayer) or awmp17 (multiplayer with title update 17: map packs, Exo Zombies)")
 set(AW_NX_PPC_LIBRARY "${ROOT}/out/switch-ppc-${AW_NX_TITLE}/libppc_${AW_NX_TITLE}.a"
     CACHE FILEPATH "The recompiled code, from switch/build_ppc.sh")
 set(AW_NX_MESA_SDK "/root/nx/mesa/mesa-unified-install/opt/devkitpro/portlibs/switch"
@@ -43,8 +43,13 @@ elseif(AW_NX_TITLE STREQUAL "awmp")
     set(TITLE_DEFINITIONS MW3_TITLE=1 AW_TITLE=1 AW_TITLE_MP=1)
     set(PLAYLISTS "${ROOT}/relay/playlists_aw.info")
     set(NRO_NAME "Call of Duty: Advanced Warfare MP")
+elseif(AW_NX_TITLE STREQUAL "awmp17")
+    set(PPC_DIR "${ROOT}/ppc_aw_mp_tu17")
+    set(TITLE_DEFINITIONS MW3_TITLE=1 AW_TITLE=1 AW_TITLE_MP=1 AW_TITLE_TU17=1)
+    set(PLAYLISTS "${ROOT}/relay/playlists_aw.info")
+    set(NRO_NAME "Call of Duty: Advanced Warfare MP (map packs)")
 else()
-    message(FATAL_ERROR "AW_NX_TITLE must be aw or awmp, not '${AW_NX_TITLE}'")
+    message(FATAL_ERROR "AW_NX_TITLE must be aw, awmp or awmp17, not '${AW_NX_TITLE}'")
 endif()
 foreach(required "${PPC_DIR}/ppc_config.h" "${PPC_DIR}/stubs_generated.cpp")
     if(NOT EXISTS "${required}")
@@ -73,6 +78,12 @@ list(APPEND RUNTIME_SOURCES
      "${ROOT}/runtime/online/server.cpp"
      "${ROOT}/runtime/online/demonware.cpp"
      "${PPC_DIR}/stubs_generated.cpp")
+
+# awmp17's patcher (runtime/install/xex_patcher_moves.cpp and XenonRecomp's
+# sources it takes) is in its libppc_awmp17.a, compiled by clang
+# (switch/ppc/CMakeLists.txt); install.cpp sees only its header.
+set(XENON "${ROOT}/XenonRecomp")
+list(REMOVE_ITEM RUNTIME_SOURCES "${ROOT}/runtime/install/xex_patcher_moves.cpp")
 
 add_executable(aw_nx ${RUNTIME_SOURCES})
 set_target_properties(aw_nx PROPERTIES OUTPUT_NAME "${AW_NX_TITLE}" SUFFIX ".elf")
@@ -144,6 +155,14 @@ target_include_directories(aw_nx PRIVATE
     "${SIMDE_DIR}" "${SIMDE_DIR}/simde"
     "${CMAKE_BINARY_DIR}/generated"
     "${VULKAN_INCLUDE}")
+if(AW_NX_TITLE STREQUAL "awmp17")
+    target_compile_definitions(aw_nx PRIVATE MW2_HAVE_XEX_PATCHER=1)
+    target_include_directories(aw_nx PRIVATE
+        "${XENON}/XenonUtils"
+        "${XENON}/thirdparty/libmspack/libmspack/mspack"
+        "${XENON}/thirdparty/tiny-AES-c"
+        "${XENON}/thirdparty/TinySHA1")
+endif()
 target_compile_options(aw_nx PRIVATE -fwrapv
     # The crash report walks the frame-pointer chain (runtime/switch/crash_switch.cpp).
     -fno-omit-frame-pointer

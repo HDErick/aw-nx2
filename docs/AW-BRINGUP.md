@@ -1080,12 +1080,33 @@ does:
   were loading levels on the same PC, and the run was not repeated. With
   no bots set this is Find Match under another name.
 - At 1, as the file has it, the title searches for nobody and starts.
-  With the host's bots that is a practice match, the nearest to what the
-  mode was. Without bots (`MW2_BOTS` unset, the app's Bots at 0) the
-  match starts and is forfeited after twenty seconds for want of an
-  enemy.
+  Without bots the match was forfeited after twenty seconds for want of
+  an enemy, which is what a player met on the Flip 2 with the app's Bots
+  at 0.
 
 The playlist's `numaislots` added no bots.
+
+**The mode's own bots (26 November 2026).** The executable has the mode
+under the name practice round: the menu sets the dvar `practiceroundgame`
+when the lobby opens (read at `839B1FFC` in the disc's multiplayer: 0 in
+the main menu, 1 in the lobby and in the match), a second dvar,
+`practiceroundBotTeamLimit` (3, at most 6), replaces the lobby's bot limits
+while it is set (`sub_826D2C10`), and the bots get clothes of their own
+(`mp/practiceroundcostumetable.csv`). So it was a match filled with bots.
+What it does not do itself is switch the bots on: with `practiceroundgame`
+at 1 and nothing else nobody joins. The lobby's bots fill only when its
+connect type is `fill_open`, whose default is the dvar
+`bot_AutoConnectDefault`, and the publisher's playlist must have set that;
+ours did not. `relay/playlists_aw.info` now has `rule
+bot_AutoConnectDefault fill_open` in that playlist, and on Windows the
+match starts with a team beside the player and one against, with no
+forfeit (`private-captures\mppolish\pc_aw_crp_*`). The rule goes when the
+lobby is left: a System Link game created after it has connect type 0 and
+no bots. The app's Bots, when not 0, still decides (`aw_bots.cpp` writes
+the lobby's rules after the title's defaults). The relay at
+`mw3.yassin.app` has no playlists of its own for this title, so every copy
+reads the file its release was built with; a relay given one must carry
+the same line.
 
 **Not seen:** either on a device; Exo Survival's Find Match past round 1;
 its Private Match.
@@ -1444,74 +1465,259 @@ report's (`MW2_REPORT_SECONDS=1`). Evidence in
 | Exo Zombies' rounds, **with the test harness that is not in the source** | round 7 and 12,880 points after five minutes; 119.9 frames a second over the last four, 95.7% on time, no fault | `thor-dlc-zombies-outbreak-round7-test-harness.png`, `.log` |
 | The campaign beside it | starts (the disc's, as before) | |
 
+### Seen on the Retroid Pocket Flip 2 (Adreno 650, 60 Hz)
+
+After the merge, as a player with a PC does it: `setup\setup.cmd -Game aw
+-Dev -Suffix .dlc -Device <the Flip> -Dlc <folder>` with a folder of nine of
+the owner's packages and the update (3.2 GB: the six Compatibility Packs,
+the Season Pass, Atlas Gorge, Havoc). Setup built the three libraries
+(`aw 2d5c2fcf4eac`, `awmp e269159b7302`, `awmp17 06fc007e86fc`), installed
+both packages and pushed the install disc's packages and the folder's to
+`files/dlc` in 4 min 17 s with the code already compiled; the game folder
+was pushed with adb. Evidence in `private-captures\aw\flip-dlc-*`.
+
+| | Seen | Evidence |
+|---|---|---|
+| The launcher | Multiplayer, Exo Zombies and Add DLC entries; the campaign's title screen at 60 FPS | `flip-dlc-launcher-after-setup.png` |
+| A match through the relay with a PC | the update's multiplayer starts (the patch applies as on Windows); Join Game lists "dlcPC, Atlas Gorge, 1 (12), Team Deathmatch"; in play with four bots at 2 to 2: 60.7 frames a second over the last minute, 97.6% on time. One stall report was logged on the way in | `flip-dlc-relay-*`, `pc-dlc-relay-host-with-flip.png` |
+
 **Not seen:** two phones together on a pack's map (the second device was a
-PC); the Retroid Pocket Flip 2, whose storage had no room for a second copy
-of the game beside the owner's (the patcher alone was run there, and makes
-the right executable); `setup -Dlc` copying the packages to a phone (they
-were pushed with adb to the same folder); a match by normal play in Exo
-Zombies past round 1.
+PC both times); Exo Zombies and a match with bots alone on the Flip 2; a
+match by normal play in Exo Zombies past round 1.
 
-## Played from the two images (25 November 2026)
+## The aim after a sprint (26 November 2026)
 
-A tester with a Retroid Pocket 5 kept both `.iso` files in a folder of their
-own on the SD card (`Roms/xbox 360/Call Of Duty - Advanced Warfare/`) and
-chose that folder. v0.1.0 took any folder for a disc's extracted files: the
-build screen answered that there was no `default.xex` in it, and the install
-screen switched to **Copy the game files into the app**, which then failed
-the same way. Chosen as files, the images did work in v0.1.0, and both discs
-were copied: 12 GB on the device's own storage. Reproduced with that layout
-on the Flip 2 and the Thor from a build of the published commit
-(`private-captures\aw\sd-repro-*.png`, `sd-flip-repro-*.png`).
+A tester's recording (a Retroid Pocket 5, the disc's multiplayer): from a
+standstill the weapon comes up to the sight in about a quarter of a second;
+after a sprint or a slide it stays where it was, then is at the sight four or
+five frames later. He asked whether an animation is missing. Nothing is:
+this is what the title does with the times the weapon's own asset gives, and
+the Windows build does the same.
 
-What changed:
+**What the title does.** Letting go of a sprint with the left trigger held
+puts the weapon in its sprint-out state for the asset's sprint-out time, and
+the aim starts in that same frame: the aim fraction of the player state
+climbs all through the sprint-out, at the asset's slower "aim in from a
+sprint" rate. The field of view narrows with the fraction from the first
+frame. The view model does not follow it yet: it plays the sprint-out and
+only joins the aim towards that state's end, by when the fraction is at two
+thirds to four fifths. What the eye sees as the aim is the rest, 60 to
+100 ms: four to six frames at 60 a second.
 
-- **A folder of images** is taken as the images in it. Each is told by what
-  it holds, never by its name (`DiscImage.kind`): the install disc by its
-  package folder, the game disc by both executables and the title's number
-  in the campaign's. The build screen and the install screen both do this,
-  in every title.
-- **Both discs are played where they lie.** The game disc goes through the
-  image volume as in the other titles; the install disc's two packages are
-  STFS volumes that start at an offset of the second image, and
-  `ReadVolume::OpenPackage(source, offset, size)` reads them there
-  ([runtime.md](runtime.md)). With `link`, the installer copies nothing of
-  the install disc and only sees that each package is one.
-- **The choice between the two ways is the player's** (`Prefs.installByCopy`):
-  only a tap changes it. A source that allows one way only (a folder of
-  extracted files) shows Copy, says why under the two options, and leaves
-  the choice as it was for the next image.
-- **Images are looked for** on the device's storage and each memory card,
-  four folders below the root (`DiscImage.search`), where it was the
-  Download folders only.
+**The weapon's times** are in its definition (title.h, `T_DATA_WeaponTable`),
+in milliseconds:
 
-Seen on the Retroid Pocket Flip 2 (`com.aw.recomp.sd`, release-signed; both
-images in `ROMs/xbox 360/Call Of Duty - Advanced Warfare/` on its SD card
-and none in Download; `private-captures\aw\sd2-*.png`, `.log`):
+| | sprint in | sprint out | aim in | aim in from a sprint | aim out |
+|---|---|---|---|---|---|
+| ASM1 (`iw5_asm1_mp`, the first class's, and the other submachine guns) | 150 | 200 | 200 | 300 | 200 |
+| Bal-27, AK12 | 200 | 250 | 250 | 349 | 250 |
+| MORS | 300 | 300 | 349 | 449 | 400 |
+| Atlas 45 | 200 | 200 | 125 | 224 | 125 |
 
-| | Seen |
-|---|---|
-| Over a build of v0.1.0 with its game code and both discs copied | the game does not start: "built for another version of the app", **Build on this device**; the build screen names the old toolchain package, and with toolchain 2 in its place builds again in 11 min 35 s; the game then starts from the copies |
-| **Settings → Change where the game is read from**, the folder chosen in the app's browser | both images named, each under its disc; **Play from the disc image** stays chosen; chosen as Copy, it stays Copy over another pick and over leaving the screen; a folder with a `default.xex` in it shows the reason in place of the option; an empty folder says that it holds nothing of this game |
-| **Install** from the images, then **Remove** | set up in a second; the 11.99 GB of copies offered and removed, 60 MB left in the app |
-| From a new install (data cleared, no toolchain package) | the game disc found on the card by itself, with no storage permission given; with the folder moved two folders deeper it is not found, and **Browse**, the folder, **Use this folder** takes it; toolchain 2 downloaded (the drafted `toolchain-v2`, served as [android-releases.md](android-releases.md#trying-the-update-without-publishing) says, its hash checked by the app) and installed; the build 13 min 24 s with 24 GB being copied to the card meanwhile; **Install & Play** starts the game 1.7 s later from both images |
-| Seoul (`devmap seoul`, to the first thirty frames of the level, which are its opening) | from the images 14.0, 13.7 and 13.9 s; from the copies 13.9 and 13.7 s (15.2 s once with a file copy running beside it) |
-| A match: System Link, Create Game, Start Game on Retreat, to the team menu over the map (timed from the tap, a quarter of a second either way) | from the images 7.7, 7.8 and 7.2 s; from the copies 7.8, 7.5 and 7.1 s; then Auto-Assign, the class and the match's countdown at 60 FPS |
+**How it was measured.** `MW2_TRACE_AIM=1` (runtime/weapon_timing.cpp) logs
+the held weapon's times, then every frame of an aim with the player state's
+command time (the game's clock, so a long frame is a long step and not a
+wrong rate), the weapon state and the fraction, and a line for the whole
+aim. The player state and the table were found in the running Windows game:
+the floats that are 0 from the hip and 1 at the sight, of those the one
+that climbs by the frame's milliseconds, and the words beside it by what a
+sprint, a slide and a weapon switch change. A scripted pad
+(`MW2_INPUT_SCRIPT`) aims from a standstill, after a sprint, in a slide and
+after one.
 
-The first run of each was the first read of those files since the images
-were put on the card; the device was not restarted between runs, so what
-Android held in memory from one run was there for the next, either way.
+The ASM1 on Windows, one aim after a sprint (state 36 is the sprint-out):
 
-The other titles, the same day and device, each from its image alone in a
-folder of its own on the card (`ROMs/xbox 360/Modern Warfare 2/` and so on;
-another copy of each lay in Download), the folder chosen with **Use this
-folder** on the install screen: Modern Warfare 2, Modern Warfare 3 and Call
-of Duty 4 each name the image in it as the source, keep **Play from the disc
-image** and set the game up from it. Their game code was then built on the
-device with toolchain 2 (Modern Warfare 2 in 5 min 12 s, Call of Duty 4 in
-4 min 26 s, Modern Warfare 3 in 7 min 15 s) and each started from the card's
-image: Modern Warfare 2 to its title screen, Call of Duty 4 into its opening
-scene, Modern Warfare 3 into its opening film, at 60 FPS.
+```
+aim: 69117 (+17 ms): weapon state 36 with 200 ms left, aim 0.057
+aim: 69150 (+33 ms): weapon state 36 with 167 ms left, aim 0.167
+aim: 69200 (+33 ms): weapon state 36 with 117 ms left, aim 0.333
+aim: 69251 (+35 ms): weapon state 36 with 66 ms left, aim 0.503
+aim: 69300 (+32 ms): weapon state 36 with 17 ms left, aim 0.667
+aim: 69351 (+34 ms): weapon state 0 with 0 ms left, aim 0.837
+aim: 69400 (+32 ms): weapon state 0 with 0 ms left, aim 1.000
+aim: at the sight 300 ms and 12 frames after it began in weapon state 36, which ended after 251 ms with the aim at 0.84
+```
 
-Not tried: a Retroid Pocket 5 itself (the Flip 2 has the same chip and the
-same maker's Android 13), a card slower than this one, and a level played
-through from the images.
+Each step is the frame's milliseconds over 300, the asset's number, and
+from a standstill over 200: the fraction is the title's arithmetic on its
+own clock, the same in every frame however long the frame was. Every frame
+of one such aim was dumped (`pc-mp-aim-after-sprint-frames.jpg`): the weapon
+is still in its sprint pose with the fraction at 0.48 and the view already
+narrower, beside the sight at 0.55 and on it at 0.83.
+
+**Not measured on the devices.** The trace is in the Android build, which
+ran on the Retroid Pocket Flip 2 (below), but no aim was traced there or on
+the AYN Thor: the same recompiled movement code runs on both, and only the
+frame's length differs.
+
+### The yellow wedge in the same recordings
+
+The tester's map is Solar with **Sun shadows** on: a translucent yellow or
+orange slab with stepped stripes over a third of the view, on every third
+frame for seconds. It is the sun-shadow flicker and not a second fault: a
+region that should be in shadow is lit for a frame, with the shadow map's
+stair-stepped edge, and Solar's sunlight is warm. On Windows on `mp_solar`
+with eight bots and `MW2_SHADOWS=1` a sunlit patch covers a wall for three
+dumped frames, is gone for the next four and back two frames later, the
+camera on the same wall (`pc-mp-solar-sun-shadow-flicker-wall.jpg`). The
+cause is open; Sun shadows on Auto or Off is the way round it.
+
+### The update's multiplayer built on the Flip 2 again (26 November 2026)
+
+`com.aw.recomp.fb2`, the game folder on the memory card (the settings'
+game directory; the packages are then copied beside it, to the card), the
+disc's two libraries from a game package. **Add DLC → Choose a folder** on
+a folder with the update, Havoc, Atlas Gorge, the Season Pass, the two
+installer packages and one Compatibility Pack of the six: copied in 6 min
+(5.6 GB, card to card), the build started by itself and took 361.1 s (212
+files, eight compilers), **Exo Zombies** appeared in the launcher and
+Multiplayer came up as 1.20 at 60 FPS (`flip-fb2-*`). The title then showed
+its notice that required content was added to the downloads and offered
+only the main menu: with one Compatibility Pack of six it does not go on.
+Not seen in this run either: a match on a pack's map and Exo Zombies from
+the library built on the phone.
+
+## The whole folder on the Flip 2, the Compatibility Packs, the render multiplier (26 November 2026)
+
+### Map packs and Exo Zombies from the library built on the phone
+
+`com.aw.recomp.fb3` on the Retroid Pocket Flip 2, the game folder on the
+memory card (8.9 GB were free on the device and 106 GB on the card, so the
+`dlc` folder beside it is on the card too), the disc's two libraries from a
+game package. **Add DLC → Choose a folder** on the owner's whole `41560914`
+(thirteen packages and the two updates, 10.05 GB): copied card to card in
+15 minutes, and the build started by itself. The device's slot ended at 91
+of 212 files; opened again, the app carried on from there and built the
+other 121 in 192 s. Evidence in `private-captures\aw\flip-fb3-*`.
+
+| | Seen | Evidence |
+|---|---|---|
+| The title's notice | none with all six Compatibility Packs: Multiplayer's menu, 1.20, at 60 FPS | `flip-fb3-updated-mp-all-six-packs-no-notice.jpg` |
+| The maps | Bonus Maps lists the thirteen of the owner's packs | `flip-fb3-bonus-maps-thirteen.jpg` |
+| A pack's map with bots | System Link, Compound (Supremacy), Team Deathmatch, three bots a side: 253 s in play, 60.6 frames a second (the lowest second 57), 8.5 ms of the graphics chip a frame, the longest frame 90 ms; 16 to 19 when it was left | `flip-fb3-compound-system-link-bots.jpg`, `.log` |
+| Exo Zombies | the launcher's entry: the intro movie, System Link, Create Game, Outbreak, round 1 at 60 FPS | `flip-fb3-zombies-outbreak-round1.jpg` |
+| Exo Zombies' rounds, **with the test harness that is not in the source** (a player takes no damage and what hit him takes it instead) | round 5 and 7,920 points after five minutes: 60.7 frames a second (no second under 60), 8.1 ms of the chip a frame, the longest frame 22 ms | `flip-fb3-zombies-outbreak-round5-test-harness.jpg`, `.log` |
+
+The match and the rounds ran in a build of the commit before this section's
+with that harness compiled in; the build with the changes below then
+started the updated multiplayer from the same library.
+
+### Which Compatibility Packs, and what the app says
+
+With Compatibility Pack 6 taken out of the `dlc` folder, and again with
+only Pack 3 taken out, the title stops at Multiplayer's menu with a notice
+(in the update's language) that the new required content is free and has
+to be downloaded, and offers Xbox Live or the main menu
+(`flip-fb3-notice-without-pack6-and-without-pack3.jpg`); with one of the
+six it was the notice of the run above. Every pack counts, then, and the
+title cannot say which is missing. The app does: a package is a
+Compatibility Pack by the marker `dlccompat<n>.id` at its root
+(`StfsPackage.rootFiles`, `Dlc.missingCompatibilityPacks`), and with one
+missing the multiplayer stays the disc's (`TitleUpdate.inUse`). Seen with
+Pack 3 out: the start screen's entry reads **ADD DLC · 1 MISSING** and Exo
+Zombies is not offered, Add DLC says "Still missing: Compatibility Pack 3"
+and where the packs are, and the log has `map packs: 10 packages and the
+title update; not here: Compatibility Pack 3`
+(`flip-fb3-launcher-add-dlc-1-missing.jpg`,
+`flip-fb3-add-dlc-names-compatibility-pack-3.jpg`). With the pack back the
+same build starts the update's multiplayer.
+
+### The render multiplier on the AYN Thor (26 November 2026)
+
+**Settings → Internal render multiplier** (`MW2_SCALE`), the game started
+again for each, the disc's multiplayer: System Link, Retreat, Team
+Deathmatch, six bots, the same script of walking and shooting, 120 Hz, sun
+shadows off as Auto has them there. The match's 75 seconds by the
+per-second report (`MW2_REPORT_SECONDS=1`), and the lobby with the operator
+close up:
+
+| multiplier | frame | match: frames a second (lowest second) | match: graphics chip, ms a frame | lobby: frames a second | lobby: ms a frame |
+|---|---|---|---|---|---|
+| 1x | 1280x720 | 119.7 (113) | 3.6 | 119.7 | 4.8 |
+| 2x | 2560x1440 | 114.2 (78) | 7.6 | 89.7 | 10.8 |
+| 3x | 3840x2160 | 66.1 (50) | 14.8 | 47.9 | 20.7 |
+
+**The picture.** Right at 1x. At 2x and 3x the menus and the lobby were
+right and the match was a white wash
+(`thor-mp-scale2-scale3-retreat-white-before.jpg`), the same on Windows
+(`pc-mp-scale2-retreat-white-before.jpg`): the luminance write-back above
+was left out under a scale, so the title took the scene for pitch dark.
+It now reads the surface at its drawn size and writes each texel as the
+mean of those drawn for it (`renderer_resolve.cpp`); on Windows the match
+is right at 2x and at 3x, the luminance written back 8,118 and 6,336 times
+one frame late (`pc-mp-scale2-retreat-exposure-fixed.jpg`,
+`pc-mp-scale3-retreat-exposure-fixed.jpg`). On the Thor the fixed build's match is
+right at 2x and at 3x as well (`thor-mp-scale2-scale3-retreat-exposure-fixed.jpg`,
+three views of each), the log saying `the scene's luminance (16x16 floats)
+is written back` in both; the table's match columns for 2x and 3x are of
+those two runs (the device at 86 to 88 C after half an hour of other
+runs), its lobby columns of the white picture, which draws the same
+passes there.
+
+`pc-mp-scale3-retreat-exposure-fixed.jpg`). **Not seen:** the fixed build
+at 2x or 3x on the Thor; the table's two rows are of the white picture,
+which draws the same passes.
+
+### The sun's far shadows (26 November 2026)
+
+A tester on a Retroid Pocket 5 saw shadows flicker with Sun shadows on, and
+on Solar a patch of ground lit for single frames. It showed on the Flip 2,
+the AYN Thor and Windows alike, the camera standing still.
+
+**What the frame does.** The sun has two shadow maps a frame, both drawn
+into the depth surface at tile 0 (1040 wide, D24FS8) and resolved to
+textures: the near one (ten casters outdoors on Solar, to 19840000) and the
+far one (539 there, to 19C40000). Before the far map's casters the title
+calls D3D's `Clear` on a rectangle in the middle of it with z 1, the
+nearest depth: the part of the far map the near map covers, where casters
+then fail the depth test and cost nothing. `Clear` of a rectangle is two
+draws of rectangles with the depth test ALWAYS in depth-only mode: the
+tiles it covers whole as a surface 520 wide at 4x, the columns and rows
+round them as strips of the surface itself.
+
+The casters are a draw list a worker records into a D3D command buffer
+(worker command 32, `sub_827FCFF0`), and the list's function
+(`sub_828174A8`) runs that buffer (`sub_8226D458`) and then draws what the
+worker did not record. Both begin with that `Clear`. So a frame is: clear
+the map; in the buffer, the middle's rectangles and the casters; after the
+buffer, the middle's rectangles again and no caster. When the backend
+reaches the list before a worker has taken it, it takes the list back and
+draws all of it after its own rectangles; when the worker is part way, the
+worker stops, the buffer holds the first casters and the rest follow the
+second pair of rectangles.
+
+**The fault.** The renderer took every such rectangle for MW2's clear of
+EDRAM and emptied every depth image ([rendering.md](rendering.md)). The far
+map therefore held the casters drawn after the second pair: none in a
+frame whose worker was in time, all 539 in one the backend drew itself,
+some in between. Which frame was which followed the workers' timing, about
+one in five on Windows and one in four on the Flip 2, and the shadows a few
+metres out came and went with it. Never queueing the lists (every frame
+drawn by the backend) gave no flicker, which is what pointed at the order
+and away from the cascades: their matrices, the shadow maps' draws and the
+lit draws' constants and textures are the same in both kinds of frame.
+
+**The fix.** A rectangle of that kind with a depth other than zero, short
+of both ends of the row, where a depth surface is, is left undrawn
+(`renderer_draw.cpp`). The far map then holds every caster in every frame,
+and the part the title meant to mask holds casters too, which it does not
+read.
+
+On Windows (NVIDIA), every frame dumped and compared with the frames
+before and after it, the camera still, single-frame changes of more than
+3,000 of 230,400 pixels:
+
+| map | before | after |
+|---|---|---|
+| Solar | 630 of 1,862 frames | 0 of 12,842 (four runs) |
+| Riot (more than 1,000 pixels) | 422 of 3,849 | 0 of 5,160 standing; 3 of 4,672 walking about, by the fire's smoke |
+
+On the Retroid Pocket Flip 2 (Turnip), Solar with `MW2_SHADOWS=1`, 157
+seconds of play recorded while walking (`tools/visualqa`, its walk): 60.4
+frames a second, 20,914 such rectangles left undrawn, and no patch lit or
+lost for a frame with the camera still; the seven frames the check of that
+day marked are fast turns past posts and walls. **Not done:** a recording
+standing still on the Flip 2 with the fix beside one without it (the run
+without it had the sun's shadows off, as Auto has them there), the AYN
+Thor, and Modern Warfare 2, Modern Warfare 3 and Call of Duty 4 with their
+sun shadows on, for which the change is switched off.

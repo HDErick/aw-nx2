@@ -4,7 +4,221 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
 
 ## [Unreleased]
 
+### Fixed
+- **No shadow, model or held weapon goes missing for a frame while a
+  shader compiles (all four games on Android).** With "Compile shaders in
+  the background" on, which it is unless you turned it off, a draw whose
+  pipeline was not built yet was skipped until it was. That is meant for
+  surfaces seen for the first time, which then come a moment late. It also
+  took out things already on screen. The sun's shadow casters and the depth
+  pass before the models have no pixel shader of their own, and their
+  pipeline was named after whichever one the game had loaded last: each
+  time that changed they were a new pipeline, and for the frame or two it
+  compiled in every sun shadow was gone, and the models drawn against that
+  depth with them (a fuel tank and half a shed wall in Modern Warfare 2's
+  Rust, seen through for one frame). And the held weapon blinked when its
+  lighting changed its shaders. Now a draw that writes no colour is drawn
+  with a pixel shader that does nothing and one blend and mask, so its
+  pipeline depends on the vertex shader alone, and it is built at the draw
+  and never skipped (9 such pipelines in a first match, 32 to 40 ms in
+  all); and a pipeline or two alone are waited for, 32 ms at most
+  (`MW2_PIPELINE_WAIT_MS`), before their draws are skipped, while a first
+  visit's crowd is skipped as before. On Windows with the Android settings
+  (Rust and Afghan with six bots, every frame written and compared with
+  its neighbours): 9 frames with something missing in 17 minutes of play
+  before, each one a frame where such draws were skipped. On the AYN Thor
+  one frame with a wall missing in a 170 s match before and none after; on
+  the Retroid Pocket Flip 2 the skipped draws that write no colour went
+  from 1,747 to 0. A first Rust match builds 212 pipelines for 228 on the
+  Flip 2 and 208 for 229 on the Thor, at the same 60 and 119 frames a
+  second. The cost is on a first visit only: the waits are late frames (29
+  for 15 on the Flip 2, 41 for 13 on the Thor, none longer than before:
+  46 and 43 ms the longest frame for 48 and 46). `MW2_DEPTH_ONLY_PIPELINES=0`
+  and `MW2_PIPELINE_WAIT_MS=0` are the old way, and `MW2_FRAME_LOG=<file>`
+  writes a line a frame of the draws asked for, drawn and skipped
+  ([docs/rendering.md](docs/rendering.md#pipelines)).
+- **Call of Duty 4 no longer stops for good the first time a level is played
+  on an AYN Thor** (The Bog, 90 to 110 seconds in, a still picture until the
+  game was closed; the second visit played). The sun's occlusion count was
+  waited for inside Qualcomm's driver, which leaves a query or two of a first
+  visit without a count for ever; the count is now read without waiting once
+  its frame has finished, and a query the driver never answers counts
+  nothing (`runtime/gpu/vulkan/renderer_frame.cpp`, all games share it;
+  [docs/rendering.md](docs/rendering.md#occlusion-queries)). Diagnostics
+  builds on Android now write every thread's stack at a `STALL`, which is
+  how it was found.
+
+### Added
+- **Modern Warfare 3: your own map packs, Survival maps and Special Ops
+  missions.** Copy `Content\0000000000000000\415608CB\00000002` off your
+  Xbox 360's hard disk and pick it with **Add DLC → Choose a folder**:
+  nothing is built, and no title update is needed. The packs' maps are under
+  **BONUS MAPS** in a private match, Local Play and System Link, with bots
+  or other players (everybody needs the map's pack); the launcher's new
+  **SPEC OPS MAP PACKS** lists the Survival maps and missions your packages
+  hold and starts the one you choose. The disc's executables were made
+  before any pack and lacked five things the title updates brought, which
+  the runtime now supplies: the maps' rows in the menus (and the packs'
+  list's cursor and height), the animations of a map's swaying props, the
+  soldiers a map's fastfile holds, places for the packs' streamed image and
+  sound files, and a mission's English text
+  ([docs/dlc.md](docs/dlc.md#modern-warfare-3-map-packs-survival-maps-and-special-ops-missions)).
+  On an AYN Thor with the owner's 26 packages: Piazza and Parish with six
+  bots at 118.9 and 117.1 frames a second, Survival on Parish at 118.7, the
+  mission Iron Clad at 118.3, each recorded and checked by `tools/visualqa`.
+  Three pass; on Parish the buildings to one side are missing in some
+  frames for 0.4 s after a respawn, which a respawn on a disc map does not
+  show: an open fault ([docs/dlc.md](docs/dlc.md#what-is-tested)). A System
+  Link game on Piazza between the Thor and a Retroid Pocket Flip 2 through
+  the public relay played for three minutes with the same scoreboard on
+  both. Nobody is given a map: only what your own packages hold is listed
+  or loaded.
+- **Add DLC in Modern Warfare 2's and Call of Duty 4's apps, and
+  `setup.sh --dlc` / `setup.cmd -Dlc` for both and for Modern Warfare 3.**
+  The same copy-the-packages design as Advanced Warfare's. Tested on Windows
+  with packages made from each disc's own files, never with a real pack
+  (the owner has none): Rust loaded from a package in Modern Warfare 2;
+  Call of Duty 4's disc executable mounts a pack and closes it at once and
+  then asks the disc alone, so the runtime now looks in the player's
+  packages for a fastfile the disc has not, and Shipment loaded from one.
+  Add DLC was pressed in both apps on a Retroid Pocket Flip 2 with those
+  packages: copied, listed and mounted by the multiplayer (and the notice
+  of Advanced Warfare's Compatibility Packs it showed there is gone).
+  Setup's `--dlc` for the three older games has been read and
+  syntax-checked, not run end to end
+  ([docs/dlc.md](docs/dlc.md#what-is-untested)).
+- **`tools/release/release.py`: a release is made by one script, behind
+  gates.** It filters the branch into the four public mirrors (refusing a
+  game file, a blob over 20 MB, a path of a game that is not released, or a
+  push that is not a fast-forward), pushes the tags, and checks each
+  drafted APK itself: the workflows ended well, no recompiled code and no
+  game file, the release key, the Turnip package and libadrenotools inside
+  the APK, the game code the published app took still taken (or the notes
+  say it is built again), the build tools published first, and notes of
+  plain text under 1,450 characters. `publish` wants the report of the
+  device gates as well and afterwards fetches every download a player's
+  app would ([docs/android-releases.md](docs/android-releases.md#the-automated-procedure)).
+- **`tools/visualqa`: every test run is recorded and every frame of it
+  checked.** `visualqa.py run <scenario> --device thor` starts a title in a
+  level or a match with bots, records the screen (`adb shell screenrecord`)
+  beside the run's own frame log and the frames the game writes itself, and
+  prints PASS or FAIL with a picture of each fault: whole-frame flicker,
+  patches lit or lost for single frames (the sun shadow's wedge), a lattice
+  of blocks left out of the picture, black, white-washed and one-colour
+  frames in play, ground that goes missing between two frames, a frozen
+  picture, stalls, slow seconds and pop-in that lasts. Its numbers were set
+  on the recordings of the faults players and testers found, and
+  `visualqa.py calibrate` measures them again. `--suite` runs a campaign
+  level and a match against bots of each title on both phones and is run
+  before a release; a run that was not on the bundled Turnip driver fails.
+  A post, a shadow's band or a ribbed wall passing in a fast turn is no
+  longer taken for a patch that flashed (it is looked for in the frames
+  either side), and with that one such frame in calm play fails a run: the
+  faults the suite found were single frames. Advanced Warfare is played
+  from its Game Disc's image with test files of its own, on both phones,
+  and Survival is judged up to the results screen its first wave ends on
+  ([docs/visualqa.md](docs/visualqa.md)).
+- **Advanced Warfare: the app says which Compatibility Packs are missing.**
+  The updated game needs all six, whichever map packs you bought, and with
+  one missing it only showed its own notice that required content had been
+  added to your downloads, with nothing to do but return to the main menu:
+  a tester with one of the six got no further. The app now looks for them
+  itself (each package's `dlccompat<n>.id` marker): **Add DLC** names the
+  ones still to add and where they are on the console's disk, its entry on
+  the start screen reads **ADD DLC · 2 MISSING**, the log has a `map
+  packs:` line, and until all six are there **Multiplayer** stays the
+  disc's version instead of stopping at the notice.
+- **`MW2_TRACE_AIM=1`** (diagnostics builds, Advanced Warfare's disc
+  multiplayer): the held weapon's sprint and aim times from its asset, every
+  frame of an aim down the sight and how long it took. It answers a
+  tester's question: the weapon that stays put after a sprint and is then
+  at the sight within a few frames is the title's own timing (the aim runs
+  under the sprint's end at the weapon's "from a sprint" rate; the ASM1:
+  200 ms of sprint-out, 300 ms of aim, both begun together), the same on
+  Windows ([docs/AW-BRINGUP.md](docs/AW-BRINGUP.md#the-aim-after-a-sprint-26-november-2026)).
+- **Advanced Warfare: your map packs and Exo Zombies with the phone alone.**
+  **Add DLC → Choose a folder**, pick your console's
+  `Content\0000000000000000\41560914` folder (the packs in `00000002` and
+  the title update in `000B0000`, which they need), and that is all: the
+  app copies the packages and then builds the game code of the updated
+  multiplayer itself, in the background with the build's notification, from
+  your disc and your title update. No PC and no terminal. On a Retroid
+  Pocket Flip 2 the copy of 3.5 GB took under a minute and the build
+  5 minutes 58 seconds; the campaign and the disc's multiplayer can be
+  played meanwhile, and afterwards Multiplayer is the updated game (1.20)
+  and Exo Zombies is in the launcher
+  ([docs/dlc.md](docs/dlc.md#advanced-warfare-map-packs-and-exo-zombies),
+  [docs/ondevice-build.md](docs/ondevice-build.md#the-multiplayer-a-title-update-makes)).
+  `setup -Dlc` on a PC still works and is no longer needed. Not played in
+  this run: a match on a pack's map from the library built on the phone.
+
+### Documentation
+- **Every mode of every game, checked again on Windows, the AYN Thor and
+  the Retroid Pocket Flip 2** ([docs/ANDROID-PROGRESS.md](docs/ANDROID-PROGRESS.md#every-mode-of-every-game-25-and-26-november-2026)).
+  Split screen plays on the Flip 2 in all four games and in both Special
+  Ops (with a simulated second controller: none was at hand); Modern
+  Warfare 2's and 3's Find Match and Modern Warfare 2's private match by
+  invitation bring the two devices into one match; Advanced Warfare's Exo
+  Survival starts from the campaign's menu in the app. Three things that
+  looked broken are the games' own: Modern Warfare 2's Find Match timed
+  out only behind a host that took a minute to load on an overloaded PC;
+  Call of Duty 4's console `map` needs Start pressed on the title screen
+  first ([docs/gameplay.md](docs/gameplay.md#loading-a-level-from-the-command-line));
+  and the first run's Brightness screen takes A once the slider was moved.
+
 ### Changed
+- **An app is no longer built without its graphics driver by accident.**
+  The apps bundle the Turnip driver and load it through libadrenotools;
+  neither is in the repository (`android/fetch_deps.sh` fetches both). A
+  tree without them built an app all the same, which ran on the phone's
+  own driver and said so only in its log. On the AYN Thor that is a picture
+  in 32-pixel blocks, missing ground and 50 to 80 frames a second where
+  Turnip gives 119: test apps built that way were taken for a regression of
+  the renderer on 26 November 2026, and none was there (Modern Warfare 3's
+  multiplayer with six bots on current code and Turnip: clean, 118.8 frames
+  a second). The Gradle build of an app now stops when either piece is
+  missing and names it (`bundledDriverCheck`), a tree configured before
+  libadrenotools was fetched is configured again, and CMake refuses one
+  without it. `-PwithoutBundledDriver=true` builds an app for the phone's
+  own driver on purpose; `setup.cmd` passes it, and says so, when the
+  driver cannot be downloaded. A release never lacked the driver: the
+  workflows fetch it.
+- **Modern Warfare 2 holds 120 better: no sun shadows above 60 frames a
+  second**, as the other three games already had it (**Settings → Graphics
+  → Sun shadows → On** keeps them; at 60 and under nothing changes). On
+  the AYN Thor its heaviest views, Team Player's, ran at 80 to 90 frames a
+  second with them and run at 102 to 112 without; S.S.D.D. spent 39 seconds
+  of 160 under 115 and spends none; the Gulag 63 and 17
+  ([docs/android.md](docs/android.md#adreno-7xx-snapdragon-8-gen-2-class)).
+- **An update of the app no longer asks you to build the game code again
+  unless the code really changed, and then does it for you.** Nothing has
+  to be built to get this: the game code you have is taken as it is, in all
+  four games.
+  - The app checked the game code against the tools it was made with (the
+    recompiler, its patch, the configuration), so a change of those stopped
+    every game, Modern Warfare 2 and Call of Duty 4 included in November
+    although their code came out the same. It now checks the code itself,
+    the SHA-256 of what the recompiler wrote (`generated-code`): an update
+    whose code is the same costs nothing, and other code is still refused,
+    by the runtime, before any of it runs
+    ([docs/game-library.md](docs/game-library.md#what-they-agree-on)).
+  - When an update does expect other code, an app that builds it on the
+    device starts by itself the moment the update is installed, in the
+    background with a notification (**Updating the game code**), from the
+    disc image chosen before, and compiles only the files that came out
+    different. On the AYN Thor with Modern Warfare 2: 22 seconds for a
+    change of one function (10 of 111 files), with the app never opened,
+    against 3 minutes 14 seconds for both titles from nothing
+    ([docs/ondevice-build.md](docs/ondevice-build.md#after-an-update-of-the-app)).
+    It runs on the charger or above a battery charge you choose (**Settings
+    → Update the game code by itself**, 30% unless changed; it can be turned
+    off), and memory and heat hold it back as before.
+  - The build fetches and installs the toolchain package itself (the
+    separate button is gone). Android asks once whether the app may install
+    it; later toolchains replace it with no question.
+  - `setup\setup.cmd -GameOnly` (`setup/setup.sh --game-only`) after a
+    `git pull` compiles only the files the recompiler wrote differently,
+    and installs nothing when the phone has that code already.
 - **Advanced Warfare plays from its two disc images where they are.** It
   copied both discs into the app, 12 GB on the device's own storage; now
   **Play from the disc image** is the default, as in the other games: the
@@ -58,6 +272,43 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   Warfare names its README.
 
 ### Added
+- **Advanced Warfare's map packs with one command on Linux:
+  `setup.sh --dlc <folder>`.** A tester spent an evening on Linux Mint
+  trying to get his own map packs going: `setup.sh` had no `--dlc` (only
+  Windows' `setup.cmd -Dlc`), and the updated multiplayer he then built by
+  hand stated another build than the app asks for, so the app would not
+  load it. `bash setup/setup.sh --game aw --iso <game disc> --install-iso
+  <install disc> --dlc <your 41560914 folder>` now does what Windows does:
+  it looks at the folder first (no title update in it stops in seconds,
+  saying what to copy), makes the update's executable from your disc's and
+  your update's patch, recompiles it, builds it into the game code beside
+  the other two, checks that it fits the published app and copies your
+  packages to the phone. With no phone on USB (`--no-install`, or none
+  connected) the last lines say what to carry over by hand. Advanced
+  Warfare's README has a section for the three ways, the app's **Add DLC**
+  first ([README-AW.md](README-AW.md#map-packs-and-exo-zombies),
+  [docs/dlc.md](docs/dlc.md#advanced-warfare-map-packs-and-exo-zombies)).
+- **What holds the AYN Thor under 120, scene by scene**, in all four games
+  ([docs/android.md](docs/android.md#adreno-7xx-snapdragon-8-gen-2-class)):
+  seventeen scenes measured, each thread and the graphics chip beside the
+  frame rate. Everything runs at 115 to 119 but Modern Warfare 2's Team
+  Player and the Gulag's heaviest seconds, held by the thread that reads
+  the game's draw commands and behind it by the graphics chip. Newer
+  graphics drivers (Mesa 26.3.1 and Mesa's main branch, built for this),
+  the driver's and the renderer's other modes, and the copies of that
+  thread given to a second one were measured there and none is faster, so
+  none of that changed. In 24 to 30 minutes of play in Modern Warfare 2,
+  Modern Warfare 3 and Advanced Warfare the clocks were never held back and
+  nothing reset.
+- **`MW2_PRESENT_AT_BLANK=1`: a frame on a 120 Hz screen 10 ms sooner, for
+  whoever would rather have that than every frame** (Android). The app
+  hands the screen one frame at each blank the system announces instead of
+  keeping the screen's queue full: 23.5 ms from the graphics chip to the
+  screen for 33 on the AYN Thor in light scenes. It is off unless asked
+  for, because the full queue is also what covers a frame that takes a
+  little too long: Advanced Warfare's Traffic ran at 117.5 to 118.9 frames
+  a second with it and at 119.1 without. `MW2_PRESENT_MODE` asks for
+  another present mode, to measure with.
 - **Advanced Warfare: your own map packs and Exo Zombies.** The packs you
   bought on your Xbox 360 (Havoc, Ascendance, Supremacy, Reckoning, Atlas
   Gorge), with the free Compatibility Packs and the game's title update, are
@@ -78,8 +329,9 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   menu labels stay in that language (854 strings, most of them the supply
   drops' gear). Seen on Windows and on the AYN Thor (a pack's map with
   bots, a match against a PC through the project's server and Exo Zombies,
-  all at 119 FPS; Exo Zombies' later rounds only with test tools); not run
-  on the Retroid Pocket Flip 2
+  all at 119 FPS; Exo Zombies' later rounds only with test tools) and on
+  the Retroid Pocket Flip 2 (a pack's map against a PC, 60 FPS; Exo Zombies
+  not run there)
   ([docs/dlc.md](docs/dlc.md#advanced-warfare-map-packs-and-exo-zombies),
   [docs/AW-BRINGUP.md](docs/AW-BRINGUP.md#map-packs-and-exo-zombies-25-november-2026)).
 - `MW2_DLC_DIR` takes several folders, with semicolons between.
@@ -298,6 +550,125 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   for twenty seconds or more still gives up by itself.
 
 ### Fixed
+- **Advanced Warfare: the sun's far shadows are there in every frame.** With
+  Sun shadows on, shadows a few metres from the player and beyond, a
+  building's on the ground, came and went for single frames while standing
+  still (a tester's "yellow wedge" on Solar; Riot the same). The title
+  writes the nearest depth into the middle of the far shadow map, the part
+  the near map covers, once before the map's casters and once after the
+  command buffer a worker recorded for them has run; the renderer answered
+  either by emptying every depth image, so the map held only the casters
+  drawn after the second: none when the worker had finished in time, some
+  or all when the title had to draw them itself. Such a rectangle is now
+  left undrawn (`runtime/gpu/vulkan/renderer_draw.cpp`,
+  [rendering.md](docs/rendering.md)). The app only; the game code is as it
+  was.
+- **An invitation goes only to the player you choose.** "Invite network
+  players" in the pause menu, the lobby's Invite and F6 on Windows invited
+  everyone the game could hear, and through the server that is everybody
+  playing there: a stranger's copy got one in testing. Now you get a list
+  of the players heard (**Invite a network player** in the app, the
+  friends screen on Windows) and the one you pick is the only one invited.
+  Through the server a private match is also no longer announced to
+  everyone: only the players you invited are told where it is, so nobody
+  else can list it under "Join network game" or join it. On your own
+  network it is still shown to everyone there. A friend on an older
+  version can still be invited; to join you from his pause menu without an
+  invitation he needs this one. Checked on a Retroid Pocket Flip 2 through
+  `mw3.yassin.app`, with two copies on a PC set to accept invitations and
+  somebody else's copy on the server: the one tapped joined the lobby and
+  the match, the other two heard nothing
+  ([docs/multiplayer.md](docs/multiplayer.md#lan-and-server)). The server
+  itself is unchanged.
+- **Advanced Warfare: Combat Readiness Program has its bots.** The match
+  started with you alone in it and was forfeited after twenty seconds. The
+  mode is the game's practice match, three bots a side, and it fills when
+  the playlist says so; ours did not (`relay/playlists_aw.info`). On a
+  Flip 2 the match now plays at 60 FPS beside and against bots. The app's
+  **Bots**, when not at None, still sets how many
+  ([docs/AW-BRINGUP.md](docs/AW-BRINGUP.md#exo-survival-under-xbox-live-combat-readiness-program-24-november-2026-windows)).
+- **System Link between two devices that do not find each other: the app
+  says why.** Our two test devices stopped hearing each other over LAN,
+  and the cause was the network, not the game: one was on the router's
+  Wi-Fi and the other on a second router's (a mesh system with a network
+  of its own). LAN only reaches devices on the same Wi-Fi network. With
+  nobody heard, "Join network game" and "Invite a network player" now ask
+  whether both devices are on the same Wi-Fi and point to **NETWORK:
+  Online**, which joins two networks; the READMEs' troubleshooting and
+  [docs/multiplayer.md](docs/multiplayer.md#lan-and-server) say the same.
+  On one network LAN works as before: an AYN Thor listed and joined a
+  PC's System Link match (119 FPS).
+- **A rare freeze for good in the middle of play, in all four games.** The
+  runtime watches the memory the game hands the GPU by making its pages
+  read-only, and a game thread that writes to one makes it writable again.
+  A thread put aside in the middle of that, while another thread wrote to
+  the page and the renderer watched it again, could leave the page
+  read-only and recorded as writable: every later write to it then failed
+  and was tried again for ever, with the picture stopped. The next write to
+  such a page now puts it right (`runtime/gpu/memory_watch.cpp`). It was
+  found in a title still being brought up, which stopped there in two
+  matches of six and in none of the thirteen played since. No freeze of the
+  four published games has been traced to it, but they run the same code
+  and could have met it. App only: no game code is built again. On an AYN
+  Thor, Modern Warfare 2 (S.S.D.D.) drew the same frames with and without
+  it at the same speed, Call of Duty 4 (The Bog) and Advanced Warfare
+  (Lagos) played, and Modern Warfare 3 was run in its menus only.
+- **Advanced Warfare at 2x and 3x: the picture in a level was a white
+  wash.** With **Settings → Internal render multiplier** above 1x
+  (`MW2_SCALE`) the menus and the lobby were right and a match was all but
+  white, on the AYN Thor and on Windows. The title works its exposure out
+  from a 16x16 surface of the scene's luminance that it reads from memory,
+  and the write-back that gives it one was left out under a scale: the
+  title took every scene for pitch dark. The surface is now read at its
+  drawn size and each texel written as the mean of the four or nine drawn
+  for it ([docs/rendering.md](docs/rendering.md#resolution-scale)).
+- **Add DLC said "No map packs here yet" for the whole of a copy** from a
+  folder chosen with the system's picker (the screen's resume wrote over
+  "Copying…"): a quarter of an hour of it with a console's whole folder.
+- **`setup.sh` and Advanced Warfare's two discs.** Given the install disc
+  as `--iso`, setup refused its `default.xex` as "Unsupported" and left it
+  in `aw/tu0`, where the next run found it and refused the right disc too.
+  A refused executable is now deleted, the two images given the wrong way
+  round are taken the right way round, and the message otherwise says which
+  option takes which disc.
+- **`setup.sh` and the system's programs.** The programs it needs are
+  checked before anything else and named with the one command that
+  installs them (apt, dnf, pacman or zypper). It offers to run that
+  command only at a keyboard: with `--yes` it used to start `sudo` and wait
+  for a password nobody was there to type. A failing `apt-get update` (a
+  third-party repository's expired key) no longer stops it.
+- **`setup.sh --xex-dir` naming the repository's own folder** (`aw/tu0`)
+  stopped at `cp: ... are the same file`.
+- **The sound no longer falls behind the picture the longer you play, in all
+  four games on Android.** The mixer made its 256-sample frames every 5333
+  microseconds on the system's clock, 62 samples in a million more than a
+  device plays, and what was made beyond what was played stayed in the
+  output's queue for good: 3.3 ms more every minute on the Retroid Pocket
+  Flip 2 and 3.7 on the AYN Thor (the queue from 4 to 41 ms in ten minutes
+  there), so the sound of everything was a tenth of a second late after half
+  an hour and 170 ms late, where the queue is full, after about fifty
+  minutes. A cutscene's speech against its lips is where it shows, and a
+  Bink movie's too: the title times a movie's pictures to the sound it has
+  handed over, not to what is heard. Now the mixer follows the device (half
+  a hundredth slower while the queue holds more than it does when both are
+  on time, as much faster while it is empty), and the queue is 6.7 ms after
+  ten minutes as at the start there, and on the Flip 2 a movie started ten
+  minutes in has its sound 17 ms after its picture (12 ms for one started
+  after thirty seconds). A mixer frame that came late (a level
+  starting, pipelines compiling) used to be passed over, which left every
+  sound then playing that much behind until it ended (107 ms in one level
+  start on the Thor, 60 ms over two minutes of a loading movie on the Flip
+  2): it is mixed now, and the frames mixed late are not played once the
+  queue is back to what it holds on time. Measured with `MW2_TRACE_MOVIES=1`
+  (new: a movie's pictures, the mixer's frames and the output's queue on one
+  clock, [docs/switches.md](docs/switches.md)) against the movie's own sound
+  track found in `MW2_AUDIO_DUMP`'s file; [docs/audio.md](docs/audio.md).
+  An application update, with nothing to build again.
+- **The log says when the device keeps the sound off its low-latency
+  output.** A system-wide equaliser or sound effect does that, and so do
+  Bluetooth headphones; the sound is then a tenth of a second and more
+  behind the picture whatever the game does (a movie's sound 124 ms after
+  its picture on the AYN Thor with JamesDSP on, 36 ms with it off).
 - **A folder of disc images is taken as that, in all four games.** A player
   who keeps his `.iso` files in a folder of their own
   (`<SD card>/Roms/xbox 360/Call Of Duty - Advanced Warfare/`) and chose that
