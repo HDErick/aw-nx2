@@ -51,7 +51,9 @@ namespace
     // the hand, 307.2 to 460.8 MHz of GPU: the recompiled title's main and
     // render threads are each a core's work, and the menus alone came to 36
     // frames a second. These are rates of the console's own tables -- the CPU's
-    // boost rate, the GPU's docked one -- and the system's are put back at exit.
+    // boost rate, the GPU's highest (921.6 MHz; 768 is its docked one) -- and
+    // the system's are put back at exit. In a level the graphics chip is the
+    // limit, and its frame follows its clock.
     struct Clock
     {
         PcvModuleId module;
@@ -64,7 +66,7 @@ namespace
     };
     Clock g_clocks[] = {
         { PcvModuleId_CpuBus, "CPU", "MW2_CPU_MHZ", 1785 },
-        { PcvModuleId_GPU, "GPU", "MW2_GPU_MHZ", 768 },
+        { PcvModuleId_GPU, "GPU", "MW2_GPU_MHZ", 922 },
         { PcvModuleId_EMC, "memory", "MW2_EMC_MHZ", 1600 },
     };
     std::atomic<bool> g_clocksSet{ false };
@@ -108,8 +110,25 @@ void horizon::ApplyDefaults()
     // NVK compiles a pipeline in tens to hundreds of milliseconds on these
     // cores; at its first draw, a level's first frames stop for minutes.
     setenv("MW2_ASYNC_PIPELINES", "1", 0);
-    LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s", std::getenv("MW2_PIPELINE_CACHE"),
-         std::getenv("MW2_SHADER_CACHE"), std::getenv("MW2_ASYNC_PIPELINES"));
+    // The graphics chip is the limit in a level: the title's depth of field,
+    // glow, veil, chromatic aberration and distortion are 13% of its frame
+    // (gpu/d3d_hooks.cpp). MW2_POST=full keeps them.
+    setenv("MW2_POST", "light", 0);
+    // The title's 2x and 4x surfaces at one sample, as on Android; every
+    // figure in docs/switches.md was taken so. MW2_NO_MSAA=0 multisamples.
+    setenv("MW2_NO_MSAA", "1", 0);
+    // Horizon has no memory watch (gpu/memory_watch.cpp), so the 512 MB
+    // shadow of guest memory behind the frame arena was never read; it was a
+    // sixth of the heap, and a level ran out of the rest. Vertices stay in the
+    // guest's byte order, as they were with the shadow, so the shaders and
+    // both caches are unchanged: MW2_HOST_ORDER=1 has the copy exchange them.
+    setenv("MW2_NO_SHADOW", "1", 0);
+    setenv("MW2_HOST_ORDER", "0", 0);
+    LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s, post effects %s, no MSAA %s, no shadow %s,"
+         " host-order vertices %s",
+         std::getenv("MW2_PIPELINE_CACHE"), std::getenv("MW2_SHADER_CACHE"), std::getenv("MW2_ASYNC_PIPELINES"),
+         std::getenv("MW2_POST"), std::getenv("MW2_NO_MSAA"), std::getenv("MW2_NO_SHADOW"),
+         std::getenv("MW2_HOST_ORDER"));
 }
 
 void horizon::SetClocks()

@@ -383,6 +383,7 @@ namespace
         uint64_t descriptorsWritten = 0;
         uint64_t uploadedBytes = 0;
         uint64_t liveBytes = 0, budget = 0;   // what the uploaded images hold, and may
+        uint64_t memoryBytes = 0;             // the memory the driver gave them for it
         uint64_t evicted = 0, evictedBytes = 0, evictionPasses = 0;
         uint64_t stale = 0, staleBytes = 0;   // released because their memory was rewritten
         uint64_t staleNotReally = 0;          // kept: a page was written, their bytes were not
@@ -1037,6 +1038,7 @@ namespace
         g.uploads++;
         g.uploadedBytes += image.bytes;
         g.liveBytes += image.bytes;
+        g.memoryBytes += image.memory.size;
         Image& stored = g.images[size_t(id - 1)];
         stored = image;
         WriteImage(ElementOf(id), stored);
@@ -1266,8 +1268,9 @@ bool vk::textures::Initialise()
         g.budget = 192ull << 20;
 #elif defined(MW2_SWITCH)
         // The console's 4 GB are one pool: the guest's gigabyte and the frame
-        // arena's come out of it first.
-        g.budget = 512ull << 20;
+        // arena's come out of it first. Counted in the images' memory
+        // (Charged), which a level fills about twice as fast as their bytes.
+        g.budget = 384ull << 20;
 #else
         g.budget = std::clamp<uint64_t>(deviceLocal / 2, 256ull << 20, 2048ull << 20);
 #endif
@@ -2132,6 +2135,7 @@ namespace
         Image& image = g.images[size_t(id - 1)];
         Unname(id, image);
         g.liveBytes -= image.bytes;
+        g.memoryBytes -= image.memory.size;
         g.doomed.push_back(std::move(image));
         image = Image{};
         g.freeIds.push_back(id);
@@ -2187,6 +2191,17 @@ namespace
         }
     }
 
+    // What counts against the budget. On the Switch the images' memory, about
+    // twice their bytes in a level, comes out of the same heap as everything
+    // else.
+    uint64_t Charged()
+    {
+#ifdef MW2_SWITCH
+        return std::max(g.liveBytes, g.memoryBytes);
+#else
+        return g.liveBytes;
+#endif
+    }
     // Past the budget, the idle images bound longest ago go, down to three
     // quarters of it.
     void Evict()
@@ -2209,7 +2224,7 @@ namespace
             std::sort(candidates.begin(), candidates.end());
             for (const auto& [lastBound, id] : candidates)
             {
-                if (g.liveBytes <= target) break;
+                if (Charged() <= target) break;
                 bytes += g.images[size_t(id - 1)].bytes;
                 count++;
                 Release(id);
@@ -2227,7 +2242,7 @@ namespace
         // that is one frame a slot at most -- and then some.
         constexpr uint64_t kEmergencyFrames = 8 * vk::textures::kUploadSlots;
         static_assert(kEmergencyFrames > vk::textures::kUploadSlots);
-        if (g.liveBytes > target)
+        if (Charged() > target)
         {
             evictOldest(kEmergencyFrames);
         }
@@ -2279,14 +2294,15 @@ void vk::textures::NewFrame()
                 if (g.frame - image.lastBound < kUnusedFrames) { recent++; recentBytes += image.bytes; }
             }
             const vk::imagememory::Totals memory = vk::imagememory::Held();
-            LOGI("textures: %llu held (%llu MB), %llu of them bound in the last 600 frames (%llu MB);"
-                 " %llu blocks of memory (%llu MB), %zu ids",
+            LOGI("textures: %llu held (%llu MB, %llu MB of memory), %llu of them bound in the last 600 frames"
+                 " (%llu MB); %llu blocks of memory (%llu MB, %llu MB in use), %zu ids",
                  (unsigned long long)held, (unsigned long long)(g.liveBytes >> 20),
+                 (unsigned long long)(g.memoryBytes >> 20),
                  (unsigned long long)recent, (unsigned long long)(recentBytes >> 20),
                  (unsigned long long)memory.blocks, (unsigned long long)(memory.blockBytes >> 20),
-                 g.images.size());
+                 (unsigned long long)(memory.usedBytes >> 20), g.images.size());
         }
-    if (g.frame % kSweepFrames == 0 && g.liveBytes > g.budget) Evict();
+    if (g.frame % kSweepFrames == 0 && Charged() > g.budget) Evict();
     SweepImages();
     DestroyDoomed();
 }

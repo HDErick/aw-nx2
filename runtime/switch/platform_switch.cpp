@@ -167,6 +167,8 @@ namespace
     }
 }
 
+extern "C" void horizon_CollectThreads(void);   // posix_switch.c
+
 bool platform::StartThread(void (*body)(void*), void* argument, size_t stackBytes, const char*)
 {
     pthread_attr_t attributes;
@@ -176,7 +178,19 @@ bool platform::StartThread(void (*body)(void*), void* argument, size_t stackByte
     if (stackBytes) pthread_attr_setstacksize(&attributes, (stackBytes + 0xFFF) & ~size_t(0xFFF));
     auto* start = new ThreadStart{ body, argument };
     pthread_t thread{};
-    const int made = pthread_create(&thread, &attributes, &RunThread, start);
+    // The stacks of the threads that have ended go back first: a title that
+    // ends a thread and starts the next (Bink, for each movie) otherwise asks
+    // for 8 MB more while the last 8 MB are still held. Once more, after a
+    // moment, if that was not enough: a thread that has returned may not have
+    // finished exiting.
+    horizon_CollectThreads();
+    int made = pthread_create(&thread, &attributes, &RunThread, start);
+    if (made != 0)
+    {
+        svcSleepThread(2000000);
+        horizon_CollectThreads();
+        made = pthread_create(&thread, &attributes, &RunThread, start);
+    }
     pthread_attr_destroy(&attributes);
     if (made != 0)
     {

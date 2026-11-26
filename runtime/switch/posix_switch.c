@@ -94,16 +94,17 @@ void __libnx_free(void* p);
 // libnx leaves detaching out, so newlib's pthread_detach -- std::thread::detach
 // with it -- fails with ENOSYS and the C++ runtime throws. A detached thread is
 // kept here instead until it has finished, and then closed and freed: its stack
-// with it. Each detach collects the ones that have finished since the last.
+// with it. Each detach collects the ones that have finished since the last, and
+// so does horizon_CollectThreads, which StartThread calls before it asks for a
+// stack: otherwise one that has just ended still holds its own.
 static Mutex g_detachedLock;
 static struct __pthread_t** g_detached;
 static size_t g_detachedCount;
 static size_t g_detachedCapacity;
 
-int __syscall_thread_detach(struct __pthread_t* thread)
+// With g_detachedLock held.
+static void CollectFinished(void)
 {
-    if (!thread || thread == (struct __pthread_t*)~(uintptr_t)0) return EINVAL;
-    mutexLock(&g_detachedLock);
     size_t kept = 0;
     for (size_t i = 0; i < g_detachedCount; i++)
     {
@@ -116,6 +117,20 @@ int __syscall_thread_detach(struct __pthread_t* thread)
         else g_detached[kept++] = t;
     }
     g_detachedCount = kept;
+}
+
+void horizon_CollectThreads(void)
+{
+    mutexLock(&g_detachedLock);
+    CollectFinished();
+    mutexUnlock(&g_detachedLock);
+}
+
+int __syscall_thread_detach(struct __pthread_t* thread)
+{
+    if (!thread || thread == (struct __pthread_t*)~(uintptr_t)0) return EINVAL;
+    mutexLock(&g_detachedLock);
+    CollectFinished();
     if (g_detachedCount == g_detachedCapacity)
     {
         const size_t capacity = g_detachedCapacity ? g_detachedCapacity * 2 : 32;
