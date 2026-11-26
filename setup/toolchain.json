@@ -1,0 +1,9 @@
+{
+  "release": {
+    "repo": "yassinsolim/mw3-recomp",
+    "tag": "toolchain-v2"
+  },
+  "asset": "recomp-toolchain.apk",
+  "version": "2",
+  "sha256": "d53834da0adfb7fb64ed4445c6c1c3b8ad5947a42985051db8a60f64a69abece"
+}

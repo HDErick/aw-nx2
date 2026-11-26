@@ -1,0 +1,455 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- app_name comes from the product flavour (campaign or multiplayer). -->
+    <string name="subtitle">A recompilation, running natively</string>
+    <string name="wordmark">MODERN WARFARE 2</string>
+    <string name="wordmark_recompiled">MW2 RECOMPILED</string>
+    <!-- The same for both games: what the port stands on. Who wrote each is in the README's credits. -->
+    <string name="credit_line">Built on mw2-recompiled · mw2-android · XenonRecomp</string>
+    <string name="disclaimer">UNOFFICIAL. NOT AFFILIATED WITH ACTIVISION, INFINITY WARD OR MICROSOFT.</string>
+    <string name="hint_choose">TAP TO CHOOSE</string>
+    <string name="network_settings">NETWORK</string>
+    <string name="entry_settings">SETTINGS</string>
+    <string name="entry_mods">MODS</string>
+    <string name="entry_tu6">GET TU6 BUILD</string>
+    <string name="entry_tu0">GET TU0 BUILD</string>
+    <string name="mods_detail_phone">Extra maps, weapons and modes for this install\'s game version: their .ff, .pak and .bik files are copied into the game folder. Script mods (Modern Warfare 3) go in the game folder\'s mods folder, one folder per mod with its .gsc scripts, and run when mods.txt there lists the folder\'s name; remove the line to turn a mod off. Plugins for the console are left alone.</string>
+    <string name="tu6_detail_phone">Title Update 6, which mods need, as its own app beside this one (MW2 Campaign TU6 / MW2 Multiplayer TU6) on the releases page. TU6 plays only with TU6, never with this disc-version (TU0) build. The TU6 app installs from the same disc, then downloads the update itself.</string>
+    <string name="tu0_detail_phone">The disc-version build, which phones and crossplay started with, as its own app beside this one on the releases page. It plays only with disc-version copies, never with this title-update one.</string>
+    <string name="tu6_same_version">Same-version rule: TU0 plays only with TU0, TU6 only with TU6.</string>
+    <string name="tu6_downloading">Downloading title update 6…</string>
+    <string name="tu6_applying">Applying title update 6…</string>
+    <string name="tab_graphics">GRAPHICS</string>
+    <string name="tab_controls">CONTROLS</string>
+    <string name="tab_network">NETWORK</string>
+    <string name="tab_files">FILES</string>
+    <string name="check_updates">CHECK FOR UPDATES</string>
+    <string name="quit_launcher">QUIT</string>
+    <string name="up_to_date">This is the newest version.</string>
+    <string name="detail_default_title">DEPLOYMENT</string>
+    <string name="detail_default_text">Pick an entry: its details show here, and choosing it acts at once.</string>
+    <string name="launch_other">Launch %1$s</string>
+    <string name="other_name_campaign">MW2 Campaign</string>
+    <string name="other_name_multiplayer">MW2 Multiplayer</string>
+    <string name="other_missing">%1$s is not installed.</string>
+    <!-- the app that carries the campaign and the multiplayer -->
+    <string name="title_campaign">CAMPAIGN · SPECIAL OPS</string>
+    <string name="title_multiplayer">MULTIPLAYER</string>
+    <string name="title_multiplayer_install">MULTIPLAYER · INSTALL</string>
+    <string name="multiplayer_detail">Online through a relay, on the local network, or split screen. Network and voice chat are in Settings.</string>
+    <string name="multiplayer_detail_bots">Online through a relay, on the local network, or split screen. Bots are the entry below; unlocks, match options, network and voice chat are in Settings.</string>
+    <string name="multiplayer_detail_bots_only">Online through a relay, on the local network, or split screen. Bots are the entry below; the network is in Settings.</string>
+    <!-- the launcher's bots entry -->
+    <string name="entry_bots_off">BOTS · OFF</string>
+    <string name="entry_bots">BOTS · %1$d · %2$s</string>
+    <string name="bots_title">Bots</string>
+    <string name="bots_detail">Computer players for multiplayer. They join the matches this device hosts: System Link, Create Game, or a private match. They do nothing in a match somebody else hosts. Choose how many and how good here, then start Multiplayer.</string>
+    <string name="bots_more">More in Settings</string>
+    <string name="status_multiplayer_missing">The campaign is ready.\nThe multiplayer\'s executable is not in the game folder yet: install from your disc image once more. Only what is missing is copied.</string>
+
+    <!-- launcher -->
+    <string name="play">Play</string>
+    <string name="play_installed">Game installed: %1$s.\n%2$s</string>
+    <string name="install_game">Install the game files</string>
+    <string name="graphics_driver">Graphics driver</string>
+    <string name="settings">Settings</string>
+    <string name="view_log">Log</string>
+    <string name="close">Close</string>
+    <string name="cancel">Cancel</string>
+    <string name="reset">Reset</string>
+    <string name="done">Done</string>
+    <string name="share">Share</string>
+
+    <string name="status_ready_disc">Status: Game Ready\nPlayed from the disc image:\n%1$s</string>
+    <string name="status_disc_missing">The disc image the game is played from is not there any more:\n%1$s\nPut it back (a memory card, a moved or deleted file), or choose it again with Install the game files.</string>
+    <string name="status_disc_found">Game disc found:\n%1$s\nInstall &amp; Play plays from it where it is: nothing is copied.</string>
+    <string name="status_not_installed">The game files are not set up yet.\n\nThis app contains no game data. You supply your own copy: a disc image (.iso) of the game you own, on this device or its memory card.</string>
+    <string name="status_library_missing">The runtime could not be loaded:\n%1$s</string>
+    <string name="footer">%1$s\nDriver: %2$s\nBuild %3$s, %4$s</string>
+
+    <!-- installing -->
+    <string name="install_hint">Point this at a disc image (.iso) of your own copy, on this device or its memory card. The game plays from the image where it is, with nothing copied; or its files can be copied into the app, about 7 GB, from an image or from a folder holding a disc\'s files.</string>
+    <string name="install_mode_link">Play from the disc image</string>
+    <string name="install_mode_link_hint">Nothing is copied and it is ready in a second. The image has to stay where it is: the game reads its files out of it. Saves, settings and mods are kept in the app as always.</string>
+    <string name="install_mode_copy">Copy the game files into the app</string>
+    <string name="install_mode_copy_hint">About 7 GB on the device\'s own storage, and some minutes. The image or folder is not needed afterwards.</string>
+    <string name="install_done_link">The game is set up to play from the disc image. Keep the image where it is.</string>
+    <string name="source_unreadable">This cannot be read any more: %1$s</string>
+    <string name="copies_found">The app still holds %1$s of game files copied earlier. The disc image has the same files, so the game no longer needs the copies.\n\nRemove them to free the space?</string>
+    <string name="copies_keep">Keep them</string>
+    <string name="copies_remove">Remove</string>
+    <string name="choose_source">Browse the phone\u2019s storage</string>
+    <string name="begin_install">Install</string>
+    <string name="no_source">Nothing chosen yet.</string>
+    <string name="chosen">Source:\n%1$s</string>
+    <string name="chosen_two">Game disc:\n%1$s\nInstall disc:\n%2$s</string>
+    <string name="disc_not_chosen">not chosen yet</string>
+    <string name="disc_already_set_up">already set up</string>
+    <string name="mode_note_folder">“Play from the disc image” is not available: what is chosen is a folder of extracted game files, not a disc image, so it can only be copied. To play without copying, choose the disc image (.iso) itself. Your choice is kept for the next image.</string>
+    <string name="folder_nothing">%1$s holds neither a disc image (.iso) of this game nor a disc\'s extracted files. Open the folder the image is in and tap the .iso file itself, or use “Choose with the Files app”.</string>
+    <string name="installing">%1$s  (%2$d%%)</string>
+    <string name="install_done">The game files are installed.</string>
+    <!-- Advanced Warfare: the player's own map packs (DlcActivity, docs/dlc.md). -->
+    <string name="entry_dlc">ADD DLC</string>
+    <string name="entry_zombies">EXO ZOMBIES</string>
+    <string name="dlc_title">Add DLC</string>
+    <string name="dlc_detail">Your own map packs and the game\'s title update, copied off your Xbox 360\'s hard disk. The app has none and downloads none.</string>
+    <string name="zombies_detail">Exo Zombies, from your own map packs: the multiplayer with the title update, started in its zombies mode. Xbox Live, Local Play or System Link, as in multiplayer.</string>
+    <string name="dlc_hint">Copy the folder Content\\0000000000000000\\41560914 off your console\'s hard disk (an Xbox 360 USB drive, or the disk in a PC) and choose it here, or choose the files in it: the map packs are in 00000002 and the title update, which they need, in 000B0000. The files stay yours and are only read. Hold an entry to remove it.</string>
+    <string name="dlc_add_folder">Choose a folder</string>
+    <string name="dlc_add_files">Choose files</string>
+    <string name="dlc_none">No map packs here yet.</string>
+    <string name="dlc_ready">%1$d packages and the title update are here. Multiplayer now starts as the updated game, with the map packs under Bonus Maps, and Exo Zombies is in the launcher. The updated multiplayer plays with others who have the update; remove the title update here to play the disc\'s version again.</string>
+    <string name="dlc_code_missing">%1$d packages and the title update are here, but not the game code of the updated multiplayer, which is built on a PC from your disc and your update: run %2$s with -Dlc and the folder. Until then multiplayer is the disc\'s version, without the map packs.</string>
+    <string name="dlc_update_missing">%1$d packages are here, but not the game\'s title update, which the map packs need: it is the file in Content\\0000000000000000\\41560914\\000B0000 on the console\'s hard disk. Until it is added multiplayer is the disc\'s version, without the map packs.</string>
+    <string name="dlc_item_pack">%1$s  ·  %2$.2f GB</string>
+    <string name="dlc_item_update">%1$s  ·  title update  ·  %2$.2f GB</string>
+    <string name="dlc_copying">Copying…</string>
+    <string name="dlc_added">Added: %1$s.</string>
+    <string name="dlc_already">Those are here already.</string>
+    <string name="dlc_nothing_found">None of those files is an Advanced Warfare map pack or title update. They are files without an extension, with names of letters and digits, in Content\\0000000000000000\\41560914 on the console\'s hard disk.</string>
+    <string name="dlc_no_room">Not enough room: the packages are %1$.1f GB and %2$.1f GB is free.</string>
+    <string name="dlc_cancelled">Stopped before it was finished.</string>
+    <string name="dlc_remove">Remove</string>
+    <string name="dlc_remove_ask">Remove this package from the phone (%1$.2f GB)? Your copy on the console is not touched.</string>
+    <string name="aw_install_disc_needed">The game disc is set up. Now choose the image of the second disc, the install disc: the game needs its files too.</string>
+    <string name="aw_game_disc_needed">The install disc is set up. Now choose the image of the game disc.</string>
+    <string name="install_failed">The install did not finish:\n%1$s</string>
+    <string name="install_cancelled">Cancelled. What was copied is kept, so starting again carries on from there.</string>
+    <string name="install_running_warning">The install is still running. Leaving now stops it; it can be carried on later.</string>
+    <string name="no_space">There is not enough free space: %1$s free, about 7 GB needed.</string>
+
+    <string name="unknown_reason">no reason given</string>
+    <string name="last_crash">The app stopped last time</string>
+    <string name="log_empty">Nothing logged yet.</string>
+
+    <!-- the log screen is a summary; the log itself is a button away -->
+    <string name="log_none">No errors or warnings in this run.</string>
+    <string name="log_counts">%1$d errors, %2$d warnings</string>
+    <string name="log_where">Where it got to:</string>
+    <string name="log_stopped">The last run stopped:</string>
+    <string name="log_more">and %1$d more, counted but not shown</string>
+    <string name="log_everything">The whole log</string>
+    <string name="log_share_note">Sharing sends the whole log, not this summary.</string>
+
+    <!-- bringing a file in through the system picker -->
+    <string name="pick_with_files">Choose with the Files app</string>
+    <string name="import_file">Import</string>
+    <string name="import_explained">This document is not a file on the device (a cloud entry, for one), so it cannot be read where it is and is copied into this app first: %1$s. %2$s is free.\n\nA file on the device or its memory card needs no copy: download it first, or use “Browse the phone’s storage”.</string>
+    <string name="import_explained_unknown">This document is not a file on the device (a cloud entry, for one), so it cannot be read where it is and is copied into this app first. A disc image is several gigabytes.\n\nA file on the device or its memory card needs no copy: download it first, or use “Browse the phone’s storage”.</string>
+    <string name="copying">Copying in: %1$s</string>
+
+    <!-- the file browser -->
+    <string name="use_this_folder">Use this folder</string>
+    <string name="browser_hint">Tap a disc image (.iso) to choose it. “Use this folder” is for the folder the images are in, or one holding a disc\'s extracted files.</string>
+    <string name="allow_storage">Allow storage access</string>
+    <string name="storage_explained">Android only lets an app read files outside its own folder once you allow it. Without that, use “Choose with the Files app”, which needs no permission, or put the disc image in Android/data/%1$s/files and pick it from there.</string>
+    <string name="up_one">..  (up one)</string>
+    <string name="other_storage">Other storage: %1$s</string>
+
+    <!-- the driver screen -->
+    <string name="driver_hint">Adreno phones can run Mesa\'s Turnip driver, which is often much quicker than the one the phone shipped with, and sometimes renders things the shipped one gets wrong. Import the driver\'s zip archive as it was downloaded; it is unpacked into the app\'s own storage.</string>
+    <string name="import_driver">Import a driver (.zip)</string>
+    <string name="driver_system">The phone\'s own driver</string>
+    <string name="driver_in_use">In use: %1$s</string>
+    <string name="driver_imported">Imported %1$s.</string>
+    <string name="driver_bad_zip">That archive does not look like a driver: it has no meta.json naming the library inside it.</string>
+    <string name="driver_not_arm64">That driver is not for this phone (arm64 is needed).</string>
+    <string name="driver_remove">Remove</string>
+    <string name="driver_removed">Removed.</string>
+    <string name="driver_api">Vulkan %1$s, for Android API %2$d and later</string>
+
+    <!-- settings -->
+    <string name="section_picture">Picture</string>
+    <string name="section_sound">Sound</string>
+    <string name="section_controls">Controls</string>
+    <string name="section_files">Game files</string>
+    <string name="resolution">Display resolution: %1$d%%</string>
+    <string name="resolution_hint">How many pixels are actually drawn, as a share of the screen. The display scales the result up, which costs nothing. This is the single biggest thing a weaker phone can be given; 60 to 75 percent looks close to the original console.</string>
+    <string name="render_scale">Internal render multiplier: %1$dx</string>
+    <string name="render_scale_hint">Vulkan internal render scale (MW2_SCALE). Multiplies the title\'s base framebuffer dimensions: 1x native, 2x (supersampled), 3x (high-end). Higher multipliers require significant GPU horsepower.</string>
+    <string name="msaa">Smooth edges (multisampling)</string>
+    <string name="detail">Detail at distance: %1$s</string>
+    <string-array name="detail_biases">
+        <item>As on the console</item>
+        <item>Reduced</item>
+        <item>Low</item>
+    </string-array>
+    <string name="detail_hint">How soon soldiers, vehicles and props change to their simpler models as they get further away: Reduced at half the console\'s distance, Low at a quarter. Faster wherever many of them are in view. Nothing disappears sooner, and it changes nothing for the other players in a match.</string>
+    <string name="prefer_60">Lock display to 60 FPS (Hardware Lock)</string>
+    <string name="fov">Field of View (FOV): %1$d°</string>
+    <string name="fov_hint">85° is recommended for ultrawide 20:9 mobile displays. (65° was original 16:9 console FOV).</string>
+    <string name="fps_limit">FPS limit: %1$d</string>
+    <!-- A toast, of which Android 12 and later show two lines: on the AYN Thor the sentence it was ended at "are sh…". -->
+    <string name="display_held">Screen held at %1$d Hz by the system: %1$d FPS, not %2$d. See the launcher.</string>
+    <string name="display_held_launcher">The screen is held at %1$d Hz by the system, so the game will show %1$d frames a second under its FPS limit of %2$d. Set the screen to %2$d Hz in the system\'s display settings.</string>
+    <string name="display_held_ayn">On an AYN handheld: turn on Settings \u203a Display \u203a Smooth Display, or the refresh rate tile in the quick settings (swipe down from the top). The dual-screen assistant can turn it off again after a restart.</string>
+    <string name="sun_shadows">Sun shadows: %1$s</string>
+    <string-array name="sun_shadows_choices">
+        <item>Chosen for this device</item>
+        <item>On</item>
+        <item>Off</item>
+    </string-array>
+    <string name="sun_shadows_hint">The shadows the sun casts cost a fifth or more of a frame. Chosen for this device leaves them out on a Snapdragon 865-class chip, and in Modern Warfare 3 wherever the FPS limit is above 60, which is nearer held without them; On keeps them at a lower frame rate.</string>
+    <string name="sharpening">Sharpening: %1$d%%</string>
+    <string name="sharpening_off">Sharpening: off</string>
+    <string name="sharpening_hint">Sharpens the picture as it is enlarged to the screen, which gives back some of the detail the enlarging blurs; 80 to 100% is nearest a picture drawn at the screen\'s own size. The game is then shown at the screen\'s full resolution whatever the resolution above says. It costs a third to half a millisecond of the graphics chip\'s time a frame: a few frames a second where the chip is already at its limit.</string>
+    <string name="show_stats">Show frames per second</string>
+    <string name="texture_budget_auto">Texture memory: chosen for this phone</string>
+    <string name="texture_budget">Texture memory: %1$d MB</string>
+    <string name="texture_hint">How much the texture cache may hold before it starts letting go of what has not been drawn for a while. Left alone, the runtime picks a figure from the memory this phone has.</string>
+    <string name="audio_on">Sound</string>
+    <string name="touch_controls">On-screen controls</string>
+    <string name="touch_controls_hint">Off is for playing with a controller, and stays off until it is turned on again: here, or in the game\'s menu, which Select and Start together open on a controller and the Menu button at the top right opens by touch.</string>
+    <string name="use_gamepad">Use a physical controller</string>
+    <string name="gamepad_hint">Turn this off to ignore controllers entirely. Some phones report an accessory, or their own sensors, as a gamepad with a stick that is not centred, which makes the character walk on its own.</string>
+    <string name="vibration">Vibration</string>
+    <string name="invert_look">Invert looking up and down</string>
+    <string name="look_x">Look sensitivity, sideways: %1$.1f</string>
+    <string name="look_y">Look sensitivity, up and down: %1$.1f</string>
+    <string name="smoothing">Look smoothing: %1$d%%</string>
+    <string name="smoothing_hint">Evens out a finger\'s jitter on glass. Too much and aiming feels like it is on ice.</string>
+    <string name="edit_controls_where">The on-screen pad is edited in the game: pause and choose “Edit controls”.</string>
+    <string name="forget_install">Forget the installed files</string>
+    <string name="forget_explained">The files stay on the phone; the app simply stops using them, and the next install can point somewhere else.</string>
+    <string name="section_storage">Storage</string>
+    <string name="storage_computing">Measuring…</string>
+    <string name="saves_files">Saves</string>
+    <string name="storage_game">Game files</string>
+    <string name="storage_shaders">Shader cache</string>
+    <string name="storage_line">%1$s: %2$s</string>
+    <string name="clear_shaders">Clear shader cache</string>
+    <string name="clear_logs">Clear logs</string>
+    <string name="install_mods">Install mod files</string>
+    <string name="install_mods_hint">Extra maps, weapons and modes for this install\'s game version. Choose the extracted folder: its .ff, .pak and .bik files are copied into the game folder. Scripts and plugins are reported and left alone — this port runs no plugin system.</string>
+    <string name="mods_installed">Installed %1$d file(s) into the game folder.%2$s</string>
+    <string name="mods_skipped">\n\nSkipped:\n%1$s</string>
+    <string name="mods_nothing">That folder holds nothing to install: no .ff, .pak or .bik files.</string>
+    <string name="shaders_cleared">Shader cache cleared. Shaders rebuild as you play.</string>
+    <string name="logs_cleared">Logs cleared.</string>
+    <string name="paths_line">Installed in:\n%1$s</string>
+    <string name="paths_line_disc">Played from the disc image:\n%1$s\nExecutables, mods and saves in:\n%2$s</string>
+    <string name="change_source">Change where the game is read from</string>
+    <string name="change_source_hint">Opens the install screen: play from a disc image instead of the copied files (and free their 7 GB), copy the files in instead, or point at an image that has moved.</string>
+    <string name="paths_none">Nothing installed yet.</string>
+
+    <!-- split-screen (a physical controller means a second player) -->
+    <string name="splitscreen_title">Two-player split-screen?</string>
+    <string name="splitscreen_warning">A controller is attached, so a second player can join: Spec Ops co-op and split-screen multiplayer take a second player through the game\u2019s sign-in screen.\n\nHeads-up: two viewports cost frames. Expect dips below 60 FPS, a hot phone, and fast battery drain — lower the display resolution first on weaker devices.</string>
+    <string name="play_anyway">Play anyway</string>
+    <string name="dont_show_again">Don\u2019t show again</string>
+
+    <!-- shader prewarming -->
+    <string name="prewarm_all">Compile all shaders at boot</string>
+    <string name="prewarm_all_hint">Compiles every recorded pipeline before the title screen instead of warming them up during play. Boot takes minutes on a cold cache and the phone gets warm, but there is almost no in-game shader stutter left afterwards. Off means the quick 2-second boot with background warmup.</string>
+    <string name="async_pipelines">Compile shaders in the background</string>
+    <string name="async_pipelines_hint">Avoids freezes the first time a map is played; some objects may appear a few seconds late while their shaders compile. Off compiles each shader the moment it is first drawn, which can freeze the game briefly.</string>
+    <string name="tab_multiplayer">MULTIPLAYER</string>
+    <string name="section_bots">Bots</string>
+    <string name="section_unlocks">Unlocks</string>
+    <string name="section_matches">Matches</string>
+    <string name="unlock_all_items">Unlock all camos and items</string>
+    <string name="unlock_all_items_hint">Every weapon, attachment, camouflage, reticle, proficiency, perk, piece of equipment, death streak, strike package streak, title and emblem can be chosen whatever the rank, and there are fifteen custom classes. Only this device reads them so: nothing is written to the stats, and off shows what was really earned again. Takes effect the next time the game starts.</string>
+    <string name="unlock_all_items_aw">Unlock all items</string>
+    <string name="unlock_all_items_hint_aw">Under Xbox LIVE every weapon, attachment, perk, Exo ability, launcher, scorestreak and wildcard can be chosen whatever the rank (System Link lists them all by itself). Only this device reads them so: nothing is written to the stats, and off shows what was really earned again. Takes effect the next time the game starts.</string>
+    <string name="camo_packs">Camo packs</string>
+    <string name="camo_packs_hint">Extra camouflages, listed below Gold in Create a Class beside the game\'s own. See the packs and who made them, switch one off, or add a PC camouflage mod you downloaded.</string>
+    <string name="bot_count">Bots in my matches: %1$d</string>
+    <string name="bot_count_none">Bots in my matches: none</string>
+    <string name="bot_count_hint">Computer players that join every match this device hosts (System Link, Create Game, or a private match), and leave to make room when a player joins. They do nothing in a match somebody else hosts. Each one costs the host some speed, so start with a few. Takes effect the next time the game starts; the launcher\'s Bots entry sets the same.</string>
+    <string name="bot_skill">Bot skill: %1$s</string>
+    <string-array name="bot_skills">
+        <item>Recruit</item>
+        <item>Regular</item>
+        <item>Hardened</item>
+        <item>Veteran</item>
+    </string-array>
+    <string name="bots_against_players">All bots against the players</string>
+    <string name="section_match_options">Match options</string>
+    <string name="match_options_hint">For the matches this device hosts: everybody in them plays by these, and a match somebody else hosts is played by that host\'s. Game Setup in the game has the rest, and now shows its Alternate Modes (Gun Game, Infected, One in the Chamber, Juggernaut, Team Juggernaut, Drop Zone). They take effect the next time the game starts.</string>
+    <string name="match_gravity">Gravity: %1$d</string>
+    <string name="match_speed">Movement speed: %1$d%%</string>
+    <string name="match_jump">Jump height: %1$d</string>
+    <string name="match_stock">%1$s (the game\'s)</string>
+    <string name="match_sprint">Unlimited sprint</string>
+    <string name="match_fall_damage">Fall damage</string>
+    <string name="map_vote">Vote for the next map after my matches</string>
+    <string name="map_vote_hint">When a System Link or private match this device hosts is over, three maps and game types appear at the lower left and every player picks one with the Tactical, Use or Lethal button (LB, X, RB). The winner loads with everyone still in the match; nobody goes back to a menu. End Game in the pause menu ends it as before. Takes effect the next time the game starts.</string>
+
+    <!-- network play -->
+    <string name="network_mode">Play with</string>
+    <string name="network_online">Online: everyone on the relay server</string>
+    <string name="network_lan">LAN: this WiFi network only</string>
+    <string name="network_off">Off: no network</string>
+    <string name="network_mode_hint">Online and LAN both show other players\u2019 games in the game\u2019s System Link menu: host one there, or join one from its list. Takes effect the next time the game starts.</string>
+    <string name="relay_address">Relay server address</string>
+    <string name="relay_address_example">host or host:port</string>
+    <string name="relay_address_hint">The server Online plays through (port 3074 when none is given). No password is needed. Left empty, Online plays on this WiFi network, as LAN does.</string>
+    <string name="live_sign_in">Sign in to Xbox LIVE (experimental)</string>
+    <string name="live_sign_in_hint">Opens the game\u2019s Xbox LIVE menu. The game also asks its publisher\u2019s servers there, which this app does not reach, so expect errors: this is for testing. Leave it off to play; System Link needs no sign-in.</string>
+    <string name="voice_chat">Voice chat</string>
+    <string name="voice_chat_hint">Talk to and hear the other players in a match. Turning it on asks for the microphone. What you say is sent to the other players through the relay server, not encrypted, as the console sent it. Headphones avoid echo. Takes effect the next time the game starts.</string>
+    <string name="voice_ptt">Push to talk</string>
+    <string name="voice_ptt_hint">On: you are heard only while the on-screen Talk button is held. Off: the microphone is open for the whole match, for playing on a controller with the touch controls hidden.</string>
+    <string name="voice_denied">Voice chat needs the microphone permission.</string>
+    <string name="player_name">Network player name</string>
+    <string name="player_name_hint">The name other players on the network see (15 characters at most). Left empty, it is this device\u2019s own: its model and four characters that tell it from another of the same model.</string>
+    <string name="player_name_ask">The name other players see in lobbies and on the scoreboard. You can change it later in Settings.</string>
+    <string name="peer_of_many">%1$s (%2$s)</string>
+    <string name="lan_accept">Accept network invites automatically</string>
+    <string name="lan_accept_hint">When another player on the network invites this phone to their lobby, join without asking. Off means invites are only logged.</string>
+    <string name="lan_iface">Announced adapter (blank = auto)</string>
+    <string name="lan_iface_hint">Which connection sessions invite to: a name or address piece (WiFi, wlan0, 192.168.1). Needed with a VPN and WiFi at once, so guests are told a door they can reach.</string>
+    <string name="invite_players">Invite network players</string>
+    <string name="join_game">Join network game</string>
+    <string name="no_peers">Nobody heard on the network yet — host a lobby on the other machine first, on the same WiFi.</string>
+    <string name="max_rank">Max rank 70</string>
+    <string name="unlock_all">Unlock everything</string>
+    <string name="prestige_up">Prestige +1</string>
+    <string name="cheats_done">%1$s: %2$d file(s) changed. Restart the match to play on them.</string>
+    <string name="cheats_failed">Cheat failed: %1$s</string>
+    <string name="lan_peers">LAN players: %1$d</string>
+
+    <!-- self-update -->
+    <string name="update_title">Update available: %1$s</string>
+    <string name="update_message">This install is build %1$d, the release carries build %2$d.\n\nIt installs over this one: your game files, saves and settings are kept.</string>
+    <string name="update_download">Download &amp; install</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_failed">The download failed. Open the release page instead.</string>
+    <string name="open_page">Release page</string>
+    <string name="skip_version">Skip this version</string>
+
+    <!-- in the game -->
+    <string name="menu">Menu</string>
+    <string name="resume">Carry on</string>
+    <string name="edit_controls">Edit controls</string>
+    <string name="edit_controls_short">Edit</string>
+    <!-- the menu over the game (GameMenu.kt): a label, and its value beside it -->
+    <string name="menu_graphics">Graphics</string>
+    <string name="menu_gamepad">Physical controllers</string>
+    <string name="menu_bots">Bots in my matches</string>
+    <string name="menu_bots_none">None</string>
+    <string name="menu_resolution">Display resolution</string>
+    <string name="menu_percent">%1$d%%</string>
+    <string name="menu_sharpening">Sharpening</string>
+    <string name="menu_fps_limit">FPS limit</string>
+    <string name="menu_sun_shadows">Sun shadows</string>
+    <string-array name="menu_sun_shadows_choices">
+        <item>Auto</item>
+        <item>On</item>
+        <item>Off</item>
+    </string-array>
+    <string name="menu_fov">Field of view</string>
+    <string name="menu_degrees">%1$d°</string>
+    <string name="menu_detail">Detail at distance</string>
+    <string name="menu_texture_budget">Texture memory</string>
+    <string name="menu_auto">Auto</string>
+    <string name="menu_megabytes">%1$d MB</string>
+    <string name="menu_stats">Frames per second shown</string>
+    <string name="menu_fill_screen">Fill the screen</string>
+    <string name="menu_render_scale">Internal render multiplier</string>
+    <string name="menu_times">%1$dx</string>
+    <string name="menu_after_restart">* takes effect the next time the game is started. Everything else changes as you choose it, and is what Settings shows.</string>
+    <string name="menu_hint">On a controller, Select and Start together open this menu: D-pad to choose, left and right to change, A to take, B to go back.</string>
+    <string name="menu_quit_now">Quit the game</string>
+    <string name="quit">Quit</string>
+    <string name="quit_explained">The game ends now. Anything the game itself has not saved is lost.</string>
+    <string name="cannot_start">The game could not start</string>
+    <string name="error_library">The runtime library would not load:\n%1$s</string>
+    <string name="error_not_installed">The game files are not installed. Install them from the launcher first.</string>
+    <string name="error_start">The runtime would not start. The log has the details.</string>
+    <!-- the game's code, where the app is published without it (GameLibrary.kt) -->
+    <string name="game_code_missing">Step 1 is not done: the game code is not on this device. It is made from your own disc.\nOn your PC, run setup\\setup.cmd (on Linux: bash setup/setup.sh) with this device connected over USB.\nNo PC? Settings, Files, Prepare files for building online.</string>
+    <string name="game_code_refused">The game code on this device does not match this version of the app: %1$s.\n\nBuild it again: on your PC, update the project folder (git pull) and run setup\\setup.cmd -GameOnly with this device connected over USB. If you built it online: in your private repository, Actions, Build my game package, Run workflow. Your game files and saves are kept.</string>
+    <string name="game_code_refused_build_here">The game code on this device was built for another version of the app and has to be built again: %1$s.\n\nChoose \"Build on this device\": it takes a few minutes, and your game files and saves are kept. Or on your PC, update the project folder (git pull) and run %2$s -GameOnly with this device connected over USB.</string>
+    <!-- for a player with no PC (BuildOnline.kt, docs/BUILD-WITHOUT-PC.md) -->
+    <string name="build_online">Prepare files for building online</string>
+    <string name="build_online_hint">No PC? GitHub can build the game code for you, in a private repository of your own. This writes the two small files it needs, your disc\'s executables, into this device\'s Download folder.</string>
+    <string name="build_online_pick">Your game files are not installed yet, so the executables are read from your disc image. Choose the .iso: it is only read.</string>
+    <string name="build_online_choose">Choose the disc image</string>
+    <string name="build_online_working">Reading the executables…</string>
+    <string name="build_online_failed">The files could not be prepared: %1$s.</string>
+    <string name="build_online_done">%1$s and %2$s are now in this device\'s Download folder. They are your game\'s executables: keep them to yourself.\n\nNext, in your browser, signed in to GitHub:\n\n1. Open github.com/yassinsolim/recomp-builder, tap Use this template, Create a new repository, and choose Private.\n2. In your new repository: Add file, Upload files, choose the two files from Download, Commit changes.\n3. The build starts by itself and takes an hour or two (Actions shows it). Then open Releases, tap the .apk in the draft at the top and install it.\n\nNever make that repository public: it holds your copy of the game\'s code.</string>
+    <string name="build_online_guide">Open the full guide</string>
+    <!-- the two steps of setting up, said before either is started (MainActivity.showSetupSteps) -->
+    <string name="setup_title">TWO STEPS TO PLAY</string>
+    <string name="setup_command">setup\\setup.cmd</string>
+    <string name="setup_steps">1. BUILD THE GAME CODE (%1$s): on this device, with no PC: choose \"Build the game code\" and your disc image (.iso); it takes a few minutes. Or on a PC: run %3$s with this device connected over USB.\n2. INSTALL &amp; PLAY (%2$s): plays from your disc image (.iso) where it lies, also on an SD card.</string>
+    <string name="setup_build_here">Build on this device</string>
+    <string name="setup_done">done</string>
+    <string name="setup_todo">to do</string>
+    <string name="setup_guide">Open the guide</string>
+    <string name="setup_guide_where">The app alone is not the game: it carries no game code and no game files, and both come from your own disc. The guide has both ways, and every command for a PC:\n%1$s</string>
+    <string name="stats_line">%1$.0f fps   %2$d MB textures   %3$d×%4$d</string>
+
+    <!-- the run's own notification, which is there so the process is not the
+         first thing the system reclaims (GameService.kt) -->
+    <string name="run_channel">A game is running</string>
+    <string name="run_working">Running. Leaving the app does not end the game.</string>
+
+    <!-- editing the pad -->
+    <string name="edit_pick_one">Touch a control to pick it up. Drag to move it, pinch to resize.</string>
+    <string name="edit_selected">%1$s — drag to move, pinch to resize</string>
+    <string name="edit_hint">Hidden controls are shown faintly here so they can be turned back on.</string>
+    <string name="size">Size</string>
+    <string name="opacity">Opacity</string>
+    <string name="shown">Shown</string>
+    <string name="toggle">Stays down</string>
+    <string name="snap">Snap</string>
+    <string name="reset_one">Reset this</string>
+    <string name="reset_all">Reset all</string>
+    <string name="reset_all_explained">Every control goes back where it started, at its original size.</string>
+    <string name="persist_pipeline">Keep pipeline cache between runs (experimental)</string>
+    <string name="fill_screen">Fill screen (stretch to the edges)</string>
+    <string name="state_on">On</string>
+    <string name="state_off">Off</string>
+
+    <!-- building the game code on this device (BuildActivity.kt, GameBuild.kt) -->
+    <string name="build_title">Build the game code on this device</string>
+    <string name="build_entry">Build the game code</string>
+    <string name="build_entry_running">Building the game code…</string>
+    <string name="build_detail">The game code is made from your own disc and is in no download. This device can make it itself, with no PC: it takes your disc image (.iso), which is only read, a compiler package installed once, and some minutes of work that goes on in the background.</string>
+    <string name="build_code_missing">The game code is not on this device yet: it is made from your own disc.\nChoose \"Build the game code\" to make it here, or run setup\\setup.cmd on a PC with this device connected over USB.</string>
+    <string name="build_code_outdated">This update of the app needs the game code built again.\nChoose \"Build the game code\": your game files and saves are kept.</string>
+    <string name="build_hint">The game code is made from your own copy of the game, here on this device. It needs your disc image (.iso), which is only read, the toolchain package (the compiler, installed once, a download of about 45 MB) and about 1 GB of free space while it works. The build took two to eight minutes on the devices it was measured on, by game and device, and takes longer on a slower or hot one; it carries on while you use other apps, and from where it was if it is interrupted.</string>
+    <string name="build_have_executables">1. Your disc: found, and a version this app supports.</string>
+    <string name="build_taking_executables">1. Your disc: reading the game code\'s source out of the image…</string>
+    <string name="build_need_executables">1. Your disc: not found yet. Choose the disc image (.iso) of your own copy, on this device or its memory card; it is only read, and nothing has to be extracted from it. With storage access allowed, an image anywhere on the device or the card is found by itself.</string>
+    <string name="build_folder_nothing">%1$s holds no disc image (.iso) of this game. Open the folder the image is in and tap the .iso file itself, or use “Choose the disc image with the Files app”.</string>
+    <string name="build_have_toolchain">2. The toolchain package: installed (%1$s).</string>
+    <string name="build_toolchain_downloading">2. The toolchain package: downloading… Android asks whether to install it when it has arrived.</string>
+    <string name="build_need_toolchain">2. The toolchain package: not installed.</string>
+    <string name="build_other_toolchain">2. The toolchain package: the one installed is for another version of this app. This one needs version %1$s: the download replaces it.</string>
+    <string name="build_pick_image">Choose the disc image with the Files app</string>
+    <string name="build_get_toolchain">Download and install the toolchain package</string>
+    <string name="build_toolchain_name">Toolchain for building the game code</string>
+    <string name="build_toolchain_failed">The toolchain package did not arrive whole, so nothing was installed. Try again, or open the release page and install %1$s from there.</string>
+    <string name="build_begin">Build</string>
+    <string name="build_again">Build again for this version of the app</string>
+    <string name="build_pause">Pause</string>
+    <string name="build_resume">Carry on</string>
+    <string name="build_paused">Paused. What is finished is kept.</string>
+    <string name="build_keep_charging">Connect the charger: the build uses every core for a long time and drains the battery quickly.</string>
+    <string name="build_channel">Building the game code</string>
+    <string name="build_starting">Starting…</string>
+    <string name="build_name_campaign">campaign</string>
+    <string name="build_name_multiplayer">multiplayer</string>
+    <string name="build_step_prepare">Unpacking the toolchain: %1$d of %2$d files</string>
+    <string name="build_step_recompile">Recompiling the %1$s</string>
+    <string name="build_step_compile">Compiling: %1$d of %2$d files (%3$s)</string>
+    <string name="build_step_link">Linking the %1$s</string>
+    <string name="build_left_soon">, about a minute left</string>
+    <string name="build_left_minutes">, about %1$d min left</string>
+    <string name="build_jobs">Compilers at once: %1$d; battery %2$.0f °C</string>
+    <string name="build_jobs_memory">Compilers at once: %1$d (fewer: memory is short); battery %2$.0f °C</string>
+    <string name="build_jobs_heat">Compilers at once: %1$d (fewer: the device is hot); battery %2$.0f °C</string>
+    <string name="build_done">The game code is built.</string>
+    <string name="build_done_explained">The game code is built and ready: the game starts from the launcher.</string>
+    <string name="build_failed">The build of the game code stopped</string>
+    <string name="build_failed_where">What was done is kept, and Build carries on from it. A report is in %1$s.</string>
+    <string name="build_unsupported_executable">%1$s is not a version of the game this app supports.</string>
+    <string name="build_toolchain_missing">The toolchain package is not installed.</string>
+    <string name="build_toolchain_other">The toolchain package on this device is for another version of this app. Install the one from this app\'s release.</string>
+    <string name="build_tool_failed">%1$s failed:\n%2$s</string>
+    <string name="build_statement_differs">The recompiled code of %1$s is not what this version of the app expects (its %2$s differs). Update the app and the toolchain package to the same release.</string>
+</resources>
