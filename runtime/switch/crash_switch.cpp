@@ -37,12 +37,23 @@ extern "C" char _start[];
 extern "C" char __start__[];
 extern "C" char __end__[];
 extern "C" char __rodata_start[];
+// libsysbase's sbrk hands out the heap libnx set up between these.
+extern "C" char* fake_heap_start;
+extern "C" char* fake_heap_end;
 
 // gpu/vulkan/presenter.h, without the Vulkan headers beside <switch.h>.
 namespace vk { uint64_t PresentedFrames(); }
 
 namespace
 {
+    // What malloc can still give: its free chunks, and the heap it has not
+    // taken from sbrk yet.
+    size_t HeapFree()
+    {
+        const struct mallinfo heap = mallinfo();
+        const size_t total = size_t(fake_heap_end - fake_heap_start);
+        return size_t(heap.fordblks) + (total > size_t(heap.arena) ? total - size_t(heap.arena) : 0);
+    }
     std::mutex g_threadsLock;
     std::deque<std::string> g_names;
     thread_local const char* t_name = nullptr;
@@ -430,14 +441,18 @@ void crash::Install()
                 }
                 u64 used = 0;
                 svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+                // The process takes all of its memory at the start, so what
+                // is left is the heap's.
+                const size_t heapFree = HeapFree();
                 const uint64_t presented = vk::PresentedFrames();
                 const uint64_t swapped = gpu::FrameCount();
                 // Past the log's repeat counting: every beat is wanted, as a
                 // frame rate over the run.
-                std::fprintf(stderr, "%s[i] heartbeat %u: %.1f fps, %.1f swaps/s, %llu MB in use, last step %s\n",
+                std::fprintf(stderr, "%s[i] heartbeat %u: %.1f fps, %.1f swaps/s, %llu MB in use, %zu MB of the heap"
+                             " free, last step %s\n",
                              mw2log::Stamp(), beat, double(presented - lastPresented) * 1000.0 / ms,
                              double(swapped - lastSwapped) * 1000.0 / ms, (unsigned long long)(used >> 20),
-                             crash::LastStep());
+                             heapFree >> 20, crash::LastStep());
                 // Frames that stop for three beats, once they have begun: what
                 // every guest thread waits on and where the GPU's ring is.
                 stalled = (presented == lastPresented && presented) ? stalled + 1 : 0;
@@ -532,9 +547,9 @@ extern "C" void aw_nx_report_exit(const char* how, int code)
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     struct mallinfo heap = mallinfo();
-    Line("[E] process memory %llu of %llu MB; heap arena %zu MB, %zu MB of it free\n",
+    Line("[E] process memory %llu of %llu MB; heap arena %zu MB, %zu MB of it free; %zu MB of the heap free\n",
          (unsigned long long)(used >> 20), (unsigned long long)(total >> 20), size_t(heap.arena) >> 20,
-         size_t(heap.fordblks) >> 20);
+         size_t(heap.fordblks) >> 20, HeapFree() >> 20);
     auto fp = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
     for (int depth = 0; depth < 40 && Readable(fp); depth++)
     {

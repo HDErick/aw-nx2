@@ -76,6 +76,8 @@ void vk::pipeline::OnDeviceLost(void (*)(const char*)) {}
 #include <deque>
 #include <filesystem>
 #include <map>
+#include <memory>
+#include <new>
 #include <shared_mutex>
 #include <string>
 #include <system_error>
@@ -1467,8 +1469,16 @@ namespace
         if (size != g.cacheSavedBytes)
         {
             size_t got = size;
-            std::vector<uint8_t> data(size);
-            if (vkGetPipelineCacheData(g.device, g.cache, &got, data.data()) != VK_SUCCESS) return;
+            // The copy is as large as the cache, 48 MB a level in on the
+            // Switch; with no room for it the save waits for the next one
+            // instead of ending the game.
+            std::unique_ptr<uint8_t[]> data(new (std::nothrow) uint8_t[size]);
+            if (!data)
+            {
+                LOGW("pipeline: no room for a %zu KB copy of the pipeline cache; it is saved later", size / 1024);
+                return;
+            }
+            if (vkGetPipelineCacheData(g.device, g.cache, &got, data.get()) != VK_SUCCESS) return;
 
             PipelineCacheHeader header{};
             header.vendorID = g.deviceProperties.vendorID;
@@ -1476,7 +1486,7 @@ namespace
             header.driverVersion = g.deviceProperties.driverVersion;
             std::memcpy(header.pipelineCacheUUID, g.deviceProperties.pipelineCacheUUID, VK_UUID_SIZE);
             header.dataSize = got;
-            if (!ReplaceFile(path, &header, sizeof header, data.data(), got)) return;
+            if (!ReplaceFile(path, &header, sizeof header, data.get(), got)) return;
             g.cacheSavedBytes = size;
             LOGI("pipeline: wrote %zu KB of pipeline cache to %s", (got + sizeof header) / 1024, path);
         }

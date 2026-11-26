@@ -60,17 +60,21 @@ Range vk::imagememory::Allocate(VkDevice device, const VkMemoryRequirements& nee
         g_totals.aloneBytes += needs.size;
         return range;
     }
+    // A range takes whole units of its alignment: the gap after one fits
+    // nothing aligned as it is, and the block's count would call it free. NVK
+    // on the Switch gives a level's textures about twice their bytes.
+    range.size = (needs.size + alignment - 1) / alignment * alignment;
 
     const uint32_t count = uint32_t(g_blocks.size());
     for (uint32_t n = 0; n < count; n++)
     {
         const uint32_t index = (g_last + n) % count;
         Block& block = g_blocks[index];
-        if (!block.memory || block.type != type || kBlockBytes - block.used < needs.size) continue;
-        if (!Carve(block, needs.size, alignment, range.offset)) continue;
+        if (!block.memory || block.type != type || kBlockBytes - block.used < range.size) continue;
+        if (!Carve(block, range.size, alignment, range.offset)) continue;
         range.memory = block.memory;
         range.block = g_last = index;
-        g_totals.usedBytes += needs.size;
+        g_totals.usedBytes += range.size;
         return range;
     }
 
@@ -92,10 +96,10 @@ Range vk::imagememory::Allocate(VkDevice device, const VkMemoryRequirements& nee
     block.free[0] = kBlockBytes;
     g_totals.blocks++;
     g_totals.blockBytes += kBlockBytes;
-    Carve(block, needs.size, alignment, range.offset);
+    Carve(block, range.size, alignment, range.offset);
     range.memory = block.memory;
     range.block = g_last = index;
-    g_totals.usedBytes += needs.size;
+    g_totals.usedBytes += range.size;
     return range;
 }
 

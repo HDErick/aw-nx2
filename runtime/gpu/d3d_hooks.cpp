@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <thread>
 
 namespace
@@ -189,6 +190,39 @@ namespace
         if (why) LOGI("shadows: the sun casts none (sm_enable 0): %s", why);
         else LOGI("shadows: the sun casts them again (sm_enable 1)");
     }
+
+    // MW2_POST: Advanced Warfare's post effects. full leaves them as the title
+    // has them; light turns off its depth of field (both kinds), glow, lens
+    // veil, chromatic aberration and distortion; off turns off its post
+    // processing altogether, its colour grade with it. In the Switch's first
+    // level at 921.6 MHz the graphics chip took 44.5 ms a frame with them,
+    // 38.7 light and 36.0 off. Unset is full, but light on the Switch
+    // (system_switch.cpp). Said once the title presents and every ten seconds
+    // after, as a level's scripts set some of them again; a setting given the
+    // value it has changes nothing.
+    void PostEffects()
+    {
+        enum { kFull, kLight, kOff };
+        static const int level = [] {
+            const char* text = env::Text("MW2_POST");
+            const int chosen = !text || !std::strcmp(text, "full") ? kFull : !std::strcmp(text, "off") ? kOff : kLight;
+            if (text) LOGI("post effects: MW2_POST=%s, %s", text,
+                           chosen == kFull ? "the title's own" : chosen == kOff ? "none" : "no depth of field, glow,"
+                           " veil, chromatic aberration or distortion");
+            return chosen;
+        }();
+        if (level == kFull) return;
+        static std::chrono::steady_clock::time_point next{};   // the presenting thread's own
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next) return;
+        next = now + std::chrono::seconds(10);
+        static constexpr const char* kLightCommands[] = {
+            "r_dof_enable 0", "r_dof_physical_enable 0", "r_glow_allowed 0",
+            "r_veil 0", "r_chromaticAberration 0", "r_distortion 0",
+        };
+        for (const char* command : kLightCommands) console::RunNow(command);
+        if (level == kOff) console::RunNow("r_postfx_enable 0");
+    }
 }
 
 void live::SetSunShadows(int asked)
@@ -204,6 +238,7 @@ GUEST_HOOK(T_D3D_Present)
     pacing::Note(pacing::kPresent);
     Pace(ctx.r3.u32);
     Shadows();
+    PostEffects();
     GUEST_ORIG(T_D3D_Present)(ctx, base);
     HoldToLimit();
     pacing::Note(pacing::kPresentEnd);
