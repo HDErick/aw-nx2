@@ -29,6 +29,9 @@
 #if MW2_SPLIT_GAME
 #include "android/game_library.h"
 #endif
+#if defined(MW2_SWITCH)
+#include "switch/horizon.h"
+#endif
 
 #include <unistd.h>
 
@@ -200,6 +203,9 @@ int mw2::Run(int argc, char** argv)
 
     LOGI("--- MW2 recompilation runtime (%s) ---", MW2_TITLE_NAME);
     if (!kept.empty()) LOGI("settings: %s", kept.c_str());
+#if defined(MW2_SWITCH)
+    horizon::SetClocks();
+#endif
     // MW2_DRIVER_ENV="NAME=value;NAME=value": variables for the graphics
     // driver (Mesa's TU_DEBUG, IR3_SHADER_DEBUG, ...), set before Vulkan is.
     // .env holds only this runtime's own switches, and on a phone the app's

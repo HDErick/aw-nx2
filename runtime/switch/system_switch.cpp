@@ -45,6 +45,100 @@ namespace
         run->result = mw2::Run(run->argc, run->argv);
         return nullptr;
     }
+
+    // The clocks the game runs at. An application gets 1020 MHz of CPU and, in
+    // the hand, 307.2 to 460.8 MHz of GPU: the recompiled title's main and
+    // render threads are each a core's work, and the menus alone came to 36
+    // frames a second. These are rates of the console's own tables -- the CPU's
+    // boost rate, the GPU's docked one -- and the system's are put back at exit.
+    struct Clock
+    {
+        PcvModuleId module;
+        const char* name;
+        const char* setting;
+        u32 standard;           // MHz, unless the setting says otherwise
+        ClkrstSession session{};
+        u32 before = 0, wanted = 0;
+        bool open = false;
+    };
+    Clock g_clocks[] = {
+        { PcvModuleId_CpuBus, "CPU", "MW2_CPU_MHZ", 1785 },
+        { PcvModuleId_GPU, "GPU", "MW2_GPU_MHZ", 768 },
+        { PcvModuleId_EMC, "memory", "MW2_EMC_MHZ", 1600 },
+    };
+    std::atomic<bool> g_clocksSet{ false };
+    u64 g_clockCheck = 0;
+
+    u32 WantedMhz(const Clock& clock)
+    {
+        const char* text = std::getenv(clock.setting);
+        const long mhz = text ? std::strtol(text, nullptr, 10) : 0;
+        return mhz > 0 ? u32(mhz) : clock.standard;
+    }
+
+    // What the system put back -- after sleep, or the console docked or
+    // taken out -- is set again, at most once every two seconds.
+    void KeepClocks()
+    {
+        if (!g_clocksSet.load(std::memory_order_relaxed)) return;
+        const u64 now = armGetSystemTick();
+        if (now - g_clockCheck < armNsToTicks(2000000000ull)) return;
+        g_clockCheck = now;
+        for (Clock& clock : g_clocks)
+        {
+            u32 hz = 0;
+            if (!clock.open || R_FAILED(clkrstGetClockRate(&clock.session, &hz))) continue;
+            if (hz + 1000000 < clock.wanted)
+            {
+                clkrstSetClockRate(&clock.session, clock.wanted);
+                LOGI("clocks: the system had the %s at %.1f MHz; %.1f again", clock.name, hz / 1e6,
+                     clock.wanted / 1e6);
+            }
+        }
+    }
+}
+
+void horizon::SetClocks()
+{
+    const char* setting = std::getenv("MW2_CLOCKS");
+    if ((setting && setting[0] == '0') || g_clocksSet.load()) return;
+    if (R_FAILED(clkrstInitialize()))
+    {
+        LOGW("clocks: clkrst is not available; the system's clocks stay");
+        return;
+    }
+    char line[160];
+    int at = 0;
+    for (Clock& clock : g_clocks)
+    {
+        if (R_FAILED(clkrstOpenSession(&clock.session, clock.module, 3))) continue;
+        clock.open = true;
+        clkrstGetClockRate(&clock.session, &clock.before);
+        clock.wanted = WantedMhz(clock) * 1000000u;
+        u32 now = 0;
+        if (R_SUCCEEDED(clkrstSetClockRate(&clock.session, clock.wanted)))
+            clkrstGetClockRate(&clock.session, &now);
+        // A rate between two of the table's lands on one of them: that is what is kept.
+        if (now) clock.wanted = now;
+        at += std::snprintf(line + at, sizeof line - size_t(at), "%s%s %.1f -> %.1f MHz", at ? ", " : "",
+                            clock.name, clock.before / 1e6, now / 1e6);
+    }
+    g_clocksSet.store(true);
+    g_clockCheck = armGetSystemTick();
+    LOGI("clocks: %s (%s)", line, Docked() ? "docked" : "handheld");
+}
+
+void horizon::RestoreClocks()
+{
+    if (!g_clocksSet.exchange(false)) return;
+    for (Clock& clock : g_clocks)
+        if (clock.open)
+        {
+            if (clock.before) clkrstSetClockRate(&clock.session, clock.before);
+            clkrstCloseSession(&clock.session);
+            clock.open = false;
+        }
+    clkrstExit();
 }
 
 void horizon::Initialise(int, char**)
@@ -83,6 +177,7 @@ bool horizon::Pump()
 {
     if (!appletMainLoop()) g_running.store(false, std::memory_order_relaxed);
     g_focus.store(appletGetFocusState() == AppletFocusState_InFocus, std::memory_order_relaxed);
+    KeepClocks();
     return g_running.load(std::memory_order_relaxed);
 }
 
