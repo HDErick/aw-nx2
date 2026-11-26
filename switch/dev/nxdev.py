@@ -39,9 +39,12 @@ class NxDev:
         self.cmd(c)
         return self.line()
 
-    def put(self, local, remote, quiet=False):
+    def put(self, local, remote, quiet=False, offset=0):
         size = os.path.getsize(local)
-        self.cmd(f"PUT {size} {remote}")
+        if offset:
+            self.cmd(f"APPEND {offset} {size - offset} {remote}")
+        else:
+            self.cmd(f"PUT {size} {remote}")
         r = self.line()
         if r != "READY":
             raise RuntimeError(f"PUT {remote}: {r}")
@@ -49,6 +52,7 @@ class NxDev:
         sent = 0
         last = t0
         with open(local, "rb") as fh:
+            fh.seek(offset)
             while True:
                 b = fh.read(1 << 20)
                 if not b:
@@ -58,7 +62,7 @@ class NxDev:
                 now = time.time()
                 if not quiet and now - last > 2:
                     last = now
-                    print(f"  {remote}: {sent >> 20}/{size >> 20} MB {sent / max(now - t0, 1e-6) / 1e6:.1f} MB/s", flush=True)
+                    print(f"  {remote}: {(offset + sent) >> 20}/{size >> 20} MB {sent / max(now - t0, 1e-6) / 1e6:.1f} MB/s", flush=True)
         r = self.line()
         if not r.startswith("OK"):
             raise RuntimeError(f"PUT {remote}: {r}")

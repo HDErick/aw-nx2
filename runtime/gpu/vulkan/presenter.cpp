@@ -1601,6 +1601,7 @@ namespace
         crash::Step("vulkan-surface", "the vi surface, and choosing the GPU");
         {
             VkViSurfaceCreateInfoNN info{ VK_STRUCTURE_TYPE_VI_SURFACE_CREATE_INFO_NN };
+            horizon::StartRecording();
             info.window = horizon::Window();
             if (!Check(vkCreateViSurfaceNN(g.instance, &info, nullptr, &g.surface), "vkCreateViSurfaceNN"))
                 return false;

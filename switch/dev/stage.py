@@ -44,17 +44,19 @@ def stage(nx, local_root, remote_root, settled=0):
             elif settled and now - os.path.getmtime(local) < settled:
                 busy += 1  # still being written by whatever fills the tree
             else:
-                plan.append((local, rdir + "/" + fn, size))
+                # Shorter there: a transfer cut short, which carries on from its end.
+                at = have.get(fn, 0)
+                plan.append((local, rdir + "/" + fn, size, at if 0 < at < size else 0))
     # Small files first and movies last: the fastfiles a title needs to reach its
     # menu arrive within minutes instead of after gigabytes of streamed data.
     plan.sort(key=lambda p: (p[0].lower().endswith(".bik"), p[2]))
-    total = sum(s for _, _, s in plan)
+    total = sum(s - at for _, _, s, at in plan)
     print(f"{len(plan)} files to send ({total / 1e9:.2f} GB), {skipped} already there, {busy} still changing",
           flush=True)
     sent, t0 = 0, time.time()
-    for i, (local, remote, size) in enumerate(plan, 1):
-        nx.put(local, remote, quiet=size < (64 << 20))
-        sent += size
+    for i, (local, remote, size, at) in enumerate(plan, 1):
+        nx.put(local, remote, quiet=size < (64 << 20), offset=at)
+        sent += size - at
         dt = max(time.time() - t0, 1e-6)
         rate = sent / dt
         eta = (total - sent) / rate if rate else 0
@@ -74,7 +76,7 @@ def main():
     a = ap.parse_args()
     for attempt in range(a.retries):
         try:
-            nx = NxDev(a.host)
+            nx = NxDev(a.host, timeout=120)
             try:
                 stage(nx, a.local, a.remote, a.settled)
                 return 0

@@ -20,6 +20,9 @@ namespace horizon
 
     // nwindowGetDefault(), as VkViSurfaceCreateInfoNN::window takes it.
     void* Window();
+    // Lets the system record the game's video (capture button, SysDVR); after
+    // the switches are read, before the first frame.
+    void StartRecording();
     // The picture the swapchain is made at.
     void ScreenSize(uint32_t& width, uint32_t& height);
     bool Docked();
