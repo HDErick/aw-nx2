@@ -6,6 +6,9 @@
 static_assert(PPC_IMAGE_BASE + PPC_IMAGE_SIZE + PPC_CODE_SIZE * 2 <= guest::kHeapBase,
               "Guest image/function table overlaps the general heap");
 
+// Horizon's is runtime/switch/guest_memory_switch.cpp.
+#ifndef MW2_SWITCH
+
 #ifdef _WIN32
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
@@ -258,3 +261,5 @@ uint8_t* guest::Initialise()
          kApertureBase, uint32_t(kApertureBase + (kPhysicalEnd - kPhysicalBase)));
     return g_base;
 }
+
+#endif // MW2_SWITCH

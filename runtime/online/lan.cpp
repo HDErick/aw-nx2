@@ -26,6 +26,9 @@
 
 #ifdef _WIN32
 #include <iphlpapi.h>
+#elif defined(MW2_SWITCH)
+#include "../switch/horizon.h"
+#include <arpa/inet.h>
 #else
 #include <ifaddrs.h>
 #include <net/if.h>
@@ -86,6 +89,10 @@ namespace
                 found.push_back({ name, ntohl(address->sin_addr.s_addr), mask });
             }
         }
+#elif defined(MW2_SWITCH)
+        // One connection, the one the system settings chose; no list to walk.
+        uint32_t address = 0, mask = 0;
+        if (horizon::NetworkAddress(address, mask)) found.push_back({ "wlan", address, mask });
 #else
         ifaddrs* list = nullptr;
         if (getifaddrs(&list) != 0) return found;

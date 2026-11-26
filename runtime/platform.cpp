@@ -11,7 +11,7 @@
 #include <timeapi.h>
 #include <psapi.h>
 #include <string>
-#else
+#elif !defined(MW2_SWITCH)
 #include <climits>
 #include <cstdlib>
 #include <cstring>
@@ -206,7 +206,8 @@ void* platform::Symbol(void* library, const char* name)
     return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(library), name));
 }
 
-#else
+// Horizon's is runtime/switch/platform_switch.cpp.
+#elif !defined(MW2_SWITCH)
 
 void platform::Initialise() {}
 uint32_t platform::ThreadId() { return uint32_t(gettid()); }

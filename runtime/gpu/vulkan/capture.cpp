@@ -9,14 +9,19 @@
 #include <chrono>
 #include <cstdlib>
 
-#ifdef MW2_HAVE_VULKAN
+// RenderDoc has no Horizon build: the Switch takes the stubs below.
+#if defined(MW2_HAVE_VULKAN) && !defined(MW2_SWITCH)
+#define MW2_RENDERDOC_CAPTURE 1
+#endif
+
+#ifdef MW2_RENDERDOC_CAPTURE
 #include "../../platform.h"
 #include "../../../third_party/renderdoc/renderdoc_app.h"
 #endif
 
 namespace
 {
-#ifndef MW2_HAVE_VULKAN
+#ifndef MW2_RENDERDOC_CAPTURE
     struct { } g;
 #else
     struct State
@@ -108,7 +113,7 @@ namespace
 #endif
 }
 
-#ifndef MW2_HAVE_VULKAN
+#ifndef MW2_RENDERDOC_CAPTURE
 void vk::capture::FrameBoundary(bool, uint64_t) {}
 void vk::capture::RequestNow(unsigned) {}
 void vk::capture::ToggleStream() {}

@@ -16,7 +16,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#else
+#elif !defined(MW2_SWITCH)
 #include <sys/mman.h>
 #endif
 
@@ -84,6 +84,9 @@ namespace
 #ifdef _WIN32
             DWORD was;
             ok &= VirtualProtect(base + window + offset, length, writable ? PAGE_READWRITE : PAGE_READONLY, &was) != 0;
+#elif defined(MW2_SWITCH)
+            (void)base; (void)offset; (void)length; (void)writable;
+            ok = false;
 #else
             ok &= mprotect(base + window + offset, length, writable ? PROT_READ | PROT_WRITE : PROT_READ) == 0;
 #endif
@@ -187,11 +190,20 @@ void gpu::watch::Stop()
 
 void gpu::watch::Start(uint8_t* shadow, uint32_t bytes)
 {
+#ifdef MW2_SWITCH
+    // Horizon gives a process no way to change the protection of the views
+    // guest memory is mapped through (runtime/switch/guest_memory_switch.cpp),
+    // so there is no watch: readers hash the bytes instead.
+    (void)shadow; (void)bytes;
+    LOGI("gpu: no memory watch on Horizon; readers hash what they read");
+    g_shadow = nullptr;
+    return;
+#endif
     // A host page larger than the unit protected here cannot be made to
     // work: the protection would always spill onto pages this code has not
     // recorded, and their next write would be taken for a crash. Better to
     // go without the watch than to die at the first one.
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(MW2_SWITCH)
     const long hostPage = sysconf(_SC_PAGESIZE);
     if (hostPage > 0 && size_t(hostPage) > kPageBytes)
     {

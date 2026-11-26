@@ -64,7 +64,7 @@ online::Service* online::Get()
         for (const Backend* backend = chosen; backend->make; backend++)
         {
             made = backend->make();
-            if (made->Start())
+            if (made && made->Start())
             {
                 LOGI("online: the service is %s", backend->name);
                 g_name = backend->name;

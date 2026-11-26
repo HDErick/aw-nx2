@@ -28,6 +28,12 @@
 #include "../android/android.h"
 #include <algorithm>
 #include <cstring>
+namespace host_input = android::input;
+#elif defined(MW2_SWITCH)
+#include "../switch/horizon.h"
+#include <algorithm>
+#include <cstring>
+namespace host_input = horizon::input;
 #endif
 
 #ifdef MW2_USE_SDL
@@ -717,16 +723,17 @@ PPC_FUNC(__imp__XamInputGetState)
     auto* out = GuestPtr<XInputState>(sAddr);
     if (!out) { ctx.r3.u64 = X_ERROR_DEVICE_NOT_CONNECTED; return; }
 
-#ifdef MW2_ANDROID
-    // The touch controls and any physical pad, merged by the Android layer.
+#if defined(MW2_ANDROID) || defined(MW2_SWITCH)
+    // The touch controls and any physical pad, merged by the Android layer;
+    // on the Switch, the Joy-Con or Pro Controller (runtime/switch/input_switch.cpp).
     // User 0 always answers: the on-screen pad stands in for a controller,
     // and a title told there is none on user 0 stops on its "please
     // reconnect the controller" screen and waits there.
     {
         // A controller the Android layer does not have falls through to the
         // diagnostic input script below, as on a desktop build without SDL.
-        android::input::Pad pad;
-        if (android::input::Poll(user, pad))
+        host_input::Pad pad;
+        if (host_input::Poll(user, pad))
         {
             // The diagnostic input script presses on top of the pad, as on the
             // desktop: a measurement run is the same path twice with no hand
@@ -1002,8 +1009,8 @@ PPC_FUNC(__imp__XamInputGetCapabilities)
     if (!caps) { ctx.r3.u64 = X_ERROR_DEVICE_NOT_CONNECTED; return; }
     if (user < 4) ScriptedButtons(user); // Capabilities may be queried before state.
     bool connected = user < 4 && g_scripted[user];
-#ifdef MW2_ANDROID
-    connected = connected || android::input::Connected(user);
+#if defined(MW2_ANDROID) || defined(MW2_SWITCH)
+    connected = connected || host_input::Connected(user);
 #endif
 #ifdef MW2_USE_SDL
     connected = connected || PadFor(user) || (user == 0 && (player::Wanted() || KeyboardStandsIn()));
@@ -1037,10 +1044,11 @@ PPC_FUNC(__imp__XamInputSetState)
     if (user >= 4) { ctx.r3.u64 = X_ERROR_DEVICE_NOT_CONNECTED; return; }
     auto* v = GuestPtr<XInputVibration>(ctx.r5.u32);
     if (!v) { ctx.r3.u64 = X_ERROR_BAD_ARGUMENTS; return; }
-#ifdef MW2_ANDROID
+#if defined(MW2_ANDROID) || defined(MW2_SWITCH)
     // The phone's vibrator, or a pad that has motors of its own: the app
-    // decides which, and whether the player wanted either.
-    android::input::Rumble(user, v->left, v->right);
+    // decides which, and whether the player wanted either. The Switch's
+    // controllers have HD rumble, driven from the same two speeds.
+    host_input::Rumble(user, v->left, v->right);
     ctx.r3.u64 = X_ERROR_SUCCESS;
     return;
 #endif

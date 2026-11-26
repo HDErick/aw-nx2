@@ -14,7 +14,7 @@
 #include "backdrop.h"
 #include "sharpen.h"
 
-#if !defined(MW2_HAVE_VULKAN) || (!defined(MW2_USE_SDL) && !defined(MW2_ANDROID))
+#if !defined(MW2_HAVE_VULKAN) || (!defined(MW2_USE_SDL) && !defined(MW2_ANDROID) && !defined(MW2_SWITCH))
 // Without a loader or a window system there is nothing to present to; the rest
 // of the runtime carries on headless.
 bool     vk::Start()           { return false; }
@@ -60,6 +60,13 @@ uint64_t vk::PresentedFrames() { return 0; }
 // time has had this already (loader.h); one that links it has not.
 #ifndef VK_USE_PLATFORM_ANDROID_KHR
 #define VK_USE_PLATFORM_ANDROID_KHR 1
+#endif
+#endif
+#ifdef MW2_SWITCH
+// The Switch's one window, through NVK's VK_NN_vi_surface.
+#include "../../switch/horizon.h"
+#ifndef VK_USE_PLATFORM_VI_NN
+#define VK_USE_PLATFORM_VI_NN 1
 #endif
 #endif
 #include <vulkan/vulkan.h>
@@ -370,6 +377,10 @@ namespace
         // Android has one window system and it is always there.
         extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
         extensions.push_back("VK_KHR_android_surface");
+#elif defined(MW2_SWITCH)
+        // So has the Switch: the vi layer's default window.
+        extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
+        extensions.push_back("VK_NN_vi_surface");
 #else
         uint32_t extensionCount = 0;
         const char* const* sdlExtensions = SDL_Vulkan_GetInstanceExtensions(&extensionCount);
@@ -581,6 +592,11 @@ namespace
                 width = ANativeWindow_getWidth(g.nativeWindow);
                 height = ANativeWindow_getHeight(g.nativeWindow);
             }
+#elif defined(MW2_SWITCH)
+            uint32_t w = 0, h = 0;
+            horizon::ScreenSize(w, h);
+            width = int(w);
+            height = int(h);
 #else
             SDL_GetWindowSizeInPixels(g.window, &width, &height);
 #endif
@@ -603,7 +619,7 @@ namespace
 
         VkSwapchainCreateInfoKHR info{ VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
         info.surface = g.surface;
-#ifdef MW2_ANDROID
+#if defined(MW2_ANDROID) || defined(MW2_SWITCH)
         info.minImageCount = std::max(caps.minImageCount, 3u);
 #else
         info.minImageCount = std::max(caps.minImageCount, 2u);
@@ -754,6 +770,10 @@ namespace
         // making and whenever the display's mode changes after it.
         hz = android::RefreshHz();
         g.exactRate = false;
+#elif defined(MW2_SWITCH)
+        // The panel and the dock's output are both 60 Hz.
+        hz = 60.0;
+        g.exactRate = true;
 #else
         if (const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g.window)))
         {
@@ -1575,6 +1595,24 @@ namespace
         vk::pipeline::Initialise(g.device, g.physical, g.queue, g.queueFamily, g.instance);
         android::SetStatus((std::string("Running on ") + vk::pipeline::DeviceName()).c_str());
         return true;
+#elif defined(MW2_SWITCH)
+        crash::Step("vulkan-instance", "vkCreateInstance");
+        if (!CreateInstance()) return false;
+        crash::Step("vulkan-surface", "the vi surface, and choosing the GPU");
+        {
+            VkViSurfaceCreateInfoNN info{ VK_STRUCTURE_TYPE_VI_SURFACE_CREATE_INFO_NN };
+            info.window = horizon::Window();
+            if (!Check(vkCreateViSurfaceNN(g.instance, &info, nullptr, &g.surface), "vkCreateViSurfaceNN"))
+                return false;
+        }
+        if (!PickDevice()) return false;
+        crash::Step("vulkan-device", "the device's features and extensions, and vkCreateDevice");
+        if (!CreateDevice()) return false;
+        crash::Step("swapchain", "the swapchain and its frames");
+        if (!CreateSwapchain() || !CreateFrames()) return false;
+        crash::Step("pipeline-layout", "the descriptor sets, the pipeline cache and the pipeline layout");
+        vk::pipeline::Initialise(g.device, g.physical, g.queue, g.queueFamily, g.instance);
+        return true;
 #else
         if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
         {
@@ -1649,6 +1687,23 @@ namespace
             // the renderer finishes are let go at once, so the guest never
             // waits on a window that is not there.
             if (!g.surface || !g.swapchain || android::Paused())
+            {
+                LetGo();
+                std::unique_lock lock(g.lock);
+                g.wake.wait_for(lock, std::chrono::milliseconds(32));
+                continue;
+            }
+#elif defined(MW2_SWITCH)
+            // The one screen is always there.
+            g.shown = true;
+            // The applet's messages. Closing the game from the HOME menu ends
+            // the process without asking; an exit request is the only message
+            // that asks.
+            if (!horizon::Pump()) crash::RequestExit("the system asked the game to close");
+            // In the HOME menu's background a present waits for a screen the
+            // game does not have: the frames are let go, as on a phone whose
+            // activity is paused.
+            if (!horizon::InFocus())
             {
                 LetGo();
                 std::unique_lock lock(g.lock);
