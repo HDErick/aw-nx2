@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PC-side client for the nxdev helper NRO (tools/nxdev). Talks TCP to the Switch."""
+"""PC-side client for the nxdev helper NRO (switch/dev/nxdev). Talks TCP to the Switch."""
 import argparse
 import os
 import socket

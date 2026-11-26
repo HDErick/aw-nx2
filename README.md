@@ -22,7 +22,7 @@ Early bring-up. See `docs/` as it grows.
 | Renderer (Vulkan via NVK) | pending |
 | Audio / input / network | pending |
 
-## Dev loop tools (`tools/`)
+## Dev loop tools (`switch/dev/`)
 
 | Tool | What it does |
 | --- | --- |
@@ -47,7 +47,7 @@ Requires devkitPro (devkitA64 + libnx). In WSL:
 
 ```sh
 source /etc/profile.d/devkitpro.sh
-make -C tools/nxdev
+make -C switch/dev/nxdev
 ```
 
 ## License
