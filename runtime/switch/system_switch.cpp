@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <vector>
@@ -54,6 +55,21 @@ void horizon::Initialise(int, char**)
     g_nifm = R_SUCCEEDED(nifmInitialize(NifmServiceType_User));
     // A game is not a menu left alone: no dimming, no sleeping, while it runs.
     appletSetMediaPlaybackState(true);
+}
+
+void horizon::StartRecording()
+{
+    // The system keeps video of what an application draws only when asked:
+    // the capture button's clips and SysDVR's stream both need it. The
+    // recorder takes 96 MB, which MW2_NO_RECORDING=1 keeps for the game.
+    static bool started = false;
+    if (started) return;
+    started = true;
+    const char* noRecording = std::getenv("MW2_NO_RECORDING");
+    if (noRecording && noRecording[0] == '1') return;
+    const Result rc = appletInitializeGamePlayRecording();
+    if (R_SUCCEEDED(rc)) appletSetGamePlayRecordingState(true);
+    LOGI("recording: %s (result %08X)", R_SUCCEEDED(rc) ? "the system may capture video" : "unavailable", unsigned(rc));
 }
 
 void horizon::Shutdown()

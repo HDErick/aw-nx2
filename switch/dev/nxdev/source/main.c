@@ -166,10 +166,21 @@ static void cmd_list(int fd, const char *path) {
     sendf(fd, "END\n");
 }
 
-static int cmd_put(int fd, const char *path, long long size) {
+// The file from `offset` on, which must be where it ends now: a transfer cut
+// short resumes rather than starting again. Offset 0 makes a new file.
+static int cmd_put(int fd, const char *path, long long size, long long offset) {
     mkdirs(path);
-    FILE *f = fopen(path, "wb");
+    FILE *f = fopen(path, offset ? "r+b" : "wb");
     if (!f) { sendf(fd, "ERR %d %s\n", errno, strerror(errno)); return 0; }
+    if (offset) {
+        fseek(f, 0, SEEK_END);
+        long long have = ftell(f);
+        if (have != offset || fseek(f, offset, SEEK_SET)) {
+            fclose(f);
+            sendf(fd, "ERR the file is %lld bytes, not %lld\n", have, offset);
+            return 0;
+        }
+    }
     setvbuf(f, NULL, _IONBF, 0);
     sendf(fd, "READY\n");
     long long left = size;
@@ -223,7 +234,15 @@ static void handle(int fd) {
             char *p = strchr(arg, ' ');
             if (!p) { sendf(fd, "ERR usage: PUT <size> <path>\n"); continue; }
             *p++ = 0;
-            if (cmd_put(fd, p, atoll(arg))) return;
+            if (cmd_put(fd, p, atoll(arg), 0)) return;
+        }
+        else if (!strcmp(line, "APPEND")) {
+            // APPEND <offset> <size> <path>: `size` more bytes after `offset`.
+            char *s = strchr(arg, ' ');
+            char *p = s ? strchr(s + 1, ' ') : NULL;
+            if (!p) { sendf(fd, "ERR usage: APPEND <offset> <size> <path>\n"); continue; }
+            *s++ = 0; *p++ = 0;
+            if (cmd_put(fd, p, atoll(s), atoll(arg))) return;
         }
         else if (!strcmp(line, "GET")) cmd_get(fd, arg);
         else if (!strcmp(line, "DEL")) { int r = rm_rf(arg); sendf(fd, r ? "ERR %d\n" : "OK\n", errno); }
@@ -296,7 +315,7 @@ int main(int argc, char **argv) {
         int c = srv >= 0 ? accept(srv, NULL, NULL) : -1;
         if (c >= 0) {
             fcntl(c, F_SETFL, fcntl(c, F_GETFL, 0) & ~O_NONBLOCK);
-            struct timeval tv = { .tv_sec = 30, .tv_usec = 0 };
+            struct timeval tv = { .tv_sec = 120, .tv_usec = 0 };
             setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
             setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
             printf("client connected\n");

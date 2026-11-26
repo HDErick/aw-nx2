@@ -27,6 +27,9 @@ extern "C" char _start[];
 extern "C" char __start__[];
 extern "C" char __end__[];
 
+// gpu/vulkan/presenter.h, without the Vulkan headers beside <switch.h>.
+namespace vk { uint64_t PresentedFrames(); }
+
 namespace
 {
     std::mutex g_threadsLock;
@@ -180,13 +183,17 @@ void crash::Install()
     if (const unsigned ms = unsigned(diag::Number("MW2_HEARTBEAT")))
     {
         std::thread([ms] {
+            uint64_t lastPresented = 0;
             for (unsigned beat = 1;; beat++)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(ms));
                 u64 used = 0;
                 svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-                LOGI("heartbeat %u: %llu MB in use, last step %s", beat, (unsigned long long)(used >> 20),
+                const uint64_t presented = vk::PresentedFrames();
+                LOGI("heartbeat %u: %.1f fps, %llu MB in use, last step %s", beat,
+                     double(presented - lastPresented) * 1000.0 / ms, (unsigned long long)(used >> 20),
                      crash::LastStep());
+                lastPresented = presented;
             }
         }).detach();
     }
