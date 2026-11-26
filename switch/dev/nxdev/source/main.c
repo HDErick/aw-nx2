@@ -166,10 +166,10 @@ static void cmd_list(int fd, const char *path) {
     sendf(fd, "END\n");
 }
 
-static void cmd_put(int fd, const char *path, long long size) {
+static int cmd_put(int fd, const char *path, long long size) {
     mkdirs(path);
     FILE *f = fopen(path, "wb");
-    if (!f) { sendf(fd, "ERR %d %s\n", errno, strerror(errno)); return; }
+    if (!f) { sendf(fd, "ERR %d %s\n", errno, strerror(errno)); return 0; }
     setvbuf(f, NULL, _IONBF, 0);
     sendf(fd, "READY\n");
     long long left = size;
@@ -187,7 +187,11 @@ static void cmd_put(int fd, const char *path, long long size) {
         left -= (long long)got;
     }
     fclose(f);
-    if (ok) sendf(fd, "OK %lld\n", size); else sendf(fd, "ERR write/recv failed at %lld\n", size - left);
+    if (ok) { sendf(fd, "OK %lld\n", size); return 0; }
+    // The peer may still be sending this file: whatever follows is not a
+    // command, so the connection ends here rather than reading it as ones.
+    sendf(fd, "ERR write/recv failed at %lld\n", size - left);
+    return -1;
 }
 
 static void cmd_get(int fd, const char *path) {
@@ -219,7 +223,7 @@ static void handle(int fd) {
             char *p = strchr(arg, ' ');
             if (!p) { sendf(fd, "ERR usage: PUT <size> <path>\n"); continue; }
             *p++ = 0;
-            cmd_put(fd, p, atoll(arg));
+            if (cmd_put(fd, p, atoll(arg))) return;
         }
         else if (!strcmp(line, "GET")) cmd_get(fd, arg);
         else if (!strcmp(line, "DEL")) { int r = rm_rf(arg); sendf(fd, r ? "ERR %d\n" : "OK\n", errno); }
@@ -247,7 +251,7 @@ static void handle(int fd) {
         }
         else if (!strcmp(line, "QUIT")) { sendf(fd, "OK\n"); g_quit = true; return; }
         else if (!strcmp(line, "BYE")) { sendf(fd, "OK\n"); return; }
-        else sendf(fd, "ERR unknown command\n");
+        else { sendf(fd, "ERR unknown command\n"); return; }
     }
 }
 

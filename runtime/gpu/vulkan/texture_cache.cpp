@@ -1253,6 +1253,10 @@ bool vk::textures::Initialise()
     {
 #if defined(MW2_ANDROID) || defined(__ANDROID__)
         g.budget = 192ull << 20;
+#elif defined(MW2_SWITCH)
+        // The console's 4 GB are one pool: the guest's gigabyte and the frame
+        // arena's come out of it first.
+        g.budget = 512ull << 20;
 #else
         g.budget = std::clamp<uint64_t>(deviceLocal / 2, 256ull << 20, 2048ull << 20);
 #endif

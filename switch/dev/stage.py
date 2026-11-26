@@ -45,6 +45,9 @@ def stage(nx, local_root, remote_root, settled=0):
                 busy += 1  # still being written by whatever fills the tree
             else:
                 plan.append((local, rdir + "/" + fn, size))
+    # Small files first and movies last: the fastfiles a title needs to reach its
+    # menu arrive within minutes instead of after gigabytes of streamed data.
+    plan.sort(key=lambda p: (p[0].lower().endswith(".bik"), p[2]))
     total = sum(s for _, _, s in plan)
     print(f"{len(plan)} files to send ({total / 1e9:.2f} GB), {skipped} already there, {busy} still changing",
           flush=True)

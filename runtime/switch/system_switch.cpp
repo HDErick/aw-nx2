@@ -103,6 +103,16 @@ uint64_t horizon::ThreadCpuNanoseconds()
     return armTicksToNs(ticks);
 }
 
+void horizon::RestartProgram()
+{
+    // Under hbloader the application is another title's, taken over: started
+    // again, it would be that game rather than this program.
+    if (!envIsNso() || appletGetAppletType() != AppletType_Application) return;
+    std::fflush(nullptr);
+    const Result rc = appletRestartProgram(nullptr, 0);
+    LOGW("the application could not be restarted (result %08X)", unsigned(rc));
+}
+
 // Steam is the PC's. service.cpp asks for it only when told to; here there is
 // nothing to make, and nothing to enter.
 std::unique_ptr<online::Service> online::MakeSteam() { return nullptr; }
