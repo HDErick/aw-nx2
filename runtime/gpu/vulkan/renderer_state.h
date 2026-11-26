@@ -75,8 +75,13 @@ namespace vk::renderer::detail
     // many of these as it covers render passes, because a Vulkan query has to
     // begin and end inside one of those, and their counts are summed. The pool
     // is a ring, so brackets whose counts are not in yet keep theirs.
+    //
+    // Long enough for several frames' brackets: a bracket whose count is not
+    // in when the ring comes back round to it has to be waited for. Advanced
+    // Warfare's levels bracket ~150 a second, so 256 would do; the room is
+    // cheap and keeps any burst from waiting. MW2_QUERY_RING shortens it.
     constexpr uint32_t kMaxGuestQueries = 64;
-    constexpr uint32_t kGuestQueryRing = 4 * kMaxGuestQueries;
+    constexpr uint32_t kGuestQueryRing = 64 * kMaxGuestQueries;
 
     // A tile of EDRAM is one surface however the title declares it, so the key
     // holds the host format: 8_8_8_8 and its gamma twin are one image, which is
@@ -467,6 +472,7 @@ namespace vk::renderer::detail
         uint32_t guestQueryFirst = 0;   // the bracket in progress's first query
         uint32_t guestQueryCount = 0;   // and how many of them it has used
         uint32_t guestQueryNext = 0;    // where the next bracket starts in the ring
+        uint32_t guestQueryRing = kGuestQueryRing;  // how much of the pool the ring uses
         // The scale of the pass each query in the ring counted in.
         uint8_t guestQueryScale[kGuestQueryRing]{};
         // And the share of the title's pixels that pass drew (the scene drawn

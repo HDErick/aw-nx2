@@ -33,6 +33,11 @@ namespace horizon
     void SetClocks();
     void RestoreClocks();
 
+    // The switches the Android app sets for a player, where .env has not:
+    // the pipeline and shader caches on the SD card, and pipelines compiled
+    // off the renderer's thread. After .env is read, before the renderer.
+    void ApplyDefaults();
+
     // The console's IPv4 address and netmask, host byte order. False offline.
     bool NetworkAddress(uint32_t& address, uint32_t& netmask);
 

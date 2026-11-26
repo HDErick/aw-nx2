@@ -8,6 +8,7 @@
 #include <switch.h>
 #include <arpa/inet.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -96,6 +97,19 @@ namespace
             }
         }
     }
+}
+
+void horizon::ApplyDefaults()
+{
+    mkdir("sdmc:/aw-nx/cache", 0777);
+    // Overwrite 0: a line in .env (settings::Load) is already set and wins.
+    setenv("MW2_PIPELINE_CACHE", "sdmc:/aw-nx/cache/pipeline.vkcache", 0);
+    setenv("MW2_SHADER_CACHE", "sdmc:/aw-nx/cache/shaders.bin", 0);
+    // NVK compiles a pipeline in tens to hundreds of milliseconds on these
+    // cores; at its first draw, a level's first frames stop for minutes.
+    setenv("MW2_ASYNC_PIPELINES", "1", 0);
+    LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s", std::getenv("MW2_PIPELINE_CACHE"),
+         std::getenv("MW2_SHADER_CACHE"), std::getenv("MW2_ASYNC_PIPELINES"));
 }
 
 void horizon::SetClocks()

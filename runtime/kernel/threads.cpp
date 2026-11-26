@@ -97,6 +97,7 @@ namespace
             Wait(&gate, 1, false, nullptr);
             hostThread = platform::ThreadId();
             platform::SetThreadAffinity(RoleOn(processor));
+            platform::GuestThreadPriority();
 
             // ExCreateThread's fourth argument is XAPI's thread-startup shim, and the
             // kernel enters that rather than the routine: it installs the per-thread state

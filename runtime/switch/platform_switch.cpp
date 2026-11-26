@@ -31,6 +31,12 @@ namespace
     // Priorities: 0 is the highest an application may have, 0x3F the lowest.
     // The process's first thread runs at 0x2C.
     constexpr s32 kNormalPriority = 0x2C;
+    // The title's threads: one under the runtime's. Horizon shares a core
+    // between threads of one priority only at 0x3B; at any other, the first
+    // keeps it until it waits. A title thread polling for the GPU would
+    // otherwise sit on the core a texture reader or the recorder was woken
+    // for, and the GPU it polls for would wait on that thread for ever.
+    constexpr s32 kGuestPriority  = 0x2D;
     constexpr s32 kLowerPriority  = 0x30;
     constexpr s32 kIdlePriority   = 0x3B;
 }
@@ -62,6 +68,7 @@ void platform::SetThreadName(const char*) {}
 
 void platform::LowerThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, kLowerPriority); }
 void platform::IdleThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, kIdlePriority); }
+void platform::GuestThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, kGuestPriority); }
 
 // Three cores. The ring consumer, the one stage every frame passes through,
 // has the last to itself as far as the others let it: they may still run

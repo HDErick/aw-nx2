@@ -1026,7 +1026,9 @@ namespace vk::renderer::detail
 
         if (writeOk)
         {
-            if (std::rename(tmpPath.c_str(), path) == 0)
+            // Horizon's file system will not rename over a file that is there.
+            if (std::rename(tmpPath.c_str(), path) == 0 ||
+                (std::remove(path) == 0 && std::rename(tmpPath.c_str(), path) == 0))
             {
                 LOGI("renderer: wrote %zu shaders and %zu pipelines to %s",
                      shaders.size(), recorded.size(), path);

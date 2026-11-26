@@ -21,6 +21,11 @@ namespace platform
     void LowerThreadPriority();
     // Only the time nothing else wants.
     void IdleThreadPriority();
+    // The title's own threads. Where the scheduler gives a core to the first
+    // of a priority until it waits -- Horizon -- they sit under the runtime's,
+    // so a title thread going round a loop until the GPU is done cannot keep
+    // the GPU's own threads off the cores they share; elsewhere unchanged.
+    void GuestThreadPriority();
 
     enum class ThreadAffinityRole {
         PrimeCore,       // The ring consumer: the one stage every frame goes through, the only thread let on the fastest core
