@@ -248,6 +248,42 @@
 #define T_DATA_SvConnectTimeoutDvar 0x83D48734u
 #define T_DVAR_INTEGER              12u
 
+// The aim down the sight (weapon_timing.cpp, MW2_TRACE_AIM). Found in the
+// running game and not in the image: the floats of its memory that are 0 from
+// the hip and 1 at the sight, twice over, and of those the one that climbs by
+// a frame's milliseconds over the weapon's aim time; the words beside it by
+// what a sprint, a slide and a weapon switch change.
+//
+// The first local client's predicted player state: +0 the command time, +8
+// the movement flags (0x4000 sprinting, 0x10 aiming), +0x2EC the weapon state
+// (the low bits its kind: 32 a sprint's start, 35 sprinting, 36 its end, 70,
+// 71 and 73 the same of a slide; bit 0x800 flips at each change), +0x2F0 the
+// milliseconds that state has left, +0x2FC its animation (27, 28, 29 the
+// sprint's three), +0x510 the weapon held (the low word its index, above it
+// the attachments), +0x518 the aim, 0 to 1.
+#define T_DATA_PredictedPlayerState 0x8362E3CCu
+#define T_PS_COMMAND_TIME           0x0u
+#define T_PS_WEAPON_STATE           0x2ECu
+#define T_PS_WEAPON_STATE_KIND      0x7FFu
+#define T_PS_WEAPON_TIME            0x2F0u
+#define T_PS_HELD_WEAPON            0x510u
+#define T_PS_HELD_WEAPON_INDEX      0xFFFFu
+#define T_PS_AIM_FRACTION           0x518u
+// The weapons by index, 486 pointers into the array of 0xAE8-byte weapon
+// definitions at 82E530EC (index 0 is "none"). A definition: +0 its name,
+// and in milliseconds +0x45C the sprint's start, +0x464 its end, +0x6E4 the
+// aim in, +0x6E8 the aim in begun during a sprint's end, +0x6EC the aim out.
+// Checked against play: the ASM1's 150, 200, 200, 300 and 200 are the weapon
+// state's times and the aim's rates frame by frame, the combat knife's 300
+// and 300 its sprint's.
+#define T_DATA_WeaponTable          0x82A81D80u
+#define T_WEAPON_NAME               0x0u
+#define T_WEAPON_SPRINT_IN          0x45Cu
+#define T_WEAPON_SPRINT_OUT         0x464u
+#define T_WEAPON_AIM_IN             0x6E4u
+#define T_WEAPON_AIM_IN_FROM_SPRINT 0x6E8u
+#define T_WEAPON_AIM_OUT            0x6ECu
+
 // Not derived for this title: the code that reads each of these checks for zero.
 #define T_DATA_DeviceTable        0u
 #define T_DATA_ClientStates       0u
@@ -324,6 +360,15 @@
 // at +32 by the widescreen byte, and the two pixel aspects worked out of the
 // sizes. What the start-up calls next (sub_825ABD18) is handed the same copy.
 #define T_R_SetVidConfigOfSizes 825AB870
+// Bink 2, linked in (the BINK section), named by what the cinematic's update
+// (sub_8258CB98) does with each: it sleeps while BinkWait says so, starts a
+// frame's decode on Bink's two threads and polls for its end, then steps to
+// the next frame, comparing FrameNum (+12) with Frames (+8) around them
+// (movie_trace.cpp, MW2_TRACE_MOVIES).
+#define T_Bink_Open               82713108   // (name or memory, flags)
+#define T_Bink_DoFrameAsync       82714718   // (bink, first thread, second thread)
+#define T_Bink_DoFrameAsyncWait   82714570   // (bink, microseconds): nonzero once decoded
+#define T_Bink_NextFrame          82713AF0
 
 // the kernel's data imports, as the multiplayer's
 #define T_DATA_TimeStampBundlePtr 0x82000874u   // the KeTimeStampBundle import record
@@ -355,6 +400,7 @@
 #define T_R_VideoSizes         8216CCD0
 #define T_D3D_Present          820B08D0   // the one caller of VdSwap
 #define T_D3D_ArenaWait        820A99C0
+
 #define T_DEV_PresentInterval  13580u
 #define T_DEV_ProgressBlock    10896u
 
@@ -530,6 +576,13 @@
 // [device+10896] and the wait is between the same two calls
 // (sub_8209FD60/sub_8209FCA0 here, sub_820BDC78/sub_820BDBB0 there).
 #define T_D3D_ArenaWait        8209A0E0
+// Bink 1, linked in (the BINK section), named by what the cinematic's update
+// (sub_82137310) does with each: when BinkWait says the frame is due it
+// decodes it on its own thread and steps to the next, comparing FrameNum
+// (+12) with Frames (+8) (movie_trace.cpp, MW2_TRACE_MOVIES).
+#define T_Bink_Open               823359B0   // (name, flags); 4120 bytes
+#define T_Bink_DoFrame            823373A0   // 1432 bytes
+#define T_Bink_NextFrame          82337938   // 476 bytes
 // The device structure, from the flip packet writer (sub_820A0AC0, MW2's
 // sub_820C2E60), which reads the same fields in the same order: 10900, the
 // present interval, 11844 (MW2: 11860), 10900, 10941.
@@ -1091,6 +1144,64 @@
 #define T_UI_GAMETYPES             0x528u
 #define T_UI_GAMETYPE_SIZE         0x6Cu
 #define T_UI_GAMETYPE_LABEL         0xCu
+// UI_LoadArenas reads mp/basemaps.arena into a LargeLocal buffer and parses it
+// with UI_ParseInfos(text, room, infos) into 64 info strings, counted 256
+// bytes after the first, which sub_822E23A0 above makes the maps of. The
+// maps of a player's own packages are parsed after it (mw3_dlc_maps.cpp).
+#define T_UI_LoadArenas        822E21A8
+#define T_UI_ParseInfos        822E1F90
+#define T_LargeLocal_Begin     82312B80   // (handle, size)
+#define T_LargeLocal_GetBuf    82312C68   // (handle) -> the buffer
+#define T_LargeLocal_End       82312C50   // (handle)
+#define T_DATA_UI_ArenaInfos   0x836815C8u
+// The map list's row of a map's name (the row the menu's cursor is put on,
+// each frame, when the map under it is not ui_mapname's), and the reverse,
+// the table's index of a row. The list is the disc's maps or, while the
+// dvar below is set (settings_bonus_map), the packs' (mw3_dlc_maps.cpp).
+#define T_UI_MapRowOfName      82301160   // (name) -> row
+#define T_UI_MapOfRow          82300F40   // (row) -> index in T_UI_MAPS
+#define T_UI_BonusMapCount     82300EB8   // () -> rows of the packs' list
+#define T_DATA_UI_BonusMapsDvar 0x8368976Cu  // -> the dvar; its value is the byte at +8
+// The level's name is the dvar "mapname", which the script loader gets as
+// sub_8225C2E8 does: by registering it, with the title's own strings. A
+// string dvar's text is the pointer at +8.
+#define T_Dvar_RegisterString  82325828   // (name, default, flags, description) -> the dvar
+#define T_DATA_MapNameDvarName 0x820070C8u   // "mapname"
+#define T_DATA_MapNameDvarText 0x8201FE1Cu   // "The current map name"
+#define T_MAPNAME_DVAR_FLAGS   0x2400u
+// Scr_AnimTreeParse reads an animation tree's text (animtrees/<name>.atr, a
+// raw file) into the script variable `parent`; `names` is the script
+// variable whose children are the animations the level's scripts use of
+// that tree, each named by a string. Scr_LoadAnimTreeAtIndex (822AAAB0)
+// calls it, and ends the level's load with "animation '%s' not defined in
+// anim tree '%s'" (822AA740) for any of them the text does not have
+// (mw3_pack_anims.cpp). The script variables as 822AA740 walks them: a
+// parent's first child is a halfword in one table, and a child's entry of
+// sixteen bytes in another has the next child and the name's string.
+#define T_Scr_AnimTreeParse     822AA2A0   // (text, parent, names)
+#define T_DATA_ScrFirstChild    0x831FCC00u   // + parent * 4: the first child
+#define T_DATA_ScrChildren      0x83240C00u   // + (instance + child) * 16; +0xC the next child, +0xA and +7 the name
+#define T_SCR_INSTANCE          0xC800u       // a variable's instance: this, times its lowest bit
+#define T_DATA_ScrStrings       0x83174A80u   // -> the strings, the text from +4
+#define T_SCR_STRING_SIZE       12u
+// The streamed files: imagefile<n>.pak holds textures' larger levels and
+// packfile<n>.pak sounds. A fastfile's header lists the files it streams
+// from as records of twelve bytes {the file's number, from, to}, which the
+// loader keeps in an array and hands out one after another (821A7880, four
+// to a streamed image, which the byte at image + 0x47 says it is). An image
+// file's handle is kept by its number in a table of 21 and a second table
+// of 21 entries of 0x4C bytes has what was opened {handle, ..., name at
+// 0xC}; a sound file's handle is in a table of 10. A number past a table
+// is written past it (mw3_pack_files.cpp).
+#define T_DB_SetImageStreams    821F2748   // (image)
+#define T_SND_OpenStream        823305F0   // (out {handle, from, to}, record)
+#define T_Stream_OpenFile       82330410   // (folder, name) -> handle, -1 when it is nowhere
+#define T_DATA_StreamRecords    0x827A8760u
+#define T_DATA_StreamRecordNext 0x827DAB60u   // how many were handed out
+#define T_DATA_ImageFileHandles 0x82CA1988u
+#define T_DATA_ImageFiles       0x82D41618u
+#define T_DATA_SoundFileHandles 0x8389AA18u
+#define T_DATA_EmptyString      0x8206EA30u
 // The usercmds a client has sent (SV_UserMove, sub_822C1AF0): the newest one
 // run, which SV_ClientThink stores, and a ring of eight waiting to be. A
 // usercmd is 0x2C bytes: its server time, then its buttons.
@@ -1163,6 +1274,11 @@
 // the D3D9 library's hooks, found by call structure (docs/MW3-BRINGUP.md)
 #define T_D3D_Present          820A16E8   // takes the device in r3 and writes its flip
 #define T_D3D_ArenaWait        8209B5E8   // first instruction loads [r3+11024]
+// Bink 1, as Call of Duty 4's: the same five calls from the cinematic's
+// update (sub_823BD1E0), each function the same size as there.
+#define T_Bink_Open               824E71B0
+#define T_Bink_DoFrame            824E8CF8
+#define T_Bink_NextFrame          824E9290
 // Identical to MW2's sub_820B8B58 statement for statement: it clears the 40-byte
 // resource header and stores the program at +24, and the hook reads the shader
 // header after it (shader_preload.cpp), checking its magic before it trusts it.
@@ -1246,6 +1362,30 @@
 #define T_AIMASSIST_FOV_SCALE     288u
 #define T_CL_ControllerOf       82135AA0
 #define T_Gamepad_Settings      8212E3C8
+// A map pack's animation trees and streamed files, as the multiplayer's
+// (mw3_pack_anims.cpp, mw3_pack_files.cpp): the same functions and tables of
+// the same sizes, at this executable's addresses. Scr_LoadAnimTreeAtIndex's
+// check is 822AA9C8, and the stream records are handed out by 8213B368.
+#define T_Scr_AnimTreeParse     822AA528   // (text, parent, names)
+#define T_DATA_ScrFirstChild    0x839A3F80u
+#define T_DATA_ScrChildren      0x839E7F80u
+#define T_SCR_INSTANCE          0xC800u
+#define T_DATA_ScrStrings       0x8391BE00u
+#define T_SCR_STRING_SIZE       16u
+#define T_DB_SetImageStreams    82185E68   // (image)
+#define T_SND_OpenStream        8230A9E0   // (out {handle, from, to}, record)
+#define T_Stream_OpenFile       8230A800   // (folder, name) -> handle, -1 when it is nowhere
+#define T_DATA_StreamRecords    0x8281BCE0u
+#define T_DATA_StreamRecordNext 0x8284E0E4u
+#define T_DATA_ImageFileHandles 0x82CF5708u
+#define T_DATA_ImageFiles       0x82D95218u
+#define T_DATA_SoundFileHandles 0x83CCB0E8u
+#define T_DATA_EmptyString      0x8205C9E0u
+// A mission's text in a map pack (mw3_pack_text.cpp). DB_LoadXAssets(zones,
+// count, sync) loads fastfiles, each an XZoneInfo { name, allocFlags,
+// freeFlags } of twelve bytes; the list is used up before it returns (the
+// level's loader, sub_82181CA0, hands it lists on its stack).
+#define T_DB_LoadXAssets        82181968
 
 #elif defined(MW2_TITLE_MP) && !defined(MW2_VERSION_TU0)
 
@@ -1852,6 +1992,11 @@
 #define T_ENTRY_POINT   0x82370938u
 #define T_D3D_Present          820C3390
 #define T_D3D_ArenaWait        820B9800
+// Bink 1, as Call of Duty 4's: the same five calls from the cinematic's
+// update (sub_8238C898), each function the same size as there.
+#define T_Bink_Open               823F27B0
+#define T_Bink_DoFrame            823F41A0
+#define T_Bink_NextFrame          823F4738
 #define T_D3D_ReplayRecording  820C6130
 #define T_D3D_InitPixelShader  820B8B58
 #define T_D3D_PatchVertexFetches 820B6B10

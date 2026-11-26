@@ -89,25 +89,40 @@
     <string name="folder_nothing">%1$s holds neither a disc image (.iso) of this game nor a disc\'s extracted files. Open the folder the image is in and tap the .iso file itself, or use “Choose with the Files app”.</string>
     <string name="installing">%1$s  (%2$d%%)</string>
     <string name="install_done">The game files are installed.</string>
-    <!-- Advanced Warfare: the player's own map packs (DlcActivity, docs/dlc.md). -->
+    <!-- The player's own map packs (DlcActivity, docs/dlc.md). -->
     <string name="entry_dlc">ADD DLC</string>
+    <string name="entry_dlc_missing">ADD DLC · %1$d MISSING</string>
     <string name="entry_zombies">EXO ZOMBIES</string>
     <string name="dlc_title">Add DLC</string>
-    <string name="dlc_detail">Your own map packs and the game\'s title update, copied off your Xbox 360\'s hard disk. The app has none and downloads none.</string>
+    <string name="dlc_detail">Your own map packs, copied off your Xbox 360\'s hard disk. The app has none and downloads none.</string>
+    <string name="dlc_detail_update">Your own map packs and the game\'s title update, copied off your Xbox 360\'s hard disk. The app has none and downloads none.</string>
     <string name="zombies_detail">Exo Zombies, from your own map packs: the multiplayer with the title update, started in its zombies mode. Xbox Live, Local Play or System Link, as in multiplayer.</string>
-    <string name="dlc_hint">Copy the folder Content\\0000000000000000\\41560914 off your console\'s hard disk (an Xbox 360 USB drive, or the disk in a PC) and choose it here, or choose the files in it: the map packs are in 00000002 and the title update, which they need, in 000B0000. The files stay yours and are only read. Hold an entry to remove it.</string>
+    <string name="dlc_hint">Copy the folder Content\\0000000000000000\\%1$s off your console\'s hard disk (a USB drive set up as Xbox 360 storage, or the disk in a PC) and choose it here, or choose the files in it: the map packs are in 00000002. The files stay yours and are only read. Hold an entry to remove it.</string>
+    <string name="dlc_hint_update">Copy the folder Content\\0000000000000000\\%1$s off your console\'s hard disk (a USB drive set up as Xbox 360 storage, or the disk in a PC) and choose it here, or choose the files in it: the map packs are in 00000002 and the title update, which they need, in 000B0000. The files stay yours and are only read. Hold an entry to remove it.</string>
+    <string name="dlc_packs_ready">%1$d packages are here. Their maps are under BONUS MAPS at the top of the map list, in a private match or System Link; everybody in a match needs the map\'s pack.</string>
+    <string name="dlc_packs_ready_levels">%1$d packages are here. Their multiplayer maps are under BONUS MAPS at the top of the map list, in a private match or System Link; everybody in a match needs the map\'s pack. Their Special Ops missions and Survival maps are under SPEC OPS MAP PACKS in the launcher.</string>
+    <string name="dlc_packs_untested">%1$d packages are here. The multiplayer lists and mounts them as the console does, and their maps are chosen where the game\'s own menus offer them; everybody in a match needs the map\'s pack. This game\'s packs were never tried with a real one, so tell us how it goes.</string>
+    <string name="entry_pack_levels">SPEC OPS MAP PACKS</string>
+    <string name="pack_levels_detail">The Special Ops missions and Survival maps of your own map packs. The disc\'s menus do not list them, so one is chosen here and the game starts in it, for one player; Return to Special Ops goes to the game\'s own menu.</string>
     <string name="dlc_add_folder">Choose a folder</string>
     <string name="dlc_add_files">Choose files</string>
     <string name="dlc_none">No map packs here yet.</string>
     <string name="dlc_ready">%1$d packages and the title update are here. Multiplayer now starts as the updated game, with the map packs under Bonus Maps, and Exo Zombies is in the launcher. The updated multiplayer plays with others who have the update; remove the title update here to play the disc\'s version again.</string>
-    <string name="dlc_code_missing">%1$d packages and the title update are here, but not the game code of the updated multiplayer, which is built on a PC from your disc and your update: run %2$s with -Dlc and the folder. Until then multiplayer is the disc\'s version, without the map packs.</string>
+    <string name="dlc_code_missing">%1$d packages and the title update are here, but not yet the game code of the updated multiplayer, which is built from your disc and your update: on this device with \"Build it now\" below (some minutes, in the background), or on a PC with %2$s -Dlc and the folder. Until then multiplayer is the disc\'s version, without the map packs.</string>
+    <string name="dlc_building">%1$d packages and the title update are here, and the game code of the updated multiplayer is being built on this device: %2$s. You can leave this screen, and play the campaign or the disc\'s multiplayer meanwhile; the map packs and Exo Zombies are in the launcher once it is done.</string>
+    <string name="dlc_build_failed">%1$d packages and the title update are here, but the game code of the updated multiplayer could not be built: %2$s</string>
+    <string name="dlc_build_now">Build it now</string>
     <string name="dlc_update_missing">%1$d packages are here, but not the game\'s title update, which the map packs need: it is the file in Content\\0000000000000000\\41560914\\000B0000 on the console\'s hard disk. Until it is added multiplayer is the disc\'s version, without the map packs.</string>
+    <string name="dlc_update_here">%1$d packages and the title update are here.</string>
+    <string name="dlc_packs_missing">Still missing: %1$s. The updated game needs all six Compatibility Packs: without one it only tells you that required content was added to your downloads, and nothing downloads here. They are free and on your console\'s hard disk beside the map packs, in Content\\0000000000000000\\41560914\\00000002 (the console fetched them with the title update); add them here the same way. Until then multiplayer is the disc\'s version, without the map packs and Exo Zombies.</string>
+    <string name="dlc_compatibility_pack">Compatibility Pack %1$d</string>
     <string name="dlc_item_pack">%1$s  ·  %2$.2f GB</string>
     <string name="dlc_item_update">%1$s  ·  title update  ·  %2$.2f GB</string>
     <string name="dlc_copying">Copying…</string>
     <string name="dlc_added">Added: %1$s.</string>
     <string name="dlc_already">Those are here already.</string>
-    <string name="dlc_nothing_found">None of those files is an Advanced Warfare map pack or title update. They are files without an extension, with names of letters and digits, in Content\\0000000000000000\\41560914 on the console\'s hard disk.</string>
+    <string name="dlc_nothing_found">None of those files is a map pack of this game. They are files without an extension, with names of letters and digits, in Content\\0000000000000000\\%1$s\\00000002 on the console\'s hard disk.</string>
+    <string name="dlc_nothing_found_update">None of those files is a map pack or title update of this game. They are files without an extension, with names of letters and digits, in Content\\0000000000000000\\%1$s on the console\'s hard disk.</string>
     <string name="dlc_no_room">Not enough room: the packages are %1$.1f GB and %2$.1f GB is free.</string>
     <string name="dlc_cancelled">Stopped before it was finished.</string>
     <string name="dlc_remove">Remove</string>
@@ -190,7 +205,7 @@
         <item>On</item>
         <item>Off</item>
     </string-array>
-    <string name="sun_shadows_hint">The shadows the sun casts cost a fifth or more of a frame. Chosen for this device leaves them out on a Snapdragon 865-class chip, and in Modern Warfare 3 wherever the FPS limit is above 60, which is nearer held without them; On keeps them at a lower frame rate.</string>
+    <string name="sun_shadows_hint">The shadows the sun casts cost a fifth or more of a frame. Chosen for this device leaves them out on a Snapdragon 865-class chip, and in every game wherever the FPS limit is above 60, which is nearer held without them; On keeps them at a lower frame rate.</string>
     <string name="sharpening">Sharpening: %1$d%%</string>
     <string name="sharpening_off">Sharpening: off</string>
     <string name="sharpening_hint">Sharpens the picture as it is enlarged to the screen, which gives back some of the detail the enlarging blurs; 80 to 100% is nearest a picture drawn at the screen\'s own size. The game is then shown at the screen\'s full resolution whatever the resolution above says. It costs a third to half a millisecond of the graphics chip\'s time a frame: a few frames a second where the chip is already at its limit.</string>
@@ -300,9 +315,12 @@
     <string name="lan_accept_hint">When another player on the network invites this phone to their lobby, join without asking. Off means invites are only logged.</string>
     <string name="lan_iface">Announced adapter (blank = auto)</string>
     <string name="lan_iface_hint">Which connection sessions invite to: a name or address piece (WiFi, wlan0, 192.168.1). Needed with a VPN and WiFi at once, so guests are told a door they can reach.</string>
-    <string name="invite_players">Invite network players</string>
+    <string name="invite_players">Invite a network player</string>
+    <string name="no_players">Nobody else is heard on the server yet.</string>
+    <string name="nobody_on_lan">No other players found on this network: are both devices on the same Wi-Fi? Two routers, a mesh\'s second network or a guest network keep them apart; Settings, NETWORK, Online joins them.</string>
+    <string name="invite_needs_lobby">Open a private match or party lobby first, then invite.</string>
     <string name="join_game">Join network game</string>
-    <string name="no_peers">Nobody heard on the network yet — host a lobby on the other machine first, on the same WiFi.</string>
+    <string name="no_peers">Nobody to join yet: through a server, the host of a private match must invite you first.</string>
     <string name="max_rank">Max rank 70</string>
     <string name="unlock_all">Unlock everything</string>
     <string name="prestige_up">Prestige +1</string>
@@ -411,19 +429,21 @@
     <string name="build_detail">The game code is made from your own disc and is in no download. This device can make it itself, with no PC: it takes your disc image (.iso), which is only read, a compiler package installed once, and some minutes of work that goes on in the background.</string>
     <string name="build_code_missing">The game code is not on this device yet: it is made from your own disc.\nChoose \"Build the game code\" to make it here, or run setup\\setup.cmd on a PC with this device connected over USB.</string>
     <string name="build_code_outdated">This update of the app needs the game code built again.\nChoose \"Build the game code\": your game files and saves are kept.</string>
+    <string name="build_code_updating">Updating the game code for this version of the app. %1$s\nThe game can be started when it is done; your game files and saves are kept.</string>
+    <string name="build_code_waiting_charger">This update of the app needs the game code updated. That starts by itself on the charger (battery %1$d%%), or now with \"Build the game code\".</string>
     <string name="build_hint">The game code is made from your own copy of the game, here on this device. It needs your disc image (.iso), which is only read, the toolchain package (the compiler, installed once, a download of about 45 MB) and about 1 GB of free space while it works. The build took two to eight minutes on the devices it was measured on, by game and device, and takes longer on a slower or hot one; it carries on while you use other apps, and from where it was if it is interrupted.</string>
     <string name="build_have_executables">1. Your disc: found, and a version this app supports.</string>
     <string name="build_taking_executables">1. Your disc: reading the game code\'s source out of the image…</string>
     <string name="build_need_executables">1. Your disc: not found yet. Choose the disc image (.iso) of your own copy, on this device or its memory card; it is only read, and nothing has to be extracted from it. With storage access allowed, an image anywhere on the device or the card is found by itself.</string>
     <string name="build_folder_nothing">%1$s holds no disc image (.iso) of this game. Open the folder the image is in and tap the .iso file itself, or use “Choose the disc image with the Files app”.</string>
     <string name="build_have_toolchain">2. The toolchain package: installed (%1$s).</string>
-    <string name="build_toolchain_downloading">2. The toolchain package: downloading… Android asks whether to install it when it has arrived.</string>
-    <string name="build_need_toolchain">2. The toolchain package: not installed.</string>
-    <string name="build_other_toolchain">2. The toolchain package: the one installed is for another version of this app. This one needs version %1$s: the download replaces it.</string>
+    <string name="build_toolchain_asked">2. The toolchain package: Android asks whether it may be installed. Answer its question and the build carries on.</string>
+    <string name="build_need_toolchain">2. The toolchain package: not installed. The build downloads it (about 45 MB), and Android asks once whether to install it.</string>
+    <string name="build_other_toolchain">2. The toolchain package: the one installed is for another version of this app. The build replaces it with version %1$s (a download of about 45 MB).</string>
     <string name="build_pick_image">Choose the disc image with the Files app</string>
-    <string name="build_get_toolchain">Download and install the toolchain package</string>
-    <string name="build_toolchain_name">Toolchain for building the game code</string>
-    <string name="build_toolchain_failed">The toolchain package did not arrive whole, so nothing was installed. Try again, or open the release page and install %1$s from there.</string>
+    <string name="build_toolchain_failed">The toolchain package could not be installed: %1$s</string>
+    <string name="build_toolchain_not_whole">it did not arrive whole, so nothing was installed. Try again</string>
+    <string name="build_executables_missing">Your disc image was not found. Open \"Build the game code\" and choose it: it is only read.</string>
     <string name="build_begin">Build</string>
     <string name="build_again">Build again for this version of the app</string>
     <string name="build_pause">Pause</string>
@@ -434,7 +454,10 @@
     <string name="build_starting">Starting…</string>
     <string name="build_name_campaign">campaign</string>
     <string name="build_name_multiplayer">multiplayer</string>
+    <string name="build_name_update">multiplayer with your title update</string>
+    <string name="build_update_missing">The title update is no longer in the DLC folder: add it again in Add DLC.</string>
     <string name="build_step_prepare">Unpacking the toolchain: %1$d of %2$d files</string>
+    <string name="build_step_toolchain">Downloading the toolchain package: %1$d of %2$d MB</string>
     <string name="build_step_recompile">Recompiling the %1$s</string>
     <string name="build_step_compile">Compiling: %1$d of %2$d files (%3$s)</string>
     <string name="build_step_link">Linking the %1$s</string>
@@ -452,4 +475,15 @@
     <string name="build_toolchain_other">The toolchain package on this device is for another version of this app. Install the one from this app\'s release.</string>
     <string name="build_tool_failed">%1$s failed:\n%2$s</string>
     <string name="build_statement_differs">The recompiled code of %1$s is not what this version of the app expects (its %2$s differs). Update the app and the toolchain package to the same release.</string>
+    <string name="update_code_title">Updating the game code</string>
+    <string name="update_code_done">The game code is up to date for this version of the app.</string>
+    <string name="update_code_confirm">Android asks once whether the toolchain package may be updated. Tap to answer; the update of the game code then carries on.</string>
+    <string name="update_code_toolchain">This update of the app needs the game code built again. Tap to build it on this device, which takes a few minutes, or run setup on your PC.</string>
+    <string name="update_code_charger">The update of the game code waits for the charger (battery %1$d%%). Tap to build it now.</string>
+    <string name="update_code_open">The game code has to be updated for this version of the app. Tap to start; it takes a few minutes.</string>
+    <string name="update_code_never">Update the game code by itself: never</string>
+    <string name="update_code_charging">Update the game code by itself: only on the charger</string>
+    <string name="update_code_above">Update the game code by itself: on the charger, or with the battery above %1$d%%</string>
+    <string name="update_code_always">Update the game code by itself: at any battery charge</string>
+    <string name="update_code_hint">Some updates of the app need the game code built again from your disc. The app then does it by itself, in the background, as soon as the update is installed, and this says how far it may use the battery for it. It takes from under a minute to a quarter of an hour, by game and device.</string>
 </resources>

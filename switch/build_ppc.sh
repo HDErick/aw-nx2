@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the recompiled code of one title (TITLE=aw|awmp) into
+# Builds the recompiled code of one title (TITLE=aw|awmp|awmp17) into
 # out/switch-ppc-<title>/libppc_<title>.a with clang.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

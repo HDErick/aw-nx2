@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Builds the Switch program, out/switch-aw/aw.nro, from a checkout (WSL2 or
+# Builds a Switch program, out/switch-<title>/<title>.nro, from a checkout (WSL2 or
 # Ubuntu 24.04, as root, after switch/install_deps.sh and devkitPro):
 #   1. switch/recomp.sh     the disc's executable to C++ (once; needs ISO=)
 #   2. switch/build_mesa.sh NVK as a static library (once)
 #   3. switch/build_ppc.sh  the recompiled code with clang
 #   4. cmake + ninja        the runtime with devkitA64, linked into the NRO
 # A step whose output is there is skipped; FORCE=1 runs them all again.
-#   TITLE=aw|awmp           campaign (default) or multiplayer
+#   TITLE=aw|awmp|awmp17    campaign (default), multiplayer, or multiplayer with title
+#                           update 17 (its recompile needs DLC=, see switch/recomp.sh)
 #   JOBS=<n>                parallel compiles (default 2; the recompiled sources are large)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,8 +18,12 @@ FORCE="${FORCE:-0}"
 export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
 export PATH="$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH"
 
-PPC_DIR="$ROOT/ppc_$TITLE"
-[ "$TITLE" = aw ] || PPC_DIR="$ROOT/ppc_aw_mp"
+case "$TITLE" in
+    aw)     PPC_DIR="$ROOT/ppc_aw" ;;
+    awmp)   PPC_DIR="$ROOT/ppc_aw_mp" ;;
+    awmp17) PPC_DIR="$ROOT/ppc_aw_mp_tu17" ;;
+    *) echo "TITLE: aw, awmp or awmp17, not $TITLE" >&2; exit 1 ;;
+esac
 if [ "$FORCE" = 1 ] || [ ! -d "$PPC_DIR" ]; then
     TITLES="$TITLE" JOBS="$JOBS" bash "$ROOT/switch/recomp.sh"
 fi

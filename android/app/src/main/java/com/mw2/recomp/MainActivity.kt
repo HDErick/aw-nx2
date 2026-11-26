@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var botsButton: Button
     private lateinit var zombiesButton: Button
     private lateinit var dlcButton: Button
+    private lateinit var packLevelsButton: Button
     private lateinit var buildButton: Button
     private lateinit var modsButton: Button
     private lateinit var tu6Button: Button
@@ -136,6 +137,7 @@ class MainActivity : AppCompatActivity() {
         botsButton = findViewById(R.id.entry_bots)
         zombiesButton = findViewById(R.id.entry_zombies)
         dlcButton = findViewById(R.id.entry_dlc)
+        packLevelsButton = findViewById(R.id.entry_pack_levels)
         buildButton = findViewById(R.id.entry_build)
         modsButton = findViewById(R.id.entry_mods)
         tu6Button = findViewById(R.id.entry_tu6)
@@ -210,8 +212,18 @@ class MainActivity : AppCompatActivity() {
         }
         dlcButton.setOnClickListener {
             select(dlcButton)
-            showDetail(getString(R.string.dlc_title), getString(R.string.dlc_detail))
+            showDetail(getString(R.string.dlc_title), getString(if (Dlc.takesUpdate) R.string.dlc_detail_update else R.string.dlc_detail))
             startActivity(Intent(this, DlcActivity::class.java))
+        }
+        packLevelsButton.setOnClickListener {
+            select(packLevelsButton)
+            showDetail(getString(R.string.entry_pack_levels), getString(R.string.pack_levels_detail))
+            val levels = Dlc.levels(this)
+            AlertDialog.Builder(this)
+                .setTitle(R.string.entry_pack_levels)
+                .setItems(levels.map { it.name }.toTypedArray()) { _, which -> startGame(Title.CAMPAIGN, level = levels[which].level) }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
         }
         botsButton.setOnClickListener {
             select(botsButton)
@@ -374,8 +386,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // A build of the game code the system ended carries on (GameBuildService.kt).
-        if (GameBuild.offered(this)) GameBuildService.resumeIfInterrupted(this)
+        // The game code this version of the app expects, built by itself when
+        // the code on the device is not it; and a build the system ended
+        // carries on (GameUpdate.kt). What it does is shown as it goes.
+        GameUpdate.consider(this)
+        handler.removeCallbacks(buildTick)
+        handler.postDelayed(buildTick, BUILD_TICK_MS)
         showArt()
         searchDiscs()
         refresh()
@@ -391,6 +407,55 @@ class MainActivity : AppCompatActivity() {
         pendingUpdateUrl?.let { url ->
             pendingUpdateUrl = null
             if (packageManager.canRequestPackageInstalls()) startUpdateDownload(url)
+        }
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(buildTick)
+        super.onPause()
+    }
+
+    /** A build of the game code was under way when the launcher last looked. */
+    private var sawBuilding = false
+
+    /**
+     * While the launcher is in front: the build's progress in the status, the
+     * launcher as it is with the new code once the build has ended, and
+     * Android's question about the toolchain package, which a build in the
+     * background could not put (ToolchainInstall).
+     */
+    private val buildTick = object : Runnable {
+        override fun run() {
+            val building = GameBuildService.State(this@MainActivity).wanted
+            if (building) {
+                ToolchainInstall.ask(this@MainActivity)
+                showGameCode(firstTitle.installed(prefs.gameDirectory))
+            } else if (sawBuilding) {
+                refresh()
+            }
+            sawBuilding = building
+            handler.postDelayed(this, BUILD_TICK_MS)
+        }
+    }
+
+    /**
+     * Building the game code here: offered while there is any to build, and
+     * said while a build is under way. With game code that this version of
+     * the app no longer takes, the status says what becomes of it.
+     */
+    private fun showGameCode(installed: Boolean) {
+        val building = GameBuildService.State(this).wanted
+        buildButton.visibility =
+            if (GameBuild.offered(this) && (building || GameBuild.wanted(this).isNotEmpty())) android.view.View.VISIBLE
+            else android.view.View.GONE
+        buildButton.text = getString(if (building) R.string.build_entry_running else R.string.build_entry)
+        if (!installed || !GameBuild.outdated(this)) return
+        status.text = when {
+            ToolchainInstall.confirmation != null -> getString(R.string.update_code_confirm)
+            building -> getString(R.string.build_code_updating, GameBuildService.describe(this, GameBuild.progress))
+            GameUpdate.enabled(this) && !GameUpdate.batteryAllows(this) ->
+                getString(R.string.build_code_waiting_charger, GameUpdate.batteryLevel(this))
+            else -> getString(R.string.build_code_outdated)
         }
     }
 
@@ -457,9 +522,19 @@ class MainActivity : AppCompatActivity() {
         refreshBotsEntry()
         // The player's own map packs: offered once there is a game to add
         // them to, and Exo Zombies while the update they need is in use.
+        // Compatibility Packs still to add are counted on the entry itself:
+        // the multiplayer is the disc's until they are there, and the title
+        // would not say why.
         TitleUpdate.refresh(this)
         dlcButton.visibility = if (Dlc.offered && installed) android.view.View.VISIBLE else android.view.View.GONE
+        dlcButton.text = TitleUpdate.missingPacks.size.let { missing ->
+            if (missing == 0) getString(R.string.entry_dlc) else getString(R.string.entry_dlc_missing, missing)
+        }
         zombiesButton.visibility = if (TitleUpdate.inUse && installed) android.view.View.VISIBLE else android.view.View.GONE
+        // Modern Warfare 3's Special Ops levels of the packs, which the
+        // disc's menus have no entries for (docs/dlc.md).
+        val packLevels = installed && Title.CAMPAIGN.carried && Title.CAMPAIGN.installed(gameDirectory) && Dlc.levels(this).isNotEmpty()
+        packLevelsButton.visibility = if (packLevels) android.view.View.VISIBLE else android.view.View.GONE
         // The app is published without the game's code: the files alone do
         // not make it ready (GameLibrary.kt). Which of the two a player still
         // has to do is said before either is started.
@@ -473,7 +548,9 @@ class MainActivity : AppCompatActivity() {
                 it.isNotEmpty() && DiscImage.source(this, it).also { source -> DiscImage.close(source) } == null
             } ?: prefs.discImage
             val discGone = disc.isNotEmpty() && DiscImage.source(this, disc).also { DiscImage.close(it) } == null
-            play.isEnabled = gameCode && !discGone
+            // Game code that this version of the app does not take starts no
+            // game: the status says it is being updated, or how to.
+            play.isEnabled = gameCode && !discGone && Title.carried.any { GameLibrary.current(this, it) }
             play.text = if (Title.both) "▶ " + getString(R.string.title_campaign) else "▶ LAUNCH GAME"
             status.text = when {
                 !gameCode -> getString(if (GameBuild.offered(this)) R.string.build_code_missing else R.string.game_code_missing)
@@ -517,14 +594,7 @@ class MainActivity : AppCompatActivity() {
             directLaunchSwitch.visibility = android.view.View.GONE
         }
 
-        // Building the game code here: offered while there is any to build,
-        // and said while a build is under way.
-        val building = GameBuildService.State(this).wanted
-        buildButton.visibility =
-            if (GameBuild.offered(this) && (building || GameBuild.wanted(this).isNotEmpty())) android.view.View.VISIBLE
-            else android.view.View.GONE
-        buildButton.text = getString(if (building) R.string.build_entry_running else R.string.build_entry)
-        if (installed && GameBuild.outdated(this)) status.text = getString(R.string.build_code_outdated)
+        showGameCode(installed)
 
         applyDriverChoice()
         footer.text = getString(
@@ -748,7 +818,7 @@ class MainActivity : AppCompatActivity() {
         return File(directory).name
     }
 
-    private fun startGame(title: Title, launchData: String = "") {
+    private fun startGame(title: Title, launchData: String = "", level: String = "") {
         if (!nativeReady) return
         // Every way into a run comes through here: without the title's game
         // code (GameLibrary.kt) one only ends in "The game could not start",
@@ -760,14 +830,26 @@ class MainActivity : AppCompatActivity() {
             )
             return
         }
+        if (!GameLibrary.current(this, title)) {
+            showDetail(
+                getString(R.string.cannot_start),
+                if (GameBuildService.State(this).wanted) {
+                    getString(R.string.build_code_updating, GameBuildService.describe(this, GameBuild.progress))
+                } else {
+                    getString(R.string.build_code_outdated)
+                },
+            )
+            return
+        }
         // A second controller means a second player can join (split-screen
         // Spec Ops / multiplayer); the touch controls and the first controller
         // are both player one. Warn once: two viewports cost frames and heat.
-        if (!prefs.seenPadWarning && physicalPadCount() >= 2) {
+        // A level of a map pack is started for one player (Dlc.levels).
+        if (level.isEmpty() && !prefs.seenPadWarning && physicalPadCount() >= 2) {
             showSplitscreenWarning(title, launchData)
             return
         }
-        GameActivity.start(this, title, launchData)
+        GameActivity.start(this, title, launchData, level)
     }
 
     private fun showDetail(title: String, text: String) {
@@ -1212,6 +1294,9 @@ class MainActivity : AppCompatActivity() {
 
         /** A mode change takes under a second on the devices seen; the notice waits this long for it. */
         private const val DISPLAY_SETTLE_MS = 1500L
+
+        /** How often the launcher looks at a build of the game code that is under way. */
+        private const val BUILD_TICK_MS = 2000L
     }
 }
 

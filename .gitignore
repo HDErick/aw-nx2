@@ -56,6 +56,8 @@ mw3_candidates.h
 # The checks' own build (tests/CMakeLists.txt), which needs none of the game:
 # cmake -S tests -B build-tests -G Ninja
 /out/
+# Recordings, pictures and reports of tools/visualqa: frames of the game.
+/visualqa-out/
 
 # ---- editor / OS ----
 .vscode/
@@ -202,3 +204,6 @@ switch/dev/ref/*.png
 __pycache__/
 *.pyc
 .vscode/
+
+# The releases' notes are text and are sources (tools/release/release.py reads them).
+!docs/releases/*.txt

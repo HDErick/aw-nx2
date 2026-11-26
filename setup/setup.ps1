@@ -45,11 +45,15 @@ Advanced Warfare's second disc, the install disc, whose two content packages
 the game mounts as a console does after installing them to its hard disk.
 Asked for when they are not yet in aw\install.
 .PARAMETER Dlc
-Advanced Warfare: the folder with your own downloadable content, copied off
-your console's hard disk (Content\0000000000000000\41560914, which holds the
-map packs in 00000002 and the title update in 000B0000; docs/dlc.md). The
-multiplayer is then built a second time, as the title update makes it, which
-is the one the map packs and Exo Zombies are for. The folder is only read.
+The folder with your own downloadable content, copied off your console's
+hard disk: Content\0000000000000000\<the game's number> (415608CB for Modern
+Warfare 3, 41560817 for Modern Warfare 2, 415607E6 for Call of Duty 4,
+41560914 for Advanced Warfare), which holds the map packs in 00000002;
+docs/dlc.md. The packages are copied to the phone's app, and the Windows game
+is told where they are. Advanced Warfare's packs need its title update too
+(000B0000 in that folder): its multiplayer is then built a second time, as
+the update makes it, which is the one the map packs and Exo Zombies are for.
+The folder is only read.
 .PARAMETER Title
 both (default), sp (campaign and Special Ops) or mp (multiplayer): which
 Windows executables to build. The Android app always holds both.
@@ -69,11 +73,13 @@ on one device.
 .PARAMETER Recomp
 Recompile even when a recompiled tree is already there.
 A tree made with an older recompiler or configuration than this checkout's is
-recompiled without being asked.
+recompiled without being asked; the files that come out as they were are not
+compiled again.
 .PARAMETER GameOnly
 On Android: build and install the game code only, and leave the app as it
-is. What the app asks for when an update of it needs the game code built
-again; run it after `git pull`.
+is. For after `git pull`, when an update of the app expects other game code:
+only what changed is built again, and nothing is installed when the phone
+has that code already.
 .PARAMETER Dev
 On Android: build the app here instead of downloading the published one. It
 is signed with this PC's debug key, so it does not update from the published
@@ -435,6 +441,20 @@ function Select-InstallDevice([object[]]$ready, [string]$device, [bool]$interact
     return $ready[0].Serial
 }
 
+# Whether the phone's game code is the code just built: its package holds
+# these libraries and no others, byte for byte. A run that changed nothing,
+# or nothing of this game's code, then installs nothing.
+function Test-GameCodeOnPhone($serial, $item) {
+    try {
+        $base = "$(Exec $Adb @('-s', $serial, 'shell', 'pm', 'path', $item.Package))".Trim()
+        if ($base -notmatch '^package:(.+)/base\.apk$') { return $false }
+        $there = @(Exec $Adb @('-s', $serial, 'shell', "sha256sum $($Matches[1])/lib/arm64/*.so") |
+            ForEach-Object { if ("$_" -match '^([0-9a-f]{64})\s+.*/([^/\s]+)\s*$') { "$($Matches[2]) $($Matches[1])" } } | Sort-Object)
+        $here = @(Get-ChildItem -File $item.Libraries | ForEach-Object { "$($_.Name) $(Sha256Of $_.FullName)" } | Sort-Object)
+        $here.Count -gt 0 -and ($there -join "`n") -eq ($here -join "`n")
+    } catch { $false }
+}
+
 # Installs one of step 5's packages on the phone. Android replaces an app only
 # with one signed by the same key, and the copies of this one are signed three
 # ways: the published app with the project's release key, an app built here
@@ -446,6 +466,10 @@ function Select-InstallDevice([object[]]$ready, [string]$device, [bool]$interact
 # replaced. Never throws: the build is done by now, and what is wrong is said.
 function Install-Package($serial, $item) {
     $name = Split-Path -Leaf $item.Apk
+    if ($item.Libraries -and (Test-GameCodeOnPhone $serial $item)) {
+        Note "the game code on $serial is the code just built: $name is not installed again."
+        return
+    }
     Step "adb install $name"
     $install = {
         $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -664,8 +688,8 @@ $PcKeys = if ($Title -eq 'both') { @('sp', 'mp') } else { @($Title) }
 $Keys = if ($ForAndroid -and -not $TestCopy) { @('sp', 'mp') } else { $PcKeys }
 # With the player's map packs, the multiplayer the title update makes as well.
 # (@(): one key alone is a string, and += would append to its text.)
-if ($Dlc -and 'mp' -in $Keys) { $Keys = @($Keys) + 'mp17' }
-if ($Dlc -and 'mp' -in $PcKeys) { $PcKeys = @($PcKeys) + 'mp17' }
+if ($Dlc -and $Aw -and 'mp' -in $Keys) { $Keys = @($Keys) + 'mp17' }
+if ($Dlc -and $Aw -and 'mp' -in $PcKeys) { $PcKeys = @($PcKeys) + 'mp17' }
 
 # Call of Duty 4's Windows game has a folder of its own beside Modern Warfare 3's.
 $PcFolder = Join-Path $Out $(if ($Cod4) { 'pc-cod4' } elseif ($Aw) { 'pc-aw' } else { 'pc' })
@@ -697,7 +721,7 @@ if ($InstallIso) { $InstallIso = (Resolve-Path -LiteralPath $InstallIso).Path }
 # them), $DlcUpdate the title update's.
 $DlcRoot = $null; $DlcFiles = @(); $DlcUpdate = $null
 if ($Dlc) {
-    if (-not $Aw) { throw '-Dlc is for Advanced Warfare (-Game aw).' }
+    if ($Mw2 -and $Version -ne 'tu0') { throw '-Dlc is for the disc''s version of Modern Warfare 2 (-Version tu0), which is the one the app plays.' }
     if ($TestCopy) { throw '-Dlc is not for -Instance.' }
     if (-not (Test-Path -LiteralPath $Dlc -PathType Container)) { throw "-Dlc: no folder at $Dlc" }
     $Dlc = (Resolve-Path -LiteralPath $Dlc).Path
@@ -797,18 +821,27 @@ if ('mp' -notin $Keys) { $Keys = @($Keys | Where-Object { $_ -ne 'mp17' }) }
 $PcKeys = @($PcKeys | Where-Object { $_ -in $Keys })
 if ($Dlc) {
     Step 'look at the downloadable content (read-only)'
-    foreach ($line in @(Exec $Python @('tools/aw_dlc.py', $Dlc) -Cwd $Repo)) {
+    $dlcTitle = if ($Aw) { '41560914' } elseif ($Cod4) { '415607E6' } elseif ($Mw2) { '41560817' } else { '415608CB' }
+    foreach ($line in @(Exec $Python @('tools/aw_dlc.py', $Dlc, '--title', $dlcTitle) -Cwd $Repo)) {
         if ("$line" -match '^root (.+)$') { $DlcRoot = $Matches[1] }
         elseif ("$line" -match '^update (.+)$') { if (-not $DlcUpdate) { $DlcUpdate = $Matches[1] } }
         elseif ("$line" -match '^pack ([^\t]+)\t(.*)$') {
             if ((Split-Path -Leaf $Matches[1]) -notin $InstallPackages) { $DlcFiles += $Matches[1]; Note "$($Matches[2])" }
         }
     }
-    if (-not $DlcUpdate) {
-        throw "No title update is in $Dlc. The map packs are for the updated game: copy Content\0000000000000000\41560914\000B0000 off the console as well (docs\dlc.md)."
+    if ($Aw) {
+        if (-not $DlcUpdate) {
+            throw "No title update is in $Dlc. The map packs are for the updated game: copy Content\0000000000000000\41560914\000B0000 off the console as well (docs\dlc.md)."
+        }
+        Note "title update: $(Split-Path -Leaf $DlcUpdate)"
+        $DlcFiles += $DlcUpdate
+    } else {
+        # The other three games play the disc's executables, which read the
+        # packs themselves; a title update's files are for the executable
+        # it makes.
+        if (-not $DlcFiles.Count) { throw "No map pack of $GameName is in ${Dlc}: its packages are in Content\0000000000000000\$dlcTitle\00000002 on the console's hard disk (docs\dlc.md)." }
+        if ($DlcUpdate) { Note "title update $(Split-Path -Leaf $DlcUpdate): not used, the game is played as the disc has it" }
     }
-    Note "title update: $(Split-Path -Leaf $DlcUpdate)"
-    $DlcFiles += $DlcUpdate
 }
 if ($ForAndroid -and -not $TestCopy -and $Keys.Count -lt 2) {
     throw 'The Android app holds the campaign and the multiplayer, and needs both executables to be disc builds this port supports.'
@@ -931,7 +964,14 @@ foreach ($key in @($Keys)) {
         # their game code is checked against, and stay as the analyser writes them.
         if ($Cod4 -or $Aw) { Exec $Python @('tools/intext_switch_tables.py') -Cwd $Repo -Log "$($t.Name)_intext_tables.log" -Quiet }
         # XenonRecomp crashes, rather than complaining, when its output directory is missing.
-        if (Test-Path $ppcDir) { Remove-Item -Recurse -Force $ppcDir }
+        # The tree of the run before is kept beside it until this one is
+        # whole, to tell which files come out as they were; a tree without
+        # its note is a run that stopped halfway, and the one kept is older.
+        $before = "$ppcDir.before"
+        if (Test-Path (Join-Path $ppcDir 'recompiled_with.txt')) {
+            if (Test-Path $before) { Remove-Item -Recurse -Force $before }
+            Move-Item $ppcDir $before
+        } elseif (Test-Path $ppcDir) { Remove-Item -Recurse -Force $ppcDir }
         New-Item -ItemType Directory $ppcDir | Out-Null
         Exec $XenonExe @($t.Toml, '../XenonRecomp/XenonUtils/ppc_context.h') -Cwd (Join-Path $Repo 'config') -Log "$($t.Name)_recomp.log" -Quiet
         $recompLog = Join-Path $Logs "$($t.Name)_recomp.log"
@@ -944,6 +984,30 @@ foreach ($key in @($Keys)) {
         if ($files -ne $t.Files -or $tables -ne $t.Jump -or $bad -ne $stepped) { Warn 'the recompiled tree differs from the tested one; the build may fail or misbehave.' }
         Step 'generate the shared header'
         Exec $Python @('tools/genshared.py') -Cwd $Repo -Log "$($t.Name)_genshared.log" -Quiet
+        # A file that came out as it was keeps its date, so the build
+        # compiles only the ones that changed: a new recompiler or
+        # configuration seldom changes them all, and often none. The shared
+        # header lists every function, one `PPC_FUNC(name);` a line, and
+        # every file includes it; it keeps its date when only that list
+        # changed, since a file compiles the same whichever other functions
+        # are declared, and the files that name a new one changed themselves.
+        if (Test-Path $before) {
+            $made = @(Get-ChildItem $ppcDir -File)
+            $same = 0
+            $apart = { param($path) ([IO.File]::ReadAllLines($path) | Where-Object { $_ -notmatch '^PPC_FUNC\(\w+\);$' }) -join "`n" }
+            foreach ($file in $made) {
+                $old = Join-Path $before $file.Name
+                if (-not (Test-Path $old)) { continue }
+                if ((Get-Item $old).Length -eq $file.Length -and (Sha256Of $old) -eq (Sha256Of $file.FullName)) {
+                    $file.LastWriteTimeUtc = (Get-Item $old).LastWriteTimeUtc
+                    $same++
+                } elseif ($file.Name -eq 'ppc_recomp_shared.h' -and (& $apart $old) -eq (& $apart $file.FullName)) {
+                    $file.LastWriteTimeUtc = (Get-Item $old).LastWriteTimeUtc
+                }
+            }
+            Remove-Item -Recurse -Force $before
+            Note "$same of $($made.Count) files came out as they were and are not compiled again."
+        }
         # What the tree was made with, for the next run to know whether it
         # still is what this checkout recompiles to (Test-Tree).
         [IO.File]::WriteAllText((Join-Path $ppcDir 'recompiled_with.txt'), (RecompiledWith $t))
@@ -999,7 +1063,7 @@ if ($ForAndroid) {
         Exec (Join-Path $Repo 'android\gradlew.bat') ($gradleArgs + "-Pgame=$Game" + "-PgameLibraries=$(Split-Path -Parent $libraries)" + ':game:assembleDebug') -Cwd (Join-Path $Repo 'android') -Log 'gradle_game.log' -Quiet
         $apk = Join-Path $Out "$Game-game$Suffix.apk"
         Copy-Item (Join-Path $Repo 'android\game\build\outputs\apk\debug\game-debug.apk') $apk -Force
-        $Apks += @{ Apk = $apk; Package = "$AppPackage.game"; Data = $false }
+        $Apks += @{ Apk = $apk; Package = "$AppPackage.game"; Data = $false; Libraries = $libraries }
         Note ("{0} ({1:N1} MB; built against {2})" -f $apk, ((Get-Item $apk).Length / 1MB), ($built -join ', '))
 
         # ---- the app: the published one --------------------------------------
@@ -1045,7 +1109,9 @@ if ($ForAndroid) {
         }
         # The Turnip driver the apps bundle (THIRD_PARTY.md): downloaded,
         # hash-checked, never committed. A failure leaves the APK without it
-        # rather than stopping the build.
+        # rather than stopping the build, and says so to Gradle, which
+        # refuses to build an app without the driver by accident
+        # (android/app/build.gradle.kts, bundledDriverCheck).
         $turnip = Join-Path $Repo 'android\app\src\mw3\assets\drivers\turnip_v27_r2.zip'
         if (-not ((Test-Path $turnip) -and (Sha256Of $turnip) -eq $TurnipSha)) {
             Step 'bundled Turnip driver'
@@ -1055,7 +1121,8 @@ if ($ForAndroid) {
                 if ((Sha256Of "$turnip.part") -ne $TurnipSha) { throw 'SHA-256 of the Turnip package does not match' }
                 Move-Item -Force "$turnip.part" $turnip
             } catch {
-                Warn "no bundled Turnip driver: $($_.Exception.Message)"
+                Warn "no bundled Turnip driver: $($_.Exception.Message). The app is built to run on the phone's own graphics driver; on an Adreno that is slower and can show a broken picture. Run setup again with a network to bundle it."
+                $gradleArgs += '-PwithoutBundledDriver=true'
                 Remove-Item -Force -ErrorAction SilentlyContinue $turnip, "$turnip.part"
             }
         }
@@ -1164,7 +1231,8 @@ if ($ForPc) {
     # after the install disc's (runtime/kernel/content.cpp takes several).
     if ($DlcRoot) {
         $lines = @([IO.File]::ReadAllLines($envFile) | Where-Object { $_ -notmatch '^MW2_DLC_DIR=' })
-        [IO.File]::WriteAllText($envFile, (($lines + "MW2_DLC_DIR=$InstallFolder;$DlcRoot") -join "`n") + "`n")
+        $folders = if ($Aw) { "$InstallFolder;$DlcRoot" } else { $DlcRoot }
+        [IO.File]::WriteAllText($envFile, (($lines + "MW2_DLC_DIR=$folders") -join "`n") + "`n")
     }
 }
 
@@ -1232,15 +1300,19 @@ if ($ForAndroid -and $Apks.Count -and $NoInstall) {
                     } catch { Warn "could not look for the old $($old.Label) app's saves: $($_.Exception.Message)" }
                 }
             }
-            # Advanced Warfare's install disc: its packages go beside the game
-            # folder, where the runtime looks for a title's installed content
+            # Advanced Warfare's install disc, and a player's own map packs
+            # (-Dlc): the packages go beside the game folder, where the
+            # runtime looks for a title's installed content
             # (runtime/kernel/content.cpp). Files of the same size are skipped.
-            if ($Aw -and -not $GameOnly) {
-                Step 'adb push the install disc''s packages (4 GB) to the app''s dlc folder'
+            if (($Aw -and -not $GameOnly) -or $DlcFiles.Count) {
                 $dlc = "/sdcard/Android/data/$AppPackage/files/dlc"
                 Exec $Adb @('-s', $serial, 'shell', "mkdir -p $dlc") | Out-Null
-                $packages = @(Get-ChildItem -Recurse -File $InstallFolder) + @($DlcFiles | ForEach-Object { Get-Item -LiteralPath $_ })
-                if ($DlcFiles.Count) { Step ("adb push your map packs and the title update ({0:N1} GB)" -f ((($DlcFiles | ForEach-Object { (Get-Item -LiteralPath $_).Length }) | Measure-Object -Sum).Sum / 1GB)) }
+                $packages = @($DlcFiles | ForEach-Object { Get-Item -LiteralPath $_ })
+                if ($Aw -and -not $GameOnly) {
+                    Step 'adb push the install disc''s packages (4 GB) to the app''s dlc folder'
+                    $packages = @(Get-ChildItem -Recurse -File $InstallFolder) + $packages
+                }
+                if ($DlcFiles.Count) { Step ("adb push your map packs{0} ({1:N1} GB) to the app's dlc folder" -f $(if ($DlcUpdate -and $Aw) { ' and the title update' } else { '' }), ((($DlcFiles | ForEach-Object { (Get-Item -LiteralPath $_).Length }) | Measure-Object -Sum).Sum / 1GB)) }
                 foreach ($package in $packages) {
                     $there = "$(Exec $Adb @('-s', $serial, 'shell', "stat -c %s $dlc/$($package.Name) 2>/dev/null || echo 0"))".Trim()
                     if ($there -ne "$($package.Length)") { Exec $Adb @('-s', $serial, 'push', $package.FullName, "$dlc/$($package.Name)") | Out-Null }
@@ -1260,6 +1332,7 @@ foreach ($item in $Apks) { Note "APK: $($item.Apk)" }
 if ($ForPc) {
     Note "Windows game: $PcFolder (start Campaign.cmd or Multiplayer.cmd; settings in .env)"
     if ('mp17' -in $PcKeys) { Note 'With your map packs: "Multiplayer with map packs.cmd" and "Exo Zombies.cmd" (docs\dlc.md).' }
+    elseif ($DlcRoot) { Note 'Your map packs are read from where they are (MW2_DLC_DIR in .env; docs\dlc.md).' }
 }
 if ($GameOnly) { Note 'The game code is built for this state of the folder. If the app on the phone still refuses it, the app is older or newer than this folder: update the app (it offers to) or the folder (git pull).' }
 else {

@@ -32,6 +32,7 @@
 #endif
 #ifdef MW2_ANDROID
 #include "../android/android.h"
+#include "../kernel/volume.h"
 #include "../../launcher/disc.h"
 #include "../../launcher/package.h"
 // A TU6 build configured without the update's hashes (no mw2/update/ and no
@@ -146,16 +147,19 @@ namespace
 
     enum class Installed { Yes, No, Unreadable };
 
-#if defined(AW_TITLE_TU17)
-    // Advanced Warfare's multiplayer as title update 17 makes it. The game
-    // folder has the disc's default_mp.xex and the dlc folder the player's
-    // own update package; the update's executable is the first with the
-    // second's default_mp.xexp applied, made here at every start and kept
-    // nowhere. Its image is the one this build was recompiled from, by its
-    // SHA-256: updates of two pressings (base versions 0x10 and 0x15) make
-    // the same image and differ in the header.
+#if defined(AW_TITLE)
+    // The image of Advanced Warfare's multiplayer as title update 17 makes
+    // it, the one awmp17 is recompiled from, by its SHA-256: updates of two
+    // pressings (base versions 0x10 and 0x15) make the same image and differ
+    // in the header.
     constexpr const char* kUpdateImageSha256 = "9112629a870d860e17f4f30abe3c1c60ae2919d9697e58ddf12552ab74efaf55";
+#endif
 
+#if defined(AW_TITLE_TU17)
+    // The game folder has the disc's default_mp.xex and the dlc folder the
+    // player's own update package; the update's executable is the first with
+    // the second's default_mp.xexp applied, made here at every start and
+    // kept nowhere.
     bool ApplyTitleUpdate(std::vector<uint8_t>& file, const fs::path& gameRoot, std::string& error)
     {
         std::vector<uint8_t> patch, updated;
@@ -701,6 +705,45 @@ namespace install
 #endif
 #endif
     }
+
+#if defined(AW_TITLE) && defined(MW2_HAVE_XEX_PATCHER)
+    // The file the recompiler needs to build the updated multiplayer's game
+    // code on the device: what the runtime makes in memory at every start
+    // (ApplyTitleUpdate), written out once.
+    bool MakeUpdatedExecutable(const fs::path& package, const fs::path& disc, const fs::path& to, std::string& error)
+    {
+        std::vector<uint8_t> base, patch, updated, image;
+        {
+            std::ifstream in(disc, std::ios::binary);
+            base.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        if (base.empty()) { error = "The disc's default_mp.xex is not here yet."; return false; }
+        std::string why;
+        const auto volume = kernel::ReadVolume::OpenPackage(package, why);
+        const kernel::ReadVolume::Entry* entry = volume ? volume->Find("default_mp.xexp") : nullptr;
+        if (!entry || entry->directory)
+        {
+            error = "The title update's package has no default_mp.xexp" + (why.empty() ? std::string(".") : ": " + why + ".");
+            return false;
+        }
+        patch.resize(size_t(entry->size));
+        const int descriptor = volume->Acquire();
+        const size_t read = volume->Read(descriptor, *entry, 0, patch.data(), patch.size());
+        volume->Release(descriptor);
+        if (read != patch.size()) { error = "The title update's package could not be read to its end."; return false; }
+        if (XexPatcher::apply(base.data(), base.size(), patch.data(), patch.size(), updated, false) != XexPatcher::Result::Success)
+        {
+            error = "This title update does not apply to this disc's default_mp.xex.";
+            return false;
+        }
+        if (!install::xex::Image(updated, image, why) || TuSha256(image) != kUpdateImageSha256)
+        {
+            error = "This title update makes another executable than the one this app is for (title update 17's).";
+            return false;
+        }
+        return TuWriteWhole(to, updated, error);
+    }
+#endif
 }
 #endif
 
@@ -1073,24 +1116,21 @@ void install::StartNextTitle()
 {
     if (g_nextTitle.empty()) return;
 #if defined(MW2_SWITCH)
-    // One program carries the campaign. A title that asks for itself again
-    // does so to say something at its next start -- Com_Error's "e<message>"
-    // -- so the data is kept for that start, and an installed title is
-    // restarted; from the homebrew menu the player starts it again.
-    if (g_nextTitle != kXex)
-    {
-        LOGE("the title asked for %s, which this build does not carry", g_nextTitle.c_str());
-        return;
-    }
+    // The launch data waits in the home folder for the next start, whichever
+    // title that is. A title asking for itself again does so to say something
+    // at its next start -- Com_Error's "e<message>" -- and an installed title
+    // is restarted; under hbloader, and for the other title, the launcher
+    // carries on with it when the player opens the game again (HandOver).
     {
         const std::vector<uint8_t>& bytes = LaunchData();
         std::ofstream out(kLaunchDataFile, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
         if (!out) LOGW("launch data: cannot write %s", kLaunchDataFile);
     }
-    LOGI("the title asked for %s again: restarting, with %zu bytes of launch data in %s",
-         g_nextTitle.c_str(), LaunchData().size(), kLaunchDataFile);
-    horizon::RestartProgram();
+    LOGI("the title asked for %s: %zu bytes of launch data in %s", g_nextTitle.c_str(), LaunchData().size(),
+         kLaunchDataFile);
+    if (g_nextTitle == kXex) horizon::RestartProgram();
+    horizon::HandOver(g_nextTitle.c_str());
     return;
 #endif
     const char* program = ProgramFor(g_nextTitle);

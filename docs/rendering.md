@@ -61,6 +61,20 @@ dependencies.
   - In depth-only mode, the rectangles are not drawn. `ClearAliasedDepth` zeroes
     every depth target at or above their base tile. This happens before any
     target is sized, because the scissor is at its 8192 reset value.
+  - **Part of a depth surface.** D3D's `Clear` of a rectangle inside a depth
+    surface is the depth-only form too, in two draws: the tiles the rectangle
+    covers whole as one rectangle of a surface half as wide at 4x, and the
+    columns and rows round them as strips of the surface itself. Advanced
+    Warfare writes the nearest depth (z 1) so into the middle of the sun's
+    far shadow map, the part the near map is read for, in the pass' command
+    buffer before its casters and again after the buffer has run. A
+    rectangle with a depth other than zero, in columns short of both ends of
+    the row, where a depth surface is, is left undrawn (`DrawInSlot`,
+    "depth written into part of a surface"): emptying the images for it
+    emptied the map the casters had just been drawn into. The casters are
+    drawn into that part as well, which the title does not read. Advanced
+    Warfare only (`AW_TITLE`): the other titles' frames have not been
+    looked at for such rectangles with their sun shadows on.
   - **A colour surface cleared as depth.** D3D's `Clear` of a colour surface
     is the depth-only form as well: `RB_DEPTH_INFO` names the colour surface's
     own base tile as D24S8, at half its pitch and 4x, and one rectangle covers
@@ -116,6 +130,15 @@ float except where all three corners agree (packed colours).
 - **Alpha test** runs in the pixel shader, and is forced to `ALWAYS` in
   depth-only mode, where the console runs no pixel shader. Shadow casters have
   none and would otherwise run whatever the stream loaded last.
+- **A draw that writes no colour** is not drawn with the pixel shader the
+  stream loaded last. In depth-only mode, and with every channel masked when
+  the shader neither kills, nor writes depth or memory, nor has its alpha
+  tested, the pixel shader is one that does nothing
+  (`vk::shaders::kNoPixelCode`, a program of the console's microcode that
+  ends at once), and the blend and mask are one pair. The pipeline is then
+  the vertex shader's alone: named after the leftover shader, the sun's
+  shadow casters were a new pipeline each time the shader before them
+  changed (`WritesNoColour`; `MW2_DEPTH_ONLY_PIPELINES=0` is the old way).
 
 ## The frame arena
 
@@ -479,7 +502,7 @@ frame is still "a colour resolve of 1280x720". The scale is lowered until
 
 The scale is a whole number, so the title's scissors and resolve rectangles
 land on pixel boundaries, and it applies to every surface, since the passes
-read each other's at matching sizes. Three things are not a plain
+read each other's at matching sizes. Four things are not a plain
 multiplication:
 
 - **Fetches of a resolve's copy.** The translated shader takes a texture's
@@ -492,6 +515,13 @@ multiplication:
   pass's: the title compares them with numbers of its own pixels.
 - **Depth bias.** The slope term is multiplied by the scale, as Xenia does: a
   slope is depth per pixel, and the pixels are smaller.
+- **A surface the title reads from memory** (Advanced Warfare). Its exposure
+  comes from a 16x16 surface of one float, the scene's luminance, written
+  back to the resolve's destination for the processor to read
+  ([AW-BRINGUP.md](AW-BRINGUP.md)). Under a scale that surface is 32x32 or
+  48x48, and each texel written back is the mean of the four or nine drawn
+  for it. Without the write-back the title takes the scene for pitch dark:
+  a match at 2x was a white wash on the AYN Thor and on Windows.
 
 The launcher's RESOLUTION entry keeps the scale in `.env` as
 `MW2_SCALE=<n>`, with the title's frame below
@@ -1099,6 +1129,14 @@ end record must eventually be written**, or the title hangs.
   written by `CollectOcclusionQueries` (in the consumer loop and during
   `WAIT_REG_MEM` polls) once the GPU has finished. Results go out in the order
   the title closed the brackets, saturated at `0x7FFFFFFF`.
+- A count is read once its submission's fence has signalled and is never
+  waited for in the driver (`VK_QUERY_RESULT_WITH_AVAILABILITY_BIT`, not
+  `WAIT_BIT`). A query still unavailable then counts nothing. Qualcomm's
+  driver on an Adreno 740 leaves one or two such queries in a first visit
+  (pipelines still compiling), and the wait for one never returned: the
+  consumer sat in `vkGetQueryPoolResults`, Call of Duty 4's back end polled
+  the sun's count (`sub_82108830`) and its main thread waited for the back
+  end, a still picture for the rest of the run (The Bog on an AYN Thor).
 
 ## Pipelines
 
@@ -1157,7 +1195,26 @@ the map, so what they draw appears late. A skipped draw queues no command
 and changes none of the bound state, and the indices it wrote keep the next
 draw from joining the run before it.
 
-The consumer never builds one of these itself. It did once a draw had been
+A draw that writes no colour is never skipped: its pipeline is built at the
+draw. What such a draw leaves out is not a surface that comes late. It is
+every shadow of the sun for a frame, or the depth the models after it are
+drawn against, and those models with it: a frame checker found single
+frames with a fuel tank, half a wall and all the shadows gone in Modern
+Warfare 2's Rust, each at a second where a shadow caster's pipeline was new
+only by the pixel shader left loaded before it.
+
+Nor is a draw skipped the moment its pipeline is found missing. An object
+already on screen that changes its shaders, as the held weapon does when
+its lighting changes, was gone for the frame its new pipeline compiled in:
+the weapon blinked. The consumer now stands still for the workers
+(`WaitForPipeline`) within an allowance: 32 ms at most
+(`MW2_PIPELINE_WAIT_MS`), which comes back a millisecond a frame and is
+drawn on only when half of it is there. A pipeline alone, as in play, is
+waited for and its draw made in its own frame, a frame late at worst. Of a
+first visit's hundreds the first is waited for and the rest are skipped as
+before, with a wait of 16 ms every sixteen frames or so.
+
+The consumer builds none of the others itself. It did once a draw had been
 skipped for 20 frames, one pipeline a frame, behind a single worker
 compiling the same ones: a first visit's hundreds were then 25 to 35 ms of
 every frame, 193 of an AYN Thor's 201 logged stutters in one multiplayer

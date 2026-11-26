@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 
+#include <cstdio>
 #include <cstring>
 
 #ifdef MW2_HAVE_VULKAN
@@ -24,6 +25,40 @@ namespace vk::renderer::detail
 {
     namespace
     {
+        // MW2_FRAME_LOG=<file>: a line a frame of what the title asked for
+        // and what was drawn, the counts as they stand at the frame's end,
+        // for laying beside the frames a checker found a fault in
+        // (tools/visualqa): the frame, the seconds since the start,
+        // whether the world was drawn, the draws asked for and recorded,
+        // the draws skipped for any reason, those skipped for a pipeline
+        // still compiling and those of them that wrote no colour, the
+        // pipelines the consumer built itself with the milliseconds they
+        // took, and the times it stood still for a worker's, those that
+        // came in time and the milliseconds stood.
+        void LogFrame(bool world)
+        {
+            static std::FILE* const log = [] {
+                const char* path = env::Text("MW2_FRAME_LOG");
+                std::FILE* file = path ? std::fopen(path, "w") : nullptr;
+                if (file)
+                    std::fputs("frame,seconds,world,draws,recorded,skipped,awaiting,awaiting_no_colour,"
+                               "built_at_draw,built_at_draw_ms,waits,waits_met,wait_ms\n", file);
+                return file;
+            }();
+            if (!log) return;
+            uint64_t skipped = 0;
+            for (const auto& [why, count] : g.skipped) skipped += count;
+            std::fprintf(log, "%llu,%.4f,%d,%llu,%llu,%llu,%llu,%llu,%llu,%.1f,%llu,%llu,%.1f\n",
+                         (unsigned long long)g.frames, double(pacing::Microseconds()) / 1e6, int(world),
+                         (unsigned long long)g.draws, (unsigned long long)g.drawsRecorded,
+                         (unsigned long long)skipped, (unsigned long long)g.drawsAwaitingPipelines,
+                         (unsigned long long)g.depthDrawsAwaitingPipelines,
+                         (unsigned long long)g.pipelinesAtDraw, double(g.pipelineAtDrawMicroseconds) / 1e3,
+                         (unsigned long long)g.pipelineWaits, (unsigned long long)g.pipelineWaitsMet,
+                         double(g.pipelineWaitMicroseconds) / 1e3);
+            // A run that is stopped from outside keeps what it wrote.
+            if (!(g.frames & 63)) std::fflush(log);
+        }
         // The decisions the recorder waits for at segment boundaries
         // (CloseSegment), a frame slot's own: the slot is not used again
         // until the recorder has made its last frame's calls.
@@ -563,6 +598,7 @@ namespace vk::renderer::detail
         report::Done({ g.draws, g.segments, g.arenaWritten[kArenaConstants],
                        g.arenaWritten[kArenaVertices], g.arenaWritten[kArenaIndices] });
         report::Frame(worldDrawn);
+        LogFrame(worldDrawn);
         NoteFrame(worldDrawn);
         SceneFrame(worldDrawn);
         SetCutsceneActive(!worldDrawn);
@@ -620,16 +656,29 @@ namespace
         return SubmissionFinished(query.slot, query.serial);
     }
 
+    // Asked only of a submission that has finished (Finished, or a wait for
+    // its slot), and never waited for: the counts are there by then, and a
+    // query that still says otherwise never will, so it counts nothing.
+    // Qualcomm's driver on an Adreno 740 leaves one or two a run that way,
+    // while a first visit's pipelines are still being compiled: each had a
+    // draw, its submission's fence had signalled, and it had no count 30 ms
+    // later nor after the next submission. Waited for
+    // (VK_QUERY_RESULT_WAIT_BIT), one such query held the consumer in the
+    // driver for the rest of the run, with the title's back end awake
+    // asking for a count nobody was left to hand over and its main thread
+    // waiting for the back end: Call of Duty 4's The Bog on an AYN Thor,
+    // still for good some 90 to 110 s into every first visit.
     void Read(State::PendingQuery& query)
     {
         stutters::Timed timed(stutters::kQueryReads);
-        uint64_t samples[kMaxGuestQueries]{};
+        struct Counted { uint64_t samples, available; };
+        Counted counts[kMaxGuestQueries]{};
         query.read = true;
         query.samples = 0;
-        if (vkGetQueryPoolResults(g.device, g.guestQueries, query.first, query.count,
-                                  sizeof(uint64_t) * query.count, samples, sizeof(uint64_t),
-                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) != VK_SUCCESS)
-            return;
+        const VkResult result = vkGetQueryPoolResults(
+            g.device, g.guestQueries, query.first, query.count, sizeof(Counted) * query.count, counts,
+            sizeof(Counted), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        if (result != VK_SUCCESS && result != VK_NOT_READY) return;
         // The title compares the count with numbers of its own pixels, and
         // each query counted the pixels of its own pass's scale, or of the
         // part of the scene that pass drew.
@@ -637,7 +686,14 @@ namespace
         {
             const uint32_t at = (query.first + i) % kGuestQueryRing;
             const uint64_t scale = g.guestQueryScale[at];
-            const uint64_t counted = samples[i] / (scale * scale);
+            if (!counts[i].available)
+            {
+                if (!g.guestQueriesUnanswered++)
+                    LOGW("renderer: an occlusion query of a finished submission has no count;"
+                         " it counts nothing, and so does every one like it (said once)");
+                continue;
+            }
+            const uint64_t counted = counts[i].samples / (scale * scale);
             const float share = g.guestQueryShare[at];
             query.samples += share > 0.0f && share < 1.0f ? uint64_t(std::llround(double(counted) / double(share)))
                                                           : counted;
@@ -703,7 +759,12 @@ bool vk::renderer::EndOcclusionQuery(uint32_t tag, uint64_t& samples)
     if (!counted) return true;
     queryStats.queries += counted;
     g.guestQueryNext = g.guestQueryFirst + counted;
-    g.pendingQueries.push_back({ g.guestQueryFirst, counted, tag, g.slot, g.submissionSerial + 1 });
+    // The submission that holds the bracket's last query: the one being
+    // recorded, or the newest made when the bracket closes between two. Named
+    // as the next one there, the count was read while its own was still on
+    // the GPU.
+    g.pendingQueries.push_back({ g.guestQueryFirst, counted, tag, g.slot,
+                                 g.submissionSerial + (g.recording ? 1 : 0) });
     return false;
 }
 

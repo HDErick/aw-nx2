@@ -27,6 +27,8 @@ namespace
 
     // Where the game's files, its switches and its logs are kept.
     constexpr const char* kHome = "sdmc:/aw-nx";
+    // The title the launcher is to start next (horizon::HandOver).
+    constexpr const char* kNextTitleFile = "sdmc:/aw-nx/next.txt";
 
     // mw2::Run runs the title's main thread on the thread that calls it, and
     // the recompiled code keeps its frames on the host stack: a Linux main
@@ -124,6 +126,12 @@ void horizon::ApplyDefaults()
     // both caches are unchanged: MW2_HOST_ORDER=1 has the copy exchange them.
     setenv("MW2_NO_SHADOW", "1", 0);
     setenv("MW2_HOST_ORDER", "0", 0);
+#if !defined(AW_TITLE_MP)
+    // .env is the multiplayer's as well (the launcher writes one for both);
+    // the campaign plays with no network, as the Android app's does.
+    for (const char* name : { "MW2_NETWORK", "MW2_SERVER", "MW2_SERVER_PASSWORD", "MW2_LIVE", "MW2_BOTS" })
+        unsetenv(name);
+#endif
     LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s, post effects %s, no MSAA %s, no shadow %s,"
          " host-order vertices %s",
          std::getenv("MW2_PIPELINE_CACHE"), std::getenv("MW2_SHADER_CACHE"), std::getenv("MW2_ASYNC_PIPELINES"),
@@ -257,6 +265,34 @@ void horizon::RestartProgram()
     LOGW("the application could not be restarted (result %08X)", unsigned(rc));
 }
 
+void horizon::HandOver(const char* xex)
+{
+    if (FILE* file = std::fopen(kNextTitleFile, "w"))
+    {
+        std::fprintf(file, "%s\n", xex);
+        std::fclose(file);
+    }
+    else LOGW("next title: cannot write %s", kNextTitleFile);
+    std::fflush(nullptr);
+
+#if defined(AW_TITLE_MP)
+    const bool same = std::strcmp(xex, "default_mp.xex") == 0;
+#else
+    const bool same = std::strcmp(xex, "default.xex") == 0;
+#endif
+    const bool multiplayer = std::strcmp(xex, "default_mp.xex") == 0;
+    const char* dialog = same ? "Advanced Warfare has to start again."
+                       : multiplayer ? "Advanced Warfare closes to start its multiplayer."
+                                     : "Advanced Warfare closes to start its campaign.";
+    char details[512];
+    std::snprintf(details, sizeof details,
+                  "%s\n\nOpen Advanced Warfare from the Homebrew Menu again (hold R while starting a game) and it "
+                  "carries on %s.",
+                  dialog, same ? "where it left off" : multiplayer ? "in multiplayer" : "in the campaign");
+    ErrorApplicationConfig config;
+    if (R_SUCCEEDED(errorApplicationCreate(&config, dialog, details))) errorApplicationShow(&config);
+}
+
 // Steam is the PC's. service.cpp asks for it only when told to; here there is
 // nothing to make, and nothing to enter.
 std::unique_ptr<online::Service> online::MakeSteam() { return nullptr; }
@@ -318,8 +354,18 @@ int main(int argc, char** argv)
 
     // As a development run is started on a desktop: the image and the game's
     // folder. Arguments from the loader replace them, for a test of another layout.
+#if defined(AW_TITLE_TU17)
+    static char name[] = "awmp17";
+#elif defined(AW_TITLE_MP)
+    static char name[] = "awmp";
+#else
     static char name[] = "aw";
+#endif
+#if defined(AW_TITLE_MP)
+    static char image[] = "sdmc:/aw-nx/game/default_mp.xex";
+#else
     static char image[] = "sdmc:/aw-nx/game/default.xex";
+#endif
     static char game[] = "sdmc:/aw-nx/game";
     std::vector<char*> args;
     if (argc > 1) args.assign(argv, argv + argc);
