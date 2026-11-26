@@ -1,0 +1,49 @@
+# Game data and anything derived from it must never be committed.
+*.iso
+*.xex
+*.xex.dec
+*.xbe
+*.ff
+*.iwd
+*.bik
+*.xma
+*.xwb
+*.pak
+*.ipak
+*.xpak
+game/
+gamedata/
+extracted/
+private/
+
+# Generated recompiled code and shader packs (built locally from your own discs)
+generated/
+ppc/
+*.spvpack
+
+# Build outputs
+build/
+build-*/
+out/
+*.elf
+*.nro
+*.nso
+*.nsp
+*.nacp
+*.npdm
+*.map
+*.lst
+*.o
+*.a
+*.d
+
+# Captures and local scratch
+captures/
+*.mp4
+*.jpg
+!docs/**/*.jpg
+tools/ref/*.png
+!tools/ref/hbmenu_*.png
+__pycache__/
+*.pyc
+.vscode/
