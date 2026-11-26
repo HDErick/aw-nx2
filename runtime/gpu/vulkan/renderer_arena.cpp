@@ -11,6 +11,10 @@
 #include <cstring>
 #include <vector>
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 #ifdef MW2_HAVE_VULKAN
 
 namespace vk::renderer::detail
@@ -874,6 +878,11 @@ namespace vk::renderer::detail
     // No pipeline here has primitive restart on, so the restart index is a
     // vertex like any other to the GPU, as it was before the indices were
     // encoded: 65535, which stays inside the draw's one entry.
+    //
+    // GCC leaves the loop scalar for AArch64, an index a step: on the
+    // Switch's Cortex-A57 that was a third of the ring consumer's time in a
+    // level, 2.7 million indices a frame. So eight a step there, by hand,
+    // and the loop takes what is left.
 #if !defined(_WIN32) && (defined(__x86_64__) || defined(__i386__))
     __attribute__((target_clones("avx2", "default")))
 #endif
@@ -884,7 +893,26 @@ namespace vk::renderer::detail
         const Unaligned* in = reinterpret_cast<const Unaligned*>(source);
         constexpr uint16_t restart = 0xFFFF;
         uint16_t low = restart, high = 0;
-        for (uint32_t i = 0; i < count; i++)
+        uint32_t i = 0;
+#if defined(__aarch64__)
+        if (count >= 8)
+        {
+            const uint32x4_t base = vdupq_n_u32(first);
+            const uint16x8_t restarts = vdupq_n_u16(restart);
+            uint16x8_t lows = restarts, highs = vdupq_n_u16(0);
+            for (; i + 8 <= count; i += 8)
+            {
+                const uint16x8_t value = vreinterpretq_u16_u8(vrev16q_u8(vld1q_u8(source + size_t(i) * 2)));
+                lows = vminq_u16(lows, value);
+                highs = vmaxq_u16(highs, vbicq_u16(value, vceqq_u16(value, restarts)));
+                vst1q_u32(out + i, vaddw_u16(base, vget_low_u16(value)));
+                vst1q_u32(out + i + 4, vaddw_high_u16(base, value));
+            }
+            low = vminvq_u16(lows);
+            high = vmaxvq_u16(highs);
+        }
+#endif
+        for (; i < count; i++)
         {
             const uint16_t value = __builtin_bswap16(in[i]);
             out[i] = first + value;

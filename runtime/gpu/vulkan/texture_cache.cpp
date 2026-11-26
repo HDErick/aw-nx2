@@ -12,6 +12,7 @@
 #include "../../crash.h"
 #include "../../env.h"
 #include "../../guest.h"
+#include "../../hang_marks.h"
 #include "../../report.h"
 #include "../../image_move.h"
 #include "../../kernel/physical.h"
@@ -193,9 +194,14 @@ namespace
         // signing every bound texture every frame cost ten seconds of a ninety
         // second run. One the guest has rewritten even once is watched every
         // frame from then on: the title rewrites its model-lighting table in
-        // place whenever it hands out new patches.
+        // place whenever it hands out new patches. (Without a memory watch,
+        // only until it has sat still a while: kQuietRereads.)
         uint64_t signPeriod = 1;
         uint64_t queuedSegment = ~0ull;   // the segment it was last put on rewrittenThisSegment
+        // Without a memory watch: the frame it was last put on that list, and
+        // how many of its re-reads in a row found nothing new (RefreshIfChanged).
+        uint64_t rereadFrame = ~0ull;
+        uint32_t quietRereads = 0;
         // When its memory is watched (gpu/memory_watch.h), the stamp it was read
         // under: while no page of it has been written since, it is unchanged
         // for certain and nothing need be signed. Zero when it is not watched.
@@ -253,6 +259,9 @@ namespace
     // Sixteen frames is a quarter of a second at sixty: long enough to be cheap,
     // short enough that a texture that starts moving is caught before it shows.
     constexpr uint64_t kSignPeriodMax = 16;
+    // Unwatched re-reads of a rewritten texture in a row that find it as it
+    // was before it is no longer counted as rewritten: half a second at 60.
+    constexpr uint32_t kQuietRereads = 30;
 
     struct StagingBuffer
     {
@@ -426,12 +435,14 @@ namespace
         submit.commandBufferCount = 1;
         submit.pCommandBuffers = &g.command;
         {
+            hang::At at(hang::kConsumer, "textures: upload submit, queue mutex");
             std::lock_guard lock(vk::pipeline::QueueMutex());
             vkResetFences(g.device, 1, &g.fence);
             if (vk::pipeline::Failed(vkQueueSubmit(g.queue, 1, &submit, g.fence),
                                      "a texture upload"))
                 return false;
         }
+        hang::At at(hang::kConsumer, "textures: upload fence");
         return !vk::pipeline::Failed(vkWaitForFences(g.device, 1, &g.fence, VK_TRUE, UINT64_MAX),
                                      "a texture upload's fence");
     }
@@ -1836,27 +1847,40 @@ namespace
 
     // The batch's jobs nobody has taken yet, one at a time. Called and left
     // with the lock held.
+    thread_local int t_poolSlot = 0;
+
     void TakeJobs(std::unique_lock<std::mutex>& lock)
     {
+        hang::Pool& pool = hang::g_pool;
+        const int slot = t_poolSlot;
         while (readers.next < readers.count)
         {
             Reread& job = readers.jobs[readers.next++];
+            pool.next.store(uint32_t(readers.next), std::memory_order_relaxed);
+            pool.taken[slot].fetch_add(1, std::memory_order_relaxed);
+            pool.at[slot].store("preparing", std::memory_order_relaxed);
             lock.unlock();
             Prepare(job);
+            pool.at[slot].store("relocking", std::memory_order_relaxed);
             lock.lock();
             readers.finished++;
+            pool.finished.store(uint32_t(readers.finished), std::memory_order_relaxed);
+            pool.done[slot].fetch_add(1, std::memory_order_relaxed);
+            pool.at[slot].store("took", std::memory_order_relaxed);
         }
     }
 
     void RunReader()
     {
         crash::RegisterThread("texture reader");
+        t_poolSlot = int(std::min<uint32_t>(hang::g_pool.slots.fetch_add(1), hang::kPoolSlots - 1));
         // With the recorder and the title's own threads, off the little cores:
         // the consumer is waiting for these.
         platform::SetThreadAffinity(platform::ThreadAffinityRole::PerformanceCore);
         std::unique_lock lock(readers.lock);
         for (;;)
         {
+            hang::g_pool.at[t_poolSlot].store("waiting for work", std::memory_order_relaxed);
             readers.work.wait(lock, [] { return readers.next < readers.count || readers.stopping; });
             if (readers.stopping) return;
             TakeJobs(lock);
@@ -1897,15 +1921,26 @@ namespace
         for (size_t i = 1; i < count; i++) jobs[i].scratch = &readers.scratch[i - 1];
 
         std::unique_lock lock(readers.lock);
+        hang::g_poolLock.store(reinterpret_cast<const volatile uint32_t*>(readers.lock.native_handle()),
+                               std::memory_order_relaxed);
         readers.jobs = jobs;
         readers.count = count;
         readers.next = readers.finished = 0;
+        hang::g_pool.count.store(uint32_t(count), std::memory_order_relaxed);
+        hang::g_pool.next.store(0, std::memory_order_relaxed);
+        hang::g_pool.finished.store(0, std::memory_order_relaxed);
+        hang::g_pool.batches.fetch_add(1, std::memory_order_relaxed);
         // A reader for each job but the one the consumer starts on.
         for (size_t i = 1; i < count; i++) readers.work.notify_one();
-        TakeJobs(lock);
+        {
+            hang::At at(hang::kConsumer, "textures: own share of a reader batch");
+            TakeJobs(lock);
+        }
+        hang::At at(hang::kConsumer, "textures: waiting for the readers");
         readers.done.wait(lock, [] { return readers.finished == readers.count; });
         readers.jobs = nullptr;
         readers.count = readers.next = readers.finished = 0;
+        hang::g_pool.count.store(0, std::memory_order_relaxed);
     }
 
     // The re-reads of a segment's end. `gather` is asked about each listed
@@ -1954,12 +1989,20 @@ namespace
         // A rewritten one is read again at the end of every segment that binds
         // it, whatever happens here: the title can write it after this bind,
         // and a segment only ever sees what was read at its own end.
+        //
+        // Without a memory watch (Horizon) nothing says a texture is
+        // unchanged, every one of those reads signs all of it, and a frame
+        // has dozens of segments: there it is read at the end of the first
+        // segment of a frame that binds it, and a rewrite the title makes in
+        // the middle of a frame shows from the next.
+        const bool everySegment = gpu::watch::Enabled();
         const auto queueForSegment = [&] {
             if (image->queuedSegment == g.segment || g.rewrittenThisSegment.size() >= 256) return;
             image->queuedSegment = g.segment;
+            image->rereadFrame = g.frame;
             g.rewrittenThisSegment.push_back(id);
         };
-        if (image->rewritten) queueForSegment();
+        if (image->rewritten && (everySegment || image->rereadFrame != g.frame)) queueForSegment();
         if (image->checkedFrame == g.frame) return;
 
         if (Unchanged(*image))
@@ -2504,7 +2547,21 @@ namespace
             [](Reread& job) {
                 Image& image = *job.image;
                 g.signNanos += job.signNanos;
-                if (job.signature == image.signature || !Restage(job)) return;
+                if (job.signature == image.signature)
+                {
+                    // Unwatched, a texture that has sat still for a while
+                    // goes back to being signed on a schedule that stretches.
+                    if (job.signFirst && !gpu::watch::Enabled() &&
+                        ++image.quietRereads >= kQuietRereads)
+                    {
+                        image.rewritten = false;
+                        image.quietRereads = 0;
+                        image.signPeriod = 1;
+                    }
+                    return;
+                }
+                image.quietRereads = 0;
+                if (!Restage(job)) return;
                 image.signature = job.signature;
                 if (job.measure)
                 {
@@ -2590,7 +2647,9 @@ void* vk::textures::EndSegment()
     {
         stutters::Timed timed(stutters::kRefreshedTextures);
         report::Timed spent(report::kTextures);
+        hang::At at(hang::kConsumer, "textures: re-reading rewritten");
         RefreshRewritten();
+        hang::Set(hang::kConsumer, "textures: re-reading empty");
         RefreshEmpty();
     }
     g.segment++;
