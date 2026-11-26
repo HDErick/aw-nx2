@@ -10,6 +10,7 @@
 #include "../../report.h"
 
 #include <atomic>
+#include <cmath>
 
 #include <cstring>
 

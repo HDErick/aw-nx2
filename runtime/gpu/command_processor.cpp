@@ -14,6 +14,9 @@
 #include "../log.h"
 #include "../kernel/kernel.h"
 #include "vulkan/renderer.h"
+#if defined(MW2_SWITCH)
+#include "../switch/horizon.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -209,9 +212,13 @@ namespace
     void NoteFrameCost()
     {
         if constexpr (!diag::kOn) return;
+#if defined(MW2_SWITCH)
+        const int64_t cpuNow = int64_t(horizon::ThreadCpuNanoseconds());
+#else
         timespec cpu{};
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu);
         const int64_t cpuNow = int64_t(cpu.tv_sec) * 1000000000 + cpu.tv_nsec;
+#endif
         const int64_t wallNow = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         if (g.lastSwapWall)

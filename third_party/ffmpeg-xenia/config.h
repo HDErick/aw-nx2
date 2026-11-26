@@ -342,6 +342,35 @@
   #if defined(__ANDROID__)
     #define HAVE_ARC4RANDOM 1
     #define HAVE_RSYNC_CONTIMEOUT 1
+  #elif defined(__SWITCH__)
+    /* Horizon (devkitA64 newlib + libnx): POSIX files, sockets and pthreads,
+       none of the Linux kernel's interfaces. */
+    #undef HAVE_ASM_TYPES_H
+    #define HAVE_ASM_TYPES_H 0
+    #undef HAVE_LINUX_PERF_EVENT_H
+    #define HAVE_LINUX_PERF_EVENT_H 0
+    #undef HAVE_SYS_RESOURCE_H
+    #define HAVE_SYS_RESOURCE_H 0
+    #undef HAVE_SYS_UN_H
+    #define HAVE_SYS_UN_H 0
+    #undef HAVE_TERMIOS_H
+    #define HAVE_TERMIOS_H 0
+    #undef HAVE_SEM_TIMEDWAIT
+    #define HAVE_SEM_TIMEDWAIT 0
+    #undef HAVE_GETRUSAGE
+    #define HAVE_GETRUSAGE 0
+    #undef HAVE_MMAP
+    #define HAVE_MMAP 0
+    #undef HAVE_MPROTECT
+    #define HAVE_MPROTECT 0
+    #undef HAVE_SCHED_GETAFFINITY
+    #define HAVE_SCHED_GETAFFINITY 0
+    #undef HAVE_SETRLIMIT
+    #define HAVE_SETRLIMIT 0
+    #undef HAVE_SYSCONF
+    #define HAVE_SYSCONF 0
+    #undef HAVE_STRUCT_RUSAGE_RU_MAXRSS
+    #define HAVE_STRUCT_RUSAGE_RU_MAXRSS 0
   #else
     /* Linux desktop */
     #define HAVE_PTHREAD_CANCEL 1

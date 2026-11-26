@@ -8,6 +8,9 @@
 #include "crash.h"
 #include "engine.h"
 #include "pacing_trace.h"
+#if defined(MW2_SWITCH)
+#include "switch/horizon.h"
+#endif
 
 #if MW2_DIAGNOSTICS
 #include <ctime>
@@ -67,9 +70,13 @@ GUEST_HOOK(T_Job_WaitPredicate)
     const auto began = std::chrono::steady_clock::now();
     const bool traced = pacing::On();
     const auto threadMicroseconds = [] {
+#if defined(MW2_SWITCH)
+        return uint32_t(horizon::ThreadCpuNanoseconds() / 1000);
+#else
         timespec cpu{};
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu);
         return uint32_t(uint64_t(cpu.tv_sec) * 1000000 + cpu.tv_nsec / 1000);
+#endif
     };
     if (traced)
     {

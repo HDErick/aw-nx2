@@ -23,6 +23,10 @@
 
 #ifdef MW2_ANDROID
 #include "../android/android.h"
+namespace sink = android::audio;
+#elif defined(MW2_SWITCH)
+#include "../switch/horizon.h"
+namespace sink = horizon::audio;
 #endif
 
 #include <algorithm>
@@ -152,6 +156,16 @@ namespace
         }
         g_outputOpen = true;
         LOGI("audio: AAudio open; feeding 5.1 float at 48 kHz");
+#elif defined(MW2_SWITCH)
+        if (OutputDisabled()) { LOGI("audio: output disabled (MW2_NO_AUDIO)"); return; }
+        // audout: the sink folds 5.1 to stereo 16-bit (runtime/switch/audio_switch.cpp).
+        if (!horizon::audio::Open())
+        {
+            LOGW("audio: audout would not start; frames are discarded");
+            return;
+        }
+        g_outputOpen = true;
+        LOGI("audio: audout open; feeding 5.1 float at 48 kHz");
 #elif defined(MW2_USE_SDL)
         if (OutputDisabled()) { LOGI("audio: output disabled (MW2_NO_AUDIO)"); return; }
         if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
@@ -185,8 +199,8 @@ namespace
     // Frames of 5.333 ms the host still holds, or 0 without a device.
     uint32_t QueuedFrames()
     {
-#ifdef MW2_ANDROID
-        return android::audio::QueuedFrames();
+#if defined(MW2_ANDROID) || defined(MW2_SWITCH)
+        return sink::QueuedFrames();
 #elif defined(MW2_USE_SDL)
         std::lock_guard<std::mutex> guard(g_streamLock);
         if (!g_stream) return 0;
@@ -363,9 +377,9 @@ void apu::audio::SubmitFrame(uint32_t handle, uint32_t samplesGuestAddress)
     if ((handle & 0xFFFF0000u) != kHandleTag || i >= kMaxClients || !samplesGuestAddress) return;
     g_frames++;
     Dump(samplesGuestAddress);
-#ifdef MW2_ANDROID
+#if defined(MW2_ANDROID) || defined(MW2_SWITCH)
     if (!g_outputOpen) return;
-    if (android::audio::QueuedFrames() > kHighWaterFrames) { g_dropped++; return; }
+    if (sink::QueuedFrames() > kHighWaterFrames) { g_dropped++; return; }
     {
         // Six planes of 256 big-endian floats to interleaved host floats,
         // the same conversion the SDL path makes; the sink folds them down.
@@ -382,7 +396,7 @@ void apu::audio::SubmitFrame(uint32_t handle, uint32_t samplesGuestAddress)
         // console sent them to the headset (kernel/voice.cpp). Into the
         // first client's frames only, or two clients would play them twice.
         if (i == 0) kernel::voice::Mix(out, kSamplesPerChannel, kChannels);
-        android::audio::Write(out, kSamplesPerChannel);
+        sink::Write(out, kSamplesPerChannel);
     }
     return;
 #endif

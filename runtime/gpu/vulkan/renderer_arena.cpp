@@ -70,7 +70,7 @@ namespace vk::renderer::detail
     // was ten operations for every dword of every vertex, each time the
     // vertex was shaded (shader::VertexOrder). `endian` 0 copies the bytes
     // as they are.
-#if !defined(_WIN32)
+#if !defined(_WIN32) && (defined(__x86_64__) || defined(__i386__))
     __attribute__((target_clones("avx2", "default")))
 #endif
     void CopyVertices(uint8_t* to, const uint8_t* from, uint32_t bytes, uint32_t endian)
@@ -874,7 +874,7 @@ namespace vk::renderer::detail
     // No pipeline here has primitive restart on, so the restart index is a
     // vertex like any other to the GPU, as it was before the indices were
     // encoded: 65535, which stays inside the draw's one entry.
-#if !defined(_WIN32)
+#if !defined(_WIN32) && (defined(__x86_64__) || defined(__i386__))
     __attribute__((target_clones("avx2", "default")))
 #endif
     void EncodeIndices16(const uint8_t* source, uint32_t* out, uint32_t count, uint32_t first,
@@ -899,7 +899,7 @@ namespace vk::renderer::detail
     // The title's 32-bit indices take two passes over guest memory: how many
     // entries the draw needs, and what its indices are taken from, is only
     // known once the lowest and the highest are.
-#if !defined(_WIN32)
+#if !defined(_WIN32) && (defined(__x86_64__) || defined(__i386__))
     __attribute__((target_clones("avx2", "default")))
 #endif
     void ScanIndices32(const uint8_t* source, uint32_t count, uint32_t& lowest, uint32_t& highest)
@@ -922,7 +922,7 @@ namespace vk::renderer::detail
     // The restart index is outside the range the draw's entries were counted
     // for, and encoded as it stands would name an entry that is not this
     // draw's, or not an entry at all. It becomes the draw's lowest vertex.
-#if !defined(_WIN32)
+#if !defined(_WIN32) && (defined(__x86_64__) || defined(__i386__))
     __attribute__((target_clones("avx2", "default")))
 #endif
     void EncodeIndices32(const uint8_t* source, uint32_t* out, uint32_t count, uint32_t first,

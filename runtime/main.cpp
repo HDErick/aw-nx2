@@ -343,7 +343,8 @@ int mw2::Run(int argc, char** argv)
     return 0;
 }
 
-// A desktop build starts here; Android starts the same run from jni.cpp.
-#ifndef MW2_ANDROID
+// A desktop build starts here; Android starts the same run from jni.cpp, the
+// Switch from runtime/switch/system_switch.cpp.
+#if !defined(MW2_ANDROID) && !defined(MW2_SWITCH)
 int main(int argc, char** argv) { return mw2::Run(argc, argv); }
 #endif

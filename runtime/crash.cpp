@@ -51,7 +51,9 @@ const char* crash::LastStep()
     return step ? step : "none";
 }
 
-#ifndef _WIN32
+// Horizon's half is runtime/switch/crash_switch.cpp.
+#if defined(MW2_SWITCH)
+#elif !defined(_WIN32)
 #if !defined(__ANDROID__)
 #include <execinfo.h>   // bionic has none; platform::PrintBacktrace unwinds instead
 #endif

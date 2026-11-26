@@ -1,0 +1,58 @@
+#pragma once
+// What the shared runtime asks of Horizon, the Switch's system, declared
+// without libnx's headers: <switch.h> brings u8/u32/Result/BIT and the like
+// into every file that includes it, and the runtime's sources have names of
+// their own. Everything here is defined in runtime/switch/.
+#include <cstdint>
+
+namespace horizon
+{
+    // The applet, the network, the log: main's first call, before the runtime.
+    void Initialise(int argc, char** argv);
+    void Shutdown();
+
+    // The applet's messages -- the HOME menu, sleep, an exit request. From the
+    // presenter's loop; false once the system has asked the game to close.
+    bool Pump();
+    bool Running();
+    // Whether the game is in front. In the background the GPU may not present.
+    bool InFocus();
+
+    // nwindowGetDefault(), as VkViSurfaceCreateInfoNN::window takes it.
+    void* Window();
+    // The picture the swapchain is made at.
+    void ScreenSize(uint32_t& width, uint32_t& height);
+    bool Docked();
+
+    // The console's IPv4 address and netmask, host byte order. False offline.
+    bool NetworkAddress(uint32_t& address, uint32_t& netmask);
+
+    // Time the calling thread has run on a core, for the diagnostics that
+    // elsewhere read CLOCK_THREAD_CPUTIME_ID (newlib has no such clock).
+    uint64_t ThreadCpuNanoseconds();
+
+    namespace input
+    {
+        // XINPUT_GAMEPAD's fields, as kernel/input.cpp hands them to the title.
+        struct Pad
+        {
+            uint16_t buttons = 0;
+            uint8_t leftTrigger = 0, rightTrigger = 0;
+            int16_t leftX = 0, leftY = 0, rightX = 0, rightY = 0;
+        };
+        // User 0 is the handheld and the first controller together.
+        bool Poll(uint32_t user, Pad& out);
+        bool Connected(uint32_t user);
+        void Rumble(uint32_t user, uint16_t low, uint16_t high);
+    }
+
+    namespace audio
+    {
+        // audout, 48 kHz stereo 16-bit.
+        bool Open();
+        // `frames` is samples per channel; the buffer is interleaved 5.1 float.
+        void Write(const float* samples, uint32_t frames);
+        // What is queued and not yet played, in 256-sample frames.
+        uint32_t QueuedFrames();
+    }
+}
