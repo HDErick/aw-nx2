@@ -80,3 +80,55 @@ ssize_t pread(int fd, void* buf, size_t count, off_t offset)
     pthread_mutex_unlock(&g_seekLock);
     return got;
 }
+
+// libnx's record behind a pthread_t (nx/source/runtime/newlib.c), which hands
+// out none of its own.
+struct __pthread_t
+{
+    Thread thr;
+    void* rc;
+};
+
+void __libnx_free(void* p);
+
+// libnx leaves detaching out, so newlib's pthread_detach -- std::thread::detach
+// with it -- fails with ENOSYS and the C++ runtime throws. A detached thread is
+// kept here instead until it has finished, and then closed and freed: its stack
+// with it. Each detach collects the ones that have finished since the last.
+static Mutex g_detachedLock;
+static struct __pthread_t** g_detached;
+static size_t g_detachedCount;
+static size_t g_detachedCapacity;
+
+int __syscall_thread_detach(struct __pthread_t* thread)
+{
+    if (!thread || thread == (struct __pthread_t*)~(uintptr_t)0) return EINVAL;
+    mutexLock(&g_detachedLock);
+    size_t kept = 0;
+    for (size_t i = 0; i < g_detachedCount; i++)
+    {
+        struct __pthread_t* t = g_detached[i];
+        if (R_SUCCEEDED(svcWaitSynchronizationSingle(t->thr.handle, 0)))
+        {
+            threadClose(&t->thr);
+            __libnx_free(t);
+        }
+        else g_detached[kept++] = t;
+    }
+    g_detachedCount = kept;
+    if (g_detachedCount == g_detachedCapacity)
+    {
+        const size_t capacity = g_detachedCapacity ? g_detachedCapacity * 2 : 32;
+        struct __pthread_t** grown = realloc(g_detached, capacity * sizeof *grown);
+        if (!grown)
+        {
+            mutexUnlock(&g_detachedLock);
+            return ENOMEM;
+        }
+        g_detached = grown;
+        g_detachedCapacity = capacity;
+    }
+    g_detached[g_detachedCount++] = thread;
+    mutexUnlock(&g_detachedLock);
+    return 0;
+}

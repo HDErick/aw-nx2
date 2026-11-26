@@ -11,6 +11,9 @@
 
 #include <switch.h>
 
+#include <malloc.h>
+
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -20,6 +23,7 @@
 #include <string>
 #include <thread>
 
+extern "C" char _start[];
 extern "C" char __start__[];
 extern "C" char __end__[];
 
@@ -68,12 +72,15 @@ namespace
         }
     }
 
-    // What the program's address is as `addr2line -e aw.elf` wants it.
+    // What the program's address is as `addr2line -e aw.elf` wants it. crt0's
+    // _start is the program's first byte and moves with it; __start__ and
+    // __end__ are absolute in an NRO's link and do not, but they are still as
+    // far apart as the program is long.
     uintptr_t Program(uintptr_t address)
     {
-        const auto start = reinterpret_cast<uintptr_t>(__start__);
-        const auto end = reinterpret_cast<uintptr_t>(__end__);
-        return address >= start && address < end ? address - start : 0;
+        const auto start = reinterpret_cast<uintptr_t>(_start);
+        const auto size = reinterpret_cast<uintptr_t>(__end__) - reinterpret_cast<uintptr_t>(__start__);
+        return address >= start && address - start < size ? address - start : 0;
     }
 
     // Whether 16 bytes at `address` can be read without faulting again here.
@@ -168,6 +175,27 @@ void crash::Install()
         LOGI("watchdog armed for %u seconds", seconds);
         std::thread(Watchdog, seconds).detach();
     }
+    // MW2_HEARTBEAT=<ms>: a line that often, so a process that vanishes
+    // without a word can at least be timed against what it was doing.
+    if (const unsigned ms = unsigned(diag::Number("MW2_HEARTBEAT")))
+    {
+        std::thread([ms] {
+            for (unsigned beat = 1;; beat++)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+                u64 used = 0;
+                svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+                LOGI("heartbeat %u: %llu MB in use, last step %s", beat, (unsigned long long)(used >> 20),
+                     crash::LastStep());
+            }
+        }).detach();
+    }
+    // MW2_FAULT_TEST=1: a write to a null page, to see the report arrive.
+    if (diag::Flag("MW2_FAULT_TEST"))
+    {
+        LOGW("fault test: writing to address 0x10");
+        *reinterpret_cast<volatile uint32_t*>(uintptr_t(0x10)) = 1;
+    }
 }
 
 void crash::RegisterThread(const char* name)
@@ -188,6 +216,72 @@ void crash::DumpAllThreads(const char* reason)
 
 void crash::StartHangMonitor() {}
 void crash::StopHangMonitor() {}
+
+// How the process is leaving, written before it does: an exit nobody logged
+// otherwise looks, from the outside, exactly like a crash. The first caller
+// writes it; the frame-pointer chain is the caller's.
+extern "C" void aw_nx_report_exit(const char* how, int code)
+{
+    static std::atomic<bool> once{ false };
+    if (once.exchange(true)) return;
+    std::fflush(stderr);
+    g_report = std::fopen("sdmc:/aw-nx/exit.txt", "w");
+    Line("\n[E] ---- %s (%d) on thread \"%s\" ----\n", how, code, t_name ? t_name : "?");
+    Line("[E] last step: %s\n", crash::LastStep());
+    u64 total = 0, used = 0;
+    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    struct mallinfo heap = mallinfo();
+    Line("[E] process memory %llu of %llu MB; heap arena %zu MB, %zu MB of it free\n",
+         (unsigned long long)(used >> 20), (unsigned long long)(total >> 20), size_t(heap.arena) >> 20,
+         size_t(heap.fordblks) >> 20);
+    auto fp = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+    for (int depth = 0; depth < 40 && Readable(fp); depth++)
+    {
+        const auto* record = reinterpret_cast<const uintptr_t*>(fp);
+        if (!record[1]) break;
+        Frame(depth, record[1]);
+        if (record[0] <= fp) break;
+        fp = record[0];
+    }
+    std::fflush(stderr);
+    if (g_report) { std::fclose(g_report); g_report = nullptr; }
+}
+
+// libnx's own fatal path: a service it could not start, a heap it could not get.
+extern "C" [[noreturn]] void __real_diagAbortWithResult(Result);
+extern "C" [[noreturn]] void __wrap_diagAbortWithResult(Result rc)
+{
+    char how[64];
+    std::snprintf(how, sizeof how, "libnx aborted with result %08X", rc);
+    aw_nx_report_exit(how, int(rc));
+    __real_diagAbortWithResult(rc);
+}
+
+// The two ways out the kernel offers a program, for whatever calls them
+// directly rather than through exit() or abort().
+extern "C" Result __real_svcBreak(u32 reason, uintptr_t address, uintptr_t size);
+extern "C" Result __wrap_svcBreak(u32 reason, uintptr_t address, uintptr_t size)
+{
+    // Bit 31 marks a notification for a debugger; the program goes on after it.
+    if (!(reason & 0x80000000u))
+    {
+        uint32_t result = 0;
+        if (address && size >= sizeof result && Readable(address & ~uintptr_t(7)))
+            result = *reinterpret_cast<const uint32_t*>(address);
+        char how[80];
+        std::snprintf(how, sizeof how, "svcBreak (reason %X, result %08X)", reason, result);
+        aw_nx_report_exit(how, int(reason));
+    }
+    return __real_svcBreak(reason, address, size);
+}
+
+extern "C" [[noreturn]] void __real_svcExitProcess(void);
+extern "C" [[noreturn]] void __wrap_svcExitProcess(void)
+{
+    aw_nx_report_exit("svcExitProcess", 0);
+    __real_svcExitProcess();
+}
 
 extern "C" [[noreturn]] void MW2ReportBadIndirectCall(unsigned int guestAddress)
 {

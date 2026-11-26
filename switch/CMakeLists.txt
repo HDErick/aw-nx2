@@ -176,6 +176,9 @@ target_link_options(aw_nx PRIVATE -pthread
     # Every thread libnx makes goes through runtime/switch/platform_switch.cpp,
     # for a priority and a stack the runtime's threads can live with.
     "LINKER:--wrap=threadCreate"
+    "LINKER:--wrap=diagAbortWithResult"
+    "LINKER:--wrap=svcBreak"
+    "LINKER:--wrap=svcExitProcess"
     "LINKER:-Map=${CMAKE_BINARY_DIR}/${AW_NX_TITLE}.map")
 set_property(TARGET aw_nx APPEND PROPERTY LINK_DEPENDS "${AW_NX_PPC_LIBRARY}")
 

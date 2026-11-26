@@ -10,7 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-extern "C" char __start__[];   // the first byte of the program, from libnx's crt0
+extern "C" char _start[];   // the first byte of the program, from libnx's crt0
 
 namespace
 {
@@ -111,7 +111,7 @@ uint32_t platform::CoreCount(ThreadAffinityRole role)
 void platform::PrintBacktrace(const char* why)
 {
     std::fprintf(stderr, "[E] ---- %s ----\n", why ? why : "backtrace");
-    const uintptr_t program = reinterpret_cast<uintptr_t>(__start__);
+    const uintptr_t program = reinterpret_cast<uintptr_t>(_start);
     auto* frame = static_cast<uintptr_t*>(__builtin_frame_address(0));
     for (int depth = 0; frame && depth < 48; depth++)
     {
@@ -164,8 +164,8 @@ bool platform::StartThread(void (*body)(void*), void* argument, size_t stackByte
 {
     pthread_attr_t attributes;
     if (pthread_attr_init(&attributes) != 0) return false;
-    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
-    // libnx takes a stack in whole pages.
+    // libnx takes a stack in whole pages. Newlib passes on only the stack from
+    // the attributes, never the detach state; the thread is detached below.
     if (stackBytes) pthread_attr_setstacksize(&attributes, (stackBytes + 0xFFF) & ~size_t(0xFFF));
     auto* start = new ThreadStart{ body, argument };
     pthread_t thread{};
@@ -177,6 +177,7 @@ bool platform::StartThread(void (*body)(void*), void* argument, size_t stackByte
         LOGE("platform: a thread of %zu KB could not be started (%d)", stackBytes / 1024, made);
         return false;
     }
+    pthread_detach(thread);
     return true;
 }
 

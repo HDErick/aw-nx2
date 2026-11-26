@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <vector>
 
 namespace
@@ -110,15 +111,54 @@ bool online::EnterSteamNamespace(int&) { return true; }
 // Every way out -- main returning, exit(), _exit() -- comes here. libnx would
 // go back to hbloader, which carries on in this process with every other thread
 // still running the game; the whole process ends instead.
-extern "C" [[noreturn]] void __libnx_exit(int)
+extern "C" void aw_nx_report_exit(const char* how, int code);
+
+extern "C" [[noreturn]] void __libnx_exit(int code)
 {
+    aw_nx_report_exit("exit", code);
     std::fflush(nullptr);
     svcExitProcess();
     __builtin_unreachable();
 }
 
+// abort() and an exception nobody caught: newlib's abort raises a signal no
+// one handles and goes straight to _exit, which says nothing.
+extern "C" [[noreturn]] void abort(void) noexcept
+{
+    aw_nx_report_exit("abort()", 134);
+    std::fflush(nullptr);
+    svcExitProcess();
+    __builtin_unreachable();
+}
+
+namespace
+{
+    [[noreturn]] void Terminate()
+    {
+        const char* what = "std::terminate";
+#if defined(__cpp_exceptions)
+        static char text[256];
+        if (const std::exception_ptr pending = std::current_exception())
+        {
+            try { std::rethrow_exception(pending); }
+            catch (const std::exception& e)
+            {
+                std::snprintf(text, sizeof text, "uncaught exception: %s", e.what());
+                what = text;
+            }
+            catch (...) { what = "uncaught exception of an unknown type"; }
+        }
+#endif
+        aw_nx_report_exit(what, 134);
+        std::fflush(nullptr);
+        svcExitProcess();
+        __builtin_unreachable();
+    }
+}
+
 int main(int argc, char** argv)
 {
+    std::set_terminate(&Terminate);
     horizon::Initialise(argc, argv);
     chdir(kHome);
 

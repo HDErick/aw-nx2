@@ -740,9 +740,18 @@ bool install::Prepare(int, char**, Launch& launch, int& exitCode)
 
 bool install::LoadImageFile(const fs::path& path, std::vector<uint8_t>& image, std::vector<uint8_t>& xexHeader)
 {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) { LOGE("cannot open image %s", Utf8(path).c_str()); return false; }
-    std::vector<uint8_t> file(std::istreambuf_iterator<char>(in), {});
+    // In one read: through a stream iterator, a byte at a time, a 45 MB image
+    // takes seconds on a handheld's SD card.
+    const std::streamoff length = in.tellg();
+    std::vector<uint8_t> file(length > 0 ? size_t(length) : 0);
+    in.seekg(0);
+    if (!file.empty() && !in.read(reinterpret_cast<char*>(file.data()), std::streamsize(file.size())))
+    {
+        LOGE("cannot read image %s", Utf8(path).c_str());
+        return false;
+    }
     if (file.size() >= 4 && std::memcmp(file.data(), "XEX2", 4) == 0)
     {
         std::string error;
