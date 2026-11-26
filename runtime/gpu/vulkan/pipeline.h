@@ -107,7 +107,8 @@ namespace vk::pipeline
     // Whether pixel shaders take their float constants as a uniform block the
     // renderer binds at each draw's own (shader::PixelConstants::Uniform, and
     // set 2's third binding): by default where there are no subgroup pixel
-    // records and on any Adreno or Mali, and as MW2_PIXEL_UNIFORMS says.
+    // records and on any Adreno, Mali or NVIDIA, and as MW2_PIXEL_UNIFORMS
+    // says.
     bool     UniformPixelConstants();
     // Whether vertex shaders take vertex data in host byte order, as the
     // renderer then copies it (shader::VertexOrder::Host): everywhere but
@@ -122,14 +123,14 @@ namespace vk::pipeline
     // (shader::VertexArena::Texels, set 2's last two bindings, draw table
     // entries of bindings::kTableTexelWords): by default on an Adreno under
     // Turnip, whose 6xx loads a storage buffer a dword at a time and whose
-    // 7xx is faster with them too, and as MW2_VERTEX_TEXELS says where the
-    // device has such views.
+    // 7xx is faster with them too, and under NVK (the Switch), and as
+    // MW2_VERTEX_TEXELS says where the device has such views.
     bool     VertexTexels();
     // Whether pixel shaders read their draw's record and what they sample a
     // slot with as texels of the same views (shader::PixelArena::Texels; a
     // record then holds bindings::kRecordPixelTexels): by default on an
-    // Adreno under Turnip, and as MW2_PIXEL_TEXELS says where the device
-    // has such views.
+    // Adreno under Turnip and under NVK, and as MW2_PIXEL_TEXELS says where
+    // the device has such views.
     bool     PixelTexels();
     // Whether a sampler may be made with the mirror-once address mode
     // (VK_KHR_sampler_mirror_clamp_to_edge).

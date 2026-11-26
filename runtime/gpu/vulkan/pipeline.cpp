@@ -604,10 +604,16 @@ bool vk::pipeline::CreateDevice(void* physicalDevice, uint32_t family,
         // Turnip) MW2's S.S.D.D. went from 8.7 to 8.3 ms of GPU a frame
         // and its opening from 11.3 to 11.0. A Mali too, by Arm's compiler:
         // a third fewer load and store cycles in the median pixel shader of
-        // either game. MW2_PIXEL_UNIFORMS says otherwise, either way.
+        // either game. And an NVIDIA, which reads a uniform block as operands
+        // of its constant banks: the Switch (Tegra X1, NVK) in Advanced
+        // Warfare's first level went from 106 to 87 ms of GPU a frame, the
+        // scene from 71 to 57 and the frame's own passes from 14 to 11.
+        // MW2_PIXEL_UNIFORMS says otherwise, either way.
+        constexpr uint32_t kNvidia = 0x10DE;
         g.uniformPixelConstants = env::Text("MW2_PIXEL_UNIFORMS")
             ? env::Flag("MW2_PIXEL_UNIFORMS")
-            : !g.subgroupPixelRecords || properties.vendorID == kQualcomm || properties.vendorID == kArm;
+            : !g.subgroupPixelRecords || properties.vendorID == kQualcomm || properties.vendorID == kArm ||
+              properties.vendorID == kNvidia;
         if (g.uniformPixelConstants)
             LOGI("vulkan: a pixel shader's float constants are a uniform block, bound when a draw's differ");
         if (!g.subgroupPixelRecords)
@@ -624,7 +630,11 @@ bool vk::pipeline::CreateDevice(void* physicalDevice, uint32_t family,
         // load of several and is faster with the texels all the same: the
         // opening of S.S.D.D. 9.1 ms of GPU a frame without, 7.9 with these
         // and 7.4 with the pixel shaders' too; Team Player's heavy views
-        // 13.2, 11.2 and 10.3. So every Adreno under Turnip has both.
+        // 13.2, 11.2 and 10.3. So every Adreno under Turnip has both. So
+        // does NVK: the Switch (Tegra X1) in Advanced Warfare's first level,
+        // its pixel constants a uniform block already, went from 87 to 44 ms
+        // of GPU a frame with both, the scene from 57 to 25 and the sun's
+        // shadow from 9 to 4 -- 12 frames a second to 23.
         // Nothing else has been measured -- not Qualcomm's own driver for
         // the same chips -- so the rest keep the storage buffer unless
         // MW2_VERTEX_TEXELS=1 says otherwise. A view has to reach a slot's
@@ -643,15 +653,16 @@ bool vk::pipeline::CreateDevice(void* physicalDevice, uint32_t family,
                 vkGetPhysicalDeviceFormatProperties(physical, format, &texels);
                 can = can && (texels.bufferFeatures & VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT);
             }
-            const bool turnip = driver.driverID == VK_DRIVER_ID_MESA_TURNIP;
-            g.vertexTexels = can && (env::Text("MW2_VERTEX_TEXELS") ? env::Flag("MW2_VERTEX_TEXELS") : turnip);
+            const bool measured = driver.driverID == VK_DRIVER_ID_MESA_TURNIP ||
+                                  driver.driverID == VK_DRIVER_ID_MESA_NVK;
+            g.vertexTexels = can && (env::Text("MW2_VERTEX_TEXELS") ? env::Flag("MW2_VERTEX_TEXELS") : measured);
             if (g.vertexTexels)
                 LOGI("vulkan: vertex shaders read the arena as texels: a vec4, a draw table entry, vertex data");
             // The pixel shaders' side of it (shader::PixelArena): a lit
             // surface's read 26 to 44 dwords of the storage buffer a pixel
             // on a 6xx, three for each texture it samples and four for the
             // alpha test, and asked each texture its size.
-            g.pixelTexels = can && (env::Text("MW2_PIXEL_TEXELS") ? env::Flag("MW2_PIXEL_TEXELS") : turnip);
+            g.pixelTexels = can && (env::Text("MW2_PIXEL_TEXELS") ? env::Flag("MW2_PIXEL_TEXELS") : measured);
             if (g.pixelTexels)
                 LOGI("vulkan: pixel shaders read the arena as texels: the alpha test, and a texel of the record"
                      " for each texture");
@@ -1235,6 +1246,8 @@ namespace
             return false;
         }
         std::filesystem::rename(partial, path, ec);
+        // Horizon's file system will not rename over a file that is there.
+        if (ec && std::filesystem::remove(path, ec)) std::filesystem::rename(partial, path, ec);
         if (ec) LOGW("pipeline: %s could not be put in place (%s)", path.c_str(), ec.message().c_str());
         return !ec;
     }
