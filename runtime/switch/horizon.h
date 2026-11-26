@@ -31,6 +31,10 @@ namespace horizon
     // elsewhere read CLOCK_THREAD_CPUTIME_ID (newlib has no such clock).
     uint64_t ThreadCpuNanoseconds();
 
+    // Has the system end this application and start it again, when it is
+    // installed as a title of its own; otherwise it returns.
+    void RestartProgram();
+
     namespace input
     {
         // XINPUT_GAMEPAD's fields, as kernel/input.cpp hands them to the title.

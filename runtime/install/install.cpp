@@ -27,6 +27,9 @@
 #if defined(AW_TITLE_TU17)
 #include "../kernel/kernel.h"
 #endif
+#if defined(MW2_SWITCH)
+#include "../switch/horizon.h"
+#endif
 #ifdef MW2_ANDROID
 #include "../android/android.h"
 #include "../../launcher/disc.h"
@@ -133,6 +136,11 @@ namespace
     }
 
     constexpr const char* kLaunchDataVariable = "MW2_LAUNCH_DATA";
+#if defined(MW2_SWITCH)
+    // A program cannot hand its successor an environment here: the launch data
+    // waits in the home folder, and the next start takes it and removes it.
+    constexpr const char* kLaunchDataFile = "launchdata.bin";
+#endif
     bool g_playerStart = false;
     std::string g_nextTitle;
 
@@ -738,6 +746,81 @@ bool install::Prepare(int, char**, Launch& launch, int& exitCode)
     return false;
 }
 
+#if defined(MW2_SWITCH)
+namespace
+{
+    // Decrypting and decompressing the executable keeps a handheld's cores busy
+    // for about nine seconds at every start, so the image it makes is kept in
+    // cache/ and used again while the executable's header -- which carries the
+    // image's digest -- and size stay the same.
+    struct ImageCacheHeader
+    {
+        char magic[8];
+        uint64_t key;
+        uint64_t fileSize;
+        uint64_t headerSize;
+        uint64_t imageSize;
+    };
+    constexpr char kImageCacheMagic[8] = { 'A', 'W', 'N', 'X', 'I', 'M', 'G', '1' };
+
+    uint64_t ImageCacheKey(const std::vector<uint8_t>& head, uint64_t fileSize)
+    {
+        uint64_t h = 1469598103934665603ull ^ fileSize;
+        for (uint8_t b : head) h = (h ^ b) * 1099511628211ull;
+        return h;
+    }
+
+    fs::path ImageCachePath(const fs::path& xex)
+    {
+        return fs::path("cache") / (xex.stem().string() + ".img");
+    }
+
+    bool ReadImageCache(const fs::path& xex, uint64_t key, uint64_t fileSize,
+                        std::vector<uint8_t>& image, std::vector<uint8_t>& xexHeader)
+    {
+        std::ifstream in(ImageCachePath(xex), std::ios::binary);
+        ImageCacheHeader h{};
+        if (!in || !in.read(reinterpret_cast<char*>(&h), sizeof(h))) return false;
+        if (std::memcmp(h.magic, kImageCacheMagic, sizeof(h.magic)) != 0 || h.key != key ||
+            h.fileSize != fileSize || h.imageSize == 0 || h.imageSize > (256ull << 20) || h.headerSize > (16ull << 20))
+            return false;
+        std::vector<uint8_t> header(size_t(h.headerSize)), body(size_t(h.imageSize));
+        if (!in.read(reinterpret_cast<char*>(header.data()), std::streamsize(header.size())) ||
+            !in.read(reinterpret_cast<char*>(body.data()), std::streamsize(body.size())))
+            return false;
+        xexHeader = std::move(header);
+        image = std::move(body);
+        return true;
+    }
+
+    void WriteImageCache(const fs::path& xex, uint64_t key, uint64_t fileSize,
+                         const std::vector<uint8_t>& image, const std::vector<uint8_t>& xexHeader)
+    {
+        std::error_code ec;
+        const fs::path to = ImageCachePath(xex);
+        fs::create_directories(to.parent_path(), ec);
+        const fs::path partial = fs::path(to) += ".part";
+        {
+            std::ofstream out(partial, std::ios::binary | std::ios::trunc);
+            ImageCacheHeader h{};
+            std::memcpy(h.magic, kImageCacheMagic, sizeof(h.magic));
+            h.key = key;
+            h.fileSize = fileSize;
+            h.headerSize = xexHeader.size();
+            h.imageSize = image.size();
+            out.write(reinterpret_cast<const char*>(&h), sizeof(h));
+            out.write(reinterpret_cast<const char*>(xexHeader.data()), std::streamsize(xexHeader.size()));
+            out.write(reinterpret_cast<const char*>(image.data()), std::streamsize(image.size()));
+            if (!out) { out.close(); fs::remove(partial, ec); return; }
+        }
+        fs::remove(to, ec);
+        fs::rename(partial, to, ec);
+        if (ec) LOGW("image cache: cannot keep %s: %s", Utf8(to).c_str(), ec.message().c_str());
+        else LOGI("image cache: kept the decoded image in %s", Utf8(to).c_str());
+    }
+}
+#endif
+
 bool install::LoadImageFile(const fs::path& path, std::vector<uint8_t>& image, std::vector<uint8_t>& xexHeader)
 {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -745,6 +828,24 @@ bool install::LoadImageFile(const fs::path& path, std::vector<uint8_t>& image, s
     // In one read: through a stream iterator, a byte at a time, a 45 MB image
     // takes seconds on a handheld's SD card.
     const std::streamoff length = in.tellg();
+#if defined(MW2_SWITCH)
+    uint64_t cacheKey = 0;
+    {
+        std::vector<uint8_t> head(size_t(std::min<std::streamoff>(std::max<std::streamoff>(length, 0), 64 << 10)));
+        in.seekg(0);
+        if (!head.empty() && in.read(reinterpret_cast<char*>(head.data()), std::streamsize(head.size())) &&
+            std::memcmp(head.data(), "XEX2", 4) == 0)
+        {
+            cacheKey = ImageCacheKey(head, uint64_t(length));
+            if (ReadImageCache(path, cacheKey, uint64_t(length), image, xexHeader))
+            {
+                LOGI("image cache: the decoded image from %s", Utf8(ImageCachePath(path)).c_str());
+                return true;
+            }
+        }
+        in.clear();
+    }
+#endif
     std::vector<uint8_t> file(length > 0 ? size_t(length) : 0);
     in.seekg(0);
     if (!file.empty() && !in.read(reinterpret_cast<char*>(file.data()), std::streamsize(file.size())))
@@ -773,6 +874,9 @@ bool install::LoadImageFile(const fs::path& path, std::vector<uint8_t>& image, s
             LOGE("%s: %s", Utf8(path).c_str(), error.c_str());
             return false;
         }
+#if defined(MW2_SWITCH)
+        if (cacheKey) WriteImageCache(path, cacheKey, uint64_t(length), image, xexHeader);
+#endif
         return true;
     }
     xexHeader.clear();
@@ -896,6 +1000,19 @@ std::vector<uint8_t>& install::LaunchData()
 {
     static std::vector<uint8_t> data = [] {
         std::vector<uint8_t> bytes;
+#if defined(MW2_SWITCH)
+        {
+            std::ifstream in(kLaunchDataFile, std::ios::binary);
+            if (in) bytes.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        if (!bytes.empty() || fs::exists(kLaunchDataFile))
+        {
+            std::error_code ec;
+            fs::remove(kLaunchDataFile, ec);
+            LOGI("launch data: %zu bytes from the last run", bytes.size());
+            return bytes;
+        }
+#endif
         const char* hex = std::getenv(kLaunchDataVariable);
         for (; hex && hex[0] && hex[1]; hex += 2)
         {
@@ -955,6 +1072,27 @@ namespace
 void install::StartNextTitle()
 {
     if (g_nextTitle.empty()) return;
+#if defined(MW2_SWITCH)
+    // One program carries the campaign. A title that asks for itself again
+    // does so to say something at its next start -- Com_Error's "e<message>"
+    // -- so the data is kept for that start, and an installed title is
+    // restarted; from the homebrew menu the player starts it again.
+    if (g_nextTitle != kXex)
+    {
+        LOGE("the title asked for %s, which this build does not carry", g_nextTitle.c_str());
+        return;
+    }
+    {
+        const std::vector<uint8_t>& bytes = LaunchData();
+        std::ofstream out(kLaunchDataFile, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+        if (!out) LOGW("launch data: cannot write %s", kLaunchDataFile);
+    }
+    LOGI("the title asked for %s again: restarting, with %zu bytes of launch data in %s",
+         g_nextTitle.c_str(), LaunchData().size(), kLaunchDataFile);
+    horizon::RestartProgram();
+    return;
+#endif
     const char* program = ProgramFor(g_nextTitle);
     if (!program) { LOGE("the title asked for %s, which is not one of its executables", g_nextTitle.c_str()); return; }
 #ifdef MW2_ANDROID
