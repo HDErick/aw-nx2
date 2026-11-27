@@ -16,6 +16,12 @@ namespace shader
 {
     enum class Type { Vertex, Pixel };
 
+    // A pixel shader's alpha test is on only where this boolean specialisation
+    // constant is: true unless the pipeline specialises it false, for draws
+    // with the test off. Folded away then, it leaves the program no discard,
+    // and the GPU free to test depth before running it.
+    constexpr uint32_t kAlphaTestSpecId = 0;
+
     // What a program loads from the frame arena each time it runs, counted
     // as the loads are emitted (MW2_SHADER_STATS): the draw table's entry,
     // words of the draw's record, words of the vertex constant table, float
@@ -85,6 +91,15 @@ namespace shader
         // pixels there are even where nothing it computes is kept.
         bool kills = false;
         bool writesMemory = false;          // uses the memory export path
+
+        // Whether nothing but the alpha test can discard a pixel of this
+        // program, which is then worth a form of it compiled with the test
+        // specialised away (kAlphaTestSpecId): a shader that may discard has
+        // its depth tested after it runs wherever the draw writes depth.
+        bool OnlyAlphaTestDiscards() const
+        {
+            return (colourMask & 1) && !kills && !writesDepth && !writesMemory;
+        }
         uint32_t instructionCount = 0;
         // Exports the hardware has no output for, dropped rather than failed.
         uint32_t droppedExports = 0;

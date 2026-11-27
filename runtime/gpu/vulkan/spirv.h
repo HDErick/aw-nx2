@@ -27,7 +27,8 @@ namespace spirv
         TypeSampledImage = 27, TypeArray = 28, TypeRuntimeArray = 29,
         TypeStruct = 30, TypePointer = 32, TypeFunction = 33,
         ConstantTrue = 41, ConstantFalse = 42, Constant = 43,
-        ConstantComposite = 44, ConstantNull = 46, Function = 54, FunctionEnd = 56,
+        ConstantComposite = 44, ConstantNull = 46, SpecConstantTrue = 48,
+        Function = 54, FunctionEnd = 56,
         FunctionCall = 57, Variable = 59, Load = 61, Store = 62,
         AccessChain = 65, Decorate = 71, MemberDecorate = 72,
         VectorShuffle = 79, CompositeConstruct = 80, CompositeExtract = 81,
@@ -76,7 +77,7 @@ namespace spirv
 
     enum class Decoration : uint32_t
     {
-        Invariant = 0, Block = 2, BufferBlock = 3, ArrayStride = 6, BuiltIn = 11, Flat = 14,
+        Invariant = 0, SpecId = 1, Block = 2, BufferBlock = 3, ArrayStride = 6, BuiltIn = 11, Flat = 14,
         NonWritable = 24, Location = 30, Binding = 33, DescriptorSet = 34,
         Offset = 35, NoContraction = 42, NonUniform = 5300,
     };

@@ -86,17 +86,19 @@ namespace
     };
     AlwaysSignalled g_always;
 
-    // The objects a wait names, resolved and kept alive for its length.
+    // The objects a wait names, resolved and kept alive for its length. Fixed
+    // arrays: a vector's allocations here went through newlib's one heap lock.
     struct WaitList
     {
-        std::vector<std::shared_ptr<Object>> keep;
-        std::vector<Dispatcher*> objects;
+        std::shared_ptr<Object> keep[64];
+        Dispatcher* objects[64];
+        uint32_t count = 0;
         bool Add(std::shared_ptr<Object> object)
         {
-            if (!object) return false;
+            if (!object || count == 64) return false;
             auto* dispatcher = dynamic_cast<Dispatcher*>(object.get());
-            objects.push_back(dispatcher ? dispatcher : &g_always);
-            keep.push_back(std::move(object));
+            objects[count] = dispatcher ? dispatcher : &g_always;
+            keep[count++] = std::move(object);
             return true;
         }
     };
@@ -115,13 +117,14 @@ PPC_FUNC(__imp__NtCreateEvent)
     const uint32_t handle = InsertHandle(event, crash::CurrentThreadName(), uint32_t(ctx.lr));
     if (auto* out = GuestPtr<be32>(ctx.r3.u32)) *out = handle;
     LOGK("sync: NtCreateEvent handle %08X, manual=%d, init=%d (called from %08X by '%s')",
-         handle, event->manualReset, event->signalled, uint32_t(ctx.lr), crash::CurrentThreadName());
+         handle, event->manualReset, event->signalled.load(), uint32_t(ctx.lr), crash::CurrentThreadName());
     ctx.r3.u64 = X_STATUS_SUCCESS;
 }
 
 PPC_FUNC(__imp__NtSetEvent)
 {
-    auto event = LookupHandleAs<Event>(ctx.r3.u32);
+    std::shared_ptr<Object> hold;
+    auto* event = LookupHandleFastAs<Event>(ctx.r3.u32, hold);
     if (!event) { ctx.r3.u64 = X_STATUS_INVALID_HANDLE; return; }
     const bool was = event->Set(crash::CurrentThreadName(), uint32_t(ctx.lr));
     if (auto* previous = GuestPtr<be32>(ctx.r4.u32)) *previous = was ? 1u : 0u;
@@ -130,7 +133,8 @@ PPC_FUNC(__imp__NtSetEvent)
 
 PPC_FUNC(__imp__NtClearEvent)
 {
-    auto event = LookupHandleAs<Event>(ctx.r3.u32);
+    std::shared_ptr<Object> hold;
+    auto* event = LookupHandleFastAs<Event>(ctx.r3.u32, hold);
     if (!event) { ctx.r3.u64 = X_STATUS_INVALID_HANDLE; return; }
     event->Reset(crash::CurrentThreadName(), uint32_t(ctx.lr));
     ctx.r3.u64 = X_STATUS_SUCCESS;
@@ -202,13 +206,16 @@ PPC_FUNC(__imp__NtWaitForSingleObjectEx)
     // nothing ever filled. Only the thread itself queues its APCs, so none can
     // arrive once it is asleep.
     if (ctx.r5.u32 && kernel::DeliverUserApcs(ctx)) { ctx.r3.u64 = X_STATUS_USER_APC; return; }
-    WaitList list;
-    if (!list.Add(LookupHandle(ctx.r3.u32))) { ctx.r3.u64 = X_STATUS_INVALID_HANDLE; return; }
+    std::shared_ptr<Object> hold;
+    Object* object = LookupHandleFast(ctx.r3.u32, hold);
+    if (!object) { ctx.r3.u64 = X_STATUS_INVALID_HANDLE; return; }
+    auto* dispatcher = dynamic_cast<Dispatcher*>(object);
+    Dispatcher* const objects[1] = { dispatcher ? dispatcher : &g_always };
     int64_t storage;
     const int64_t* timeout = ReadTimeout(ctx.r6.u32, storage);
     Blocked blocked(ctx.r3.u32, uint32_t(ctx.lr), ctx.r1.u32, timeout != nullptr);
     if (pacing::On()) { pacing::Note(pacing::kKernelWait, uint32_t(ctx.lr)); pacing::NoteCallers(ctx.r1.u32); }
-    ctx.r3.u64 = Wait(list.objects.data(), 1, false, timeout);
+    ctx.r3.u64 = Wait(objects, 1, false, timeout);
     if (pacing::On()) pacing::Note(pacing::kKernelWaitEnd);
 }
 
@@ -239,9 +246,10 @@ void kernel::ReportWaits()
             if (auto* ev = dynamic_cast<Event*>(obj.get()))
             {
                 LOGW("sync:   -> handle %08X is Event [manual=%d, sig=%d, sets=%u, resets=%u, created by '%s' @ %08X, last set by '%s' @ %08X]",
-                     handle, ev->manualReset, ev->signalled, ev->setCounter, ev->resetCounter,
+                     handle, ev->manualReset, ev->signalled.load(), ev->setCounter.load(), ev->resetCounter.load(),
                      ev->creatorThread ? ev->creatorThread : "?", ev->creatorLr,
-                     ev->lastSignalerThread ? ev->lastSignalerThread : "none", ev->lastSignalerLr);
+                     ev->lastSignalerThread.load() ? ev->lastSignalerThread.load() : "none",
+                     ev->lastSignalerLr.load());
             }
             else
             {
@@ -271,7 +279,7 @@ PPC_FUNC(__imp__NtWaitForMultipleObjectsEx)
     const int64_t* timeout = ReadTimeout(ctx.r8.u32, storage);
     Blocked blocked(handles[0], uint32_t(ctx.lr), ctx.r1.u32, timeout != nullptr);
     if (pacing::On()) { pacing::Note(pacing::kKernelWait, uint32_t(ctx.lr)); pacing::NoteCallers(ctx.r1.u32); }
-    ctx.r3.u64 = Wait(list.objects.data(), count, ctx.r5.u32 == 0, timeout);
+    ctx.r3.u64 = Wait(list.objects, count, ctx.r5.u32 == 0, timeout);
     if (pacing::On()) pacing::Note(pacing::kKernelWaitEnd);
 }
 
@@ -298,7 +306,7 @@ PPC_FUNC(__imp__KeWaitForSingleObject)
     const int64_t* timeout = ReadTimeout(ctx.r7.u32, storage);
     Blocked blocked(ctx.r3.u32, uint32_t(ctx.lr), ctx.r1.u32, timeout != nullptr);
     if (pacing::On()) { pacing::Note(pacing::kKernelWait, uint32_t(ctx.lr)); pacing::NoteCallers(ctx.r1.u32); }
-    ctx.r3.u64 = Wait(list.objects.data(), 1, false, timeout);
+    ctx.r3.u64 = Wait(list.objects, 1, false, timeout);
     if (pacing::On()) pacing::Note(pacing::kKernelWaitEnd);
 }
 
@@ -320,7 +328,7 @@ PPC_FUNC(__imp__KeWaitForMultipleObjects)
     const int64_t* timeout = ReadTimeout(ctx.r9.u32, storage);
     Blocked blocked(objects[0], uint32_t(ctx.lr), ctx.r1.u32, timeout != nullptr);
     if (pacing::On()) { pacing::Note(pacing::kKernelWait, uint32_t(ctx.lr)); pacing::NoteCallers(ctx.r1.u32); }
-    ctx.r3.u64 = Wait(list.objects.data(), count, ctx.r5.u32 == 0, timeout);
+    ctx.r3.u64 = Wait(list.objects, count, ctx.r5.u32 == 0, timeout);
     if (pacing::On()) pacing::Note(pacing::kKernelWaitEnd);
 }
 

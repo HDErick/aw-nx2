@@ -79,6 +79,7 @@ namespace
         watchpoint::Suspend();
         gpu::watch::WillWrite(destination, size);
         std::memmove(guest::Base() + destination, guest::Base() + source, size);
+        gpu::watch::Wrote(destination, size);
         watchpoint::Resume();
         if constexpr (diag::kOn)
         {

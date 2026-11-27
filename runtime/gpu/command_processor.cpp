@@ -1064,6 +1064,7 @@ void gpu::detail::WritePhysical(uint32_t physicalAddress, uint32_t value)
             LOGK("watch: command processor writes %08X = %08X (physical %08X, was %08X)",
              va, value, physicalAddress, uint32_t(*GuestPtr<be32>(va)));
     *GuestPtr<be32>(va) = value;
+    gpu::watch::Wrote(va, 4);
 }
 
 bool gpu::DisplayColourTable(uint32_t out[256])

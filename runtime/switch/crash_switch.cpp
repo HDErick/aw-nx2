@@ -46,6 +46,10 @@ namespace vk { uint64_t PresentedFrames(); }
 
 namespace
 {
+    // Set once the game is shutting down: its frames stop on purpose then, and
+    // the heartbeat's stall report would only hold up the shutdown's writes.
+    std::atomic<bool> g_ending{ false };
+
     // What malloc can still give: its free chunks, and the heap it has not
     // taken from sbrk yet.
     size_t HeapFree()
@@ -455,7 +459,8 @@ void crash::Install()
                              heapFree >> 20, crash::LastStep());
                 // Frames that stop for three beats, once they have begun: what
                 // every guest thread waits on and where the GPU's ring is.
-                stalled = (presented == lastPresented && presented) ? stalled + 1 : 0;
+                stalled = (presented == lastPresented && presented &&
+                           !g_ending.load(std::memory_order_relaxed)) ? stalled + 1 : 0;
                 if (stalled >= 3 && stalled % 5 == 3)
                 {
                     const auto batch = gpu::detail::CurrentBatchStatus();
@@ -530,7 +535,7 @@ void crash::DumpAllThreads(const char* reason)
 }
 
 void crash::StartHangMonitor() {}
-void crash::StopHangMonitor() {}
+void crash::StopHangMonitor() { g_ending.store(true, std::memory_order_relaxed); }
 
 // How the process is leaving, written before it does: an exit nobody logged
 // otherwise looks, from the outside, exactly like a crash. The first caller

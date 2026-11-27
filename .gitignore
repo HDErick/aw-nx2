@@ -176,6 +176,7 @@ private/
 # Generated recompiled code and shader packs (built locally from your own discs)
 generated/
 ppc/
+!switch/ppc/
 *.spvpack
 
 # Build outputs

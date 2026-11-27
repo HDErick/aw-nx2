@@ -333,6 +333,7 @@ namespace vk::renderer::detail
         stages[1] = stages[0];
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
         stages[1].module = pixel.module;
+        if (key.noAlphaTest) stages[1].pSpecializationInfo = vk::shaders::NoAlphaTest();
 
         const PipelineState state(key);
         VkGraphicsPipelineCreateInfo info{ VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
@@ -1078,30 +1079,37 @@ namespace vk::renderer::detail
             shaders.reserve(g.shaders.size());
             for (const auto& [hash, shader] : g.shaders) shaders.emplace_back(hash, &shader);
         }
+        // Put together first and written at once: through stdio's small buffer
+        // its couple of megabytes were thousands of writes, which on the
+        // Switch's SD card took eight seconds -- under the textures streamed
+        // from the same card, every time something new had been recorded.
+        const auto began = std::chrono::steady_clock::now();
+        std::vector<uint8_t> blob;
+        auto put = [&blob](const void* data, size_t size) {
+            const auto* bytes = static_cast<const uint8_t*>(data);
+            blob.insert(blob.end(), bytes, bytes + size);
+        };
+        size_t total = 4 * sizeof(uint32_t) + recorded.size() * sizeof(Recorded);
+        for (const auto& [hash, shader] : shaders)
+            total += sizeof hash + 2 * sizeof(uint32_t) + shader->code.size() * sizeof(uint32_t);
+        blob.reserve(total);
+        const uint32_t header[4] = { kCacheMagic, kCacheVersion,
+                                     uint32_t(shaders.size()), uint32_t(recorded.size()) };
+        put(header, sizeof header);
+        for (const auto& [hash, shader] : shaders)
+        {
+            const std::vector<uint32_t>& code = shader->code;
+            const uint32_t entry[2] = { uint32_t(shader->type == shader::Type::Pixel), uint32_t(code.size()) };
+            put(&hash, sizeof hash);
+            put(entry, sizeof entry);
+            put(code.data(), code.size() * sizeof(uint32_t));
+        }
+        put(recorded.data(), recorded.size() * sizeof(Recorded));
+
         const std::string tmpPath = std::string(path) + ".tmp";
         std::FILE* file = std::fopen(tmpPath.c_str(), "wb");
         if (!file) return;
-
-        bool writeOk = true;
-        const uint32_t header[4] = { kCacheMagic, kCacheVersion,
-                                     uint32_t(shaders.size()), uint32_t(recorded.size()) };
-        if (std::fwrite(header, sizeof header, 1, file) != 1) writeOk = false;
-        for (const auto& [hash, shader] : shaders)
-        {
-            if (!writeOk) break;
-            const std::vector<uint32_t>& code = shader->code;
-            const uint32_t entry[2] = { uint32_t(shader->type == shader::Type::Pixel), uint32_t(code.size()) };
-            if (std::fwrite(&hash, sizeof hash, 1, file) != 1 ||
-                std::fwrite(entry, sizeof entry, 1, file) != 1 ||
-                (code.size() && std::fwrite(code.data(), 4, code.size(), file) != code.size()))
-            {
-                writeOk = false;
-                break;
-            }
-        }
-        if (writeOk && std::fwrite(recorded.data(), sizeof(Recorded), recorded.size(), file) != recorded.size())
-            writeOk = false;
-
+        bool writeOk = std::fwrite(blob.data(), 1, blob.size(), file) == blob.size();
         if (std::fclose(file) != 0) writeOk = false;
 
         if (writeOk)
@@ -1110,8 +1118,10 @@ namespace vk::renderer::detail
             if (std::rename(tmpPath.c_str(), path) == 0 ||
                 (std::remove(path) == 0 && std::rename(tmpPath.c_str(), path) == 0))
             {
-                LOGI("renderer: wrote %zu shaders and %zu pipelines to %s",
-                     shaders.size(), recorded.size(), path);
+                LOGI("renderer: wrote %zu shaders and %zu pipelines to %s (%zu KB) in %lld ms",
+                     shaders.size(), recorded.size(), path, blob.size() / 1024,
+                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now() - began).count());
             }
             else
             {
@@ -1134,6 +1144,8 @@ namespace vk::renderer::detail
         if (!path) return;
         std::FILE* file = std::fopen(path, "rb");
         if (!file) return;
+        // Read in large pieces: it is thousands of small reads otherwise.
+        std::setvbuf(file, nullptr, _IOFBF, 1 << 20);
 
         std::fseek(file, 0, SEEK_END);
         const long fileSize = std::ftell(file);

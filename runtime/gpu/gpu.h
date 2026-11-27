@@ -39,6 +39,10 @@ namespace gpu
     // was a third of a core of its render thread whenever the command
     // processor was the slower of the two (AYN Thor, Survival).
     void AwaitArenaProgress(uint32_t block, uint32_t position, uint32_t sequence);
+    // D3D9's poll between the checks of its waits on the GPU, asleep:
+    // returns once the sequence at the block's +0 differs from `seen`, or
+    // after `longestUs` for the waits on some other word.
+    void AwaitProgressChange(uint32_t block, uint32_t seen, uint32_t longestUs);
 #if defined(MW2_ANDROID) && !defined(MW3_TITLE)
     void ForceArenaProgress(uint32_t sequence, uint32_t position);
 #endif

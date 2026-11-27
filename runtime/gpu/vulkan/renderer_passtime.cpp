@@ -14,6 +14,7 @@
 #include <cstdarg>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -31,6 +32,7 @@ namespace vk::renderer::detail
         {
             std::string name;
             uint64_t ticks = 0, instances = 0, draws = 0;
+            uint64_t lateZ = 0, lateForAlphaTestOff = 0;
         };
 
         struct Times
@@ -56,6 +58,10 @@ namespace vk::renderer::detail
             // each over the frames since the one before.
             unsigned every = 0;
             std::chrono::steady_clock::time_point printed;
+            // MW2_TIME_PASSES_ORDER=1: each instance on a target apart, by
+            // its place among the frame's on that target ("1040x600 #2").
+            bool order = false;
+            std::map<std::string, uint32_t> opened;
         } t;
 
         uint16_t LabelFor(const std::string& name)
@@ -117,9 +123,10 @@ namespace vk::renderer::detail
             LOGI("renderer: the GPU's passes over %llu frames (%llu submissions): %.2f ms a frame",
                  (unsigned long long)frames, (unsigned long long)t.submissions, ms(all) / double(frames));
             for (const Label* label : order)
-                LOGI("renderer:   %6.2f ms a frame %5.1f%%  %6.1f passes %7.1f draws  %s",
+                LOGI("renderer:   %6.2f ms a frame %5.1f%%  %6.1f passes %7.1f draws %6.1f late-Z %6.1f only-alpha-off  %s",
                      ms(label->ticks) / double(frames), 100.0 * double(label->ticks) / double(std::max<uint64_t>(all, 1)),
                      double(label->instances) / double(frames), double(label->draws) / double(frames),
+                     double(label->lateZ) / double(frames), double(label->lateForAlphaTestOff) / double(frames),
                      label->name.c_str());
         }
     }
@@ -146,6 +153,7 @@ namespace vk::renderer::detail
         t.table.push_back(Label{ "between passes: copies, resolves, clears, uploads" });
         t.from = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
         t.every = unsigned(diag::Number("MW2_TIME_PASSES_EVERY"));
+        t.order = diag::Number("MW2_TIME_PASSES_ORDER") != 0;
         t.on = true;
         LOGI("renderer: timing the GPU's passes from %llu s into the run (MW2_TIME_PASSES)",
              (unsigned long long)seconds);
@@ -164,13 +172,14 @@ namespace vk::renderer::detail
         else if (t.counting && t.every && std::chrono::steady_clock::now() - t.printed >= std::chrono::seconds(t.every))
         {
             PrintPassTimes();
-            for (Label& label : t.table) label.ticks = label.instances = label.draws = 0;
+            for (Label& label : t.table) label.ticks = label.instances = label.draws = label.lateZ = label.lateForAlphaTestOff = 0;
             t.framesAtStart = g.frames;
             t.submissions = 0;
             t.printed = std::chrono::steady_clock::now();
         }
         t.slot = slot;
         t.open = kBetween;
+        t.opened.clear();
         const VkQueryPool pool = t.pool;
         Record([=](VkCommandBuffer command) { vkCmdResetQueryPool(command, pool, slot * kMarks, kMarks); });
         Mark(kBetween);
@@ -183,6 +192,12 @@ namespace vk::renderer::detail
         char name[96];
         std::snprintf(name, sizeof name, "%ux%u %ux %s", colour.width * colour.scale, colour.height * colour.scale,
                       samples, gpu::ColorTargetFormatName(colour.guestFormat) ?: "?");
+        if (t.order)
+        {
+            const uint32_t place = ++t.opened[name];
+            const size_t length = std::strlen(name);
+            std::snprintf(name + length, sizeof name - length, " #%u", place);
+        }
         t.open = LabelFor(name);
     }
 
@@ -196,6 +211,16 @@ namespace vk::renderer::detail
     void PassTimesBetween()
     {
         if (t.on) Mark(kBetween);
+    }
+
+    // Counted when the draw is recorded, which is before its frame's times
+    // come back; near enough for a table over many frames.
+    void PassTimesNoteDraw(bool lateZ, bool lateForAlphaTestOff)
+    {
+        if (!t.on || !t.counting || t.open == kBetween) return;
+        Label& label = t.table[t.open];
+        label.lateZ += lateZ;
+        label.lateForAlphaTestOff += lateForAlphaTestOff;
     }
 
     void PassTimesMark(const char* format, ...)

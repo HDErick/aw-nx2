@@ -2,13 +2,104 @@
 // rendering instances they are drawn in, and clearing them.
 #include "renderer_state.h"
 #include "../../log.h"
+#include "../../report.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #ifdef MW2_HAVE_VULKAN
 
+// NVK's diagnostic switch and the depth tests' direction (nvk_cmd_buffer.h),
+// where NVK is linked in.
+extern "C" __attribute__((weak)) volatile int nvk_zcull_suspended;
+extern "C" __attribute__((weak)) volatile int nvk_zcull_greater;
+
 namespace vk::renderer::detail
 {
+    // Whether depth targets are cleared by a rendering instance of their own,
+    // whose load op clears, rather than by a transfer. They are then never a
+    // transfer's destination, and that is what lets NVK keep a ZCULL plane for
+    // them: coarse depth that rejects hidden pixels before they are shaded. It
+    // gives none to an image a transfer could write behind its back.
+    // MW2_ZCULL=0 clears them with transfers as before.
+    //
+    // The titles test GEQUAL against depth cleared to zero, and ZCULL culls
+    // only tests facing the way it was told: GREATER unless
+    // MW2_ZCULL_DIR=less.
+    bool DepthClearsInPass()
+    {
+        static const bool enabled = [] {
+            const char* env = std::getenv("MW2_ZCULL");
+            const char* dir = std::getenv("MW2_ZCULL_DIR");
+            const bool greater = !(dir && dir[0] == 'l');
+            if (&nvk_zcull_greater) nvk_zcull_greater = greater ? 1 : 0;
+            const bool on = !(env && env[0] == '0');
+            LOGI("renderer: depth targets cleared %s%s", on ? "in rendering instances, for ZCULL" : "by transfers",
+                 on && &nvk_zcull_greater ? (greater ? " (GREATER)" : " (LESS)") : "");
+            return on;
+        }();
+        return enabled && !vk::pipeline::LegacyMode() && dispatch.beginRendering && dispatch.endRendering;
+    }
+
+    // The whole of a depth target, depth and stencil, set to `value` by a
+    // rendering instance with nothing drawn in it. It goes from `before`, last
+    // used at `usedBy`, to an attachment; the next pass's own barrier waits for
+    // the clear (PassBegin), as a copy out of it does (BeginReadingDepth).
+    void ClearDepthInPass(VkCommandBuffer command, VkImage image, VkImageView view, VkExtent2D extent,
+                          VkClearDepthStencilValue value, VkImageLayout before, VkPipelineStageFlags usedBy)
+    {
+        VkImageMemoryBarrier entering{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        entering.srcAccessMask = before == VK_IMAGE_LAYOUT_UNDEFINED
+            ? 0 : VkAccessFlags(VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        entering.dstAccessMask = kDepthAccess;
+        entering.oldLayout = before;
+        entering.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        entering.srcQueueFamilyIndex = entering.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        entering.image = image;
+        entering.subresourceRange = { kDepthAspects, 0, 1, 0, 1 };
+        vkCmdPipelineBarrier(command, usedBy, kDepthStages, 0, 0, nullptr, 0, nullptr, 1, &entering);
+
+        VkRenderingAttachmentInfoKHR depth{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
+        depth.imageView = view;
+        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        depth.clearValue.depthStencil = value;
+        VkRenderingInfoKHR info{ VK_STRUCTURE_TYPE_RENDERING_INFO_KHR };
+        info.renderArea.extent = extent;
+        info.layerCount = 1;
+        info.pDepthAttachment = &depth;
+        info.pStencilAttachment = &depth;
+        dispatch.beginRendering(command, &info);
+        dispatch.endRendering(command);
+    }
+
+    // Diagnostic, MW2_ZCULL_TURN=<frames>: the world drawn with NVK's ZCULL
+    // and without it in turn, so many frames each, and each second's report
+    // says which -- two pictures of one view, to compare. A plane is not kept
+    // while ZCULL is suspended, so every depth target is cleared again before
+    // it is next used, which starts its plane afresh; one the title loads
+    // without clearing may still cull wrongly for a frame.
+    void ZcullFrame(bool world)
+    {
+        static const unsigned turn = [] {
+            const char* env = std::getenv("MW2_ZCULL_TURN");
+            return env ? unsigned(std::strtoul(env, nullptr, 10)) : 0u;
+        }();
+        if (!turn || !world || !&nvk_zcull_suspended || !DepthClearsInPass()) return;
+        static unsigned frames = 0;
+        static bool suspended = false;
+        if (!frames && !suspended) report::Variant("ZCULL on");
+        if (++frames < turn) return;
+        frames = 0;
+        suspended = !suspended;
+        if (!suspended)
+            for (auto& [key, target] : g.targets)
+                if (target.depth) target.depthEmpty = false;
+        vk::record::Host([suspended = suspended] { nvk_zcull_suspended = suspended ? 1 : 0; });
+        report::Variant(suspended ? "ZCULL suspended" : "ZCULL on");
+    }
+
     bool MakeImage(Target& target, VkImageUsageFlags usage, VkImageAspectFlags aspect)
     {
         VkImageCreateInfo info{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
@@ -163,26 +254,39 @@ namespace vk::renderer::detail
             // of them as tall as a target may be, to draw into three.
             if (target.depthEmpty) { target.depthClearedIn = g.frames; continue; }
             if (!ended) { EndPass(); ended = true; }
-            const VkImageAspectFlags aspect =
-                VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
-            RecordBarrier(target.image, aspect,
-                          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                          kDepthStages, VK_PIPELINE_STAGE_TRANSFER_BIT);
             // Zero: the level tests GEQUAL and RB_DEPTH_CLEAR is zero.
             const VkClearDepthStencilValue value{ 0.0f, 0 };
-            const VkImageSubresourceRange range{ aspect, 0, 1, 0, 1 };
             const VkImage image = target.image;
-            Record([=](VkCommandBuffer command) {
-                vkCmdClearDepthStencilImage(command, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                            &value, 1, &range);
-            });
-            RecordBarrier(target.image, aspect,
-                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                          VK_ACCESS_TRANSFER_WRITE_BIT, kDepthAccess,
-                          VK_PIPELINE_STAGE_TRANSFER_BIT, kDepthStages);
+            if (DepthClearsInPass())
+            {
+                const VkImageView view = target.view;
+                const VkExtent2D extent{ target.width * target.scale, target.height * target.scale };
+                Record([=](VkCommandBuffer command) {
+                    ClearDepthInPass(command, image, view, extent, value,
+                                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                     kDepthStages | VK_PIPELINE_STAGE_TRANSFER_BIT);
+                });
+            }
+            else
+            {
+                const VkImageAspectFlags aspect =
+                    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+                RecordBarrier(target.image, aspect,
+                              VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                              VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                              kDepthStages, VK_PIPELINE_STAGE_TRANSFER_BIT);
+                const VkImageSubresourceRange range{ aspect, 0, 1, 0, 1 };
+                Record([=](VkCommandBuffer command) {
+                    vkCmdClearDepthStencilImage(command, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                                &value, 1, &range);
+                });
+                RecordBarrier(target.image, aspect,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                              VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                              VK_ACCESS_TRANSFER_WRITE_BIT, kDepthAccess,
+                              VK_PIPELINE_STAGE_TRANSFER_BIT, kDepthStages);
+            }
             target.depthEmpty = true;
             target.depthClearedIn = g.frames;
             PassTimesMark("depth cleared by the title's idiom %ux%u %ux", target.width * target.scale,
@@ -523,10 +627,11 @@ namespace vk::renderer::detail
         // TRANSFER_DST because targets are cleared with transfer commands --
         // on a new target, after a resolve, and for the EDRAM clear idiom. An
         // image created without it is laid out on the assumption nothing will
-        // ever write it that way.
+        // ever write it that way. Depth targets cleared by rendering instances
+        // instead go without it, which is what earns them a ZCULL plane.
         const VkImageUsageFlags usage = key.depth
             ? (VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-               VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+               (DepthClearsInPass() ? 0 : VK_IMAGE_USAGE_TRANSFER_DST_BIT))
             : (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT);
         const VkImageAspectFlags aspect = key.depth
@@ -824,25 +929,38 @@ namespace vk::renderer::detail
                 const uint32_t packed = r[gpu::RB_DEPTH_CLEAR];
                 VkClearDepthStencilValue value{ float(packed >> 8) / float(0xFFFFFF),
                                                 uint32_t(packed & 0xFF) };
-                constexpr VkImageAspectFlags kBoth =
-                    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
-                VkImageSubresourceRange range{ kBoth, 0, 1, 0, 1 };
-                RecordBarrier(target->image, kBoth,
-                              VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                              VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-                              kDepthStages, VK_PIPELINE_STAGE_TRANSFER_BIT);
                 const VkImage image = target->image;
-                Record([=](VkCommandBuffer command) {
-                    vkCmdClearDepthStencilImage(command, image,
-                                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                                &value, 1, &range);
-                });
-                RecordBarrier(target->image, kBoth,
-                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                              VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                              VK_ACCESS_TRANSFER_WRITE_BIT, kDepthAccess,
-                              VK_PIPELINE_STAGE_TRANSFER_BIT, kDepthStages);
+                if (DepthClearsInPass())
+                {
+                    const VkImageView view = target->view;
+                    const VkExtent2D extent{ target->width * target->scale, target->height * target->scale };
+                    Record([=](VkCommandBuffer command) {
+                        ClearDepthInPass(command, image, view, extent, value,
+                                         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                         kDepthStages | VK_PIPELINE_STAGE_TRANSFER_BIT);
+                    });
+                }
+                else
+                {
+                    constexpr VkImageAspectFlags kBoth =
+                        VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
+                    VkImageSubresourceRange range{ kBoth, 0, 1, 0, 1 };
+                    RecordBarrier(target->image, kBoth,
+                                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                  VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                  kDepthStages, VK_PIPELINE_STAGE_TRANSFER_BIT);
+                    Record([=](VkCommandBuffer command) {
+                        vkCmdClearDepthStencilImage(command, image,
+                                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                                    &value, 1, &range);
+                    });
+                    RecordBarrier(target->image, kBoth,
+                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                  VK_ACCESS_TRANSFER_WRITE_BIT, kDepthAccess,
+                                  VK_PIPELINE_STAGE_TRANSFER_BIT, kDepthStages);
+                }
                 target->depthEmpty = packed == 0;
             }
         }
@@ -860,34 +978,45 @@ namespace vk::renderer::detail
         const VkImageAspectFlags aspect = target.depth
             ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
             : VK_IMAGE_ASPECT_COLOR_BIT;
-        Barrier(cmd, target.image, aspect, VK_IMAGE_LAYOUT_UNDEFINED,
-                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-        VkImageSubresourceRange range{ aspect, 0, 1, 0, 1 };
-        if (target.depth)
+        if (target.depth && DepthClearsInPass())
         {
             // Zero, not one: a level tests GEQUAL, and RB_DEPTH_CLEAR is zero.
-            VkClearDepthStencilValue value{ 0.0f, 0 };
-            vkCmdClearDepthStencilImage(cmd, target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                        &value, 1, &range);
+            ClearDepthInPass(cmd, target.image, target.view,
+                             { target.width * target.scale, target.height * target.scale },
+                             { 0.0f, 0 }, VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
             target.depthEmpty = true;
         }
         else
         {
-            // Not black: a target the title has not drawn into, and a frame that reached
-            // the screen without a draw, are then distinguishable from an empty resolve.
-            VkClearColorValue value{};
-            value.float32[0] = 0.06f; value.float32[1] = 0.07f;
-            value.float32[2] = 0.10f; value.float32[3] = 1.0f;
-            vkCmdClearColorImage(cmd, target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                 &value, 1, &range);
+            Barrier(cmd, target.image, aspect, VK_IMAGE_LAYOUT_UNDEFINED,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            VkImageSubresourceRange range{ aspect, 0, 1, 0, 1 };
+            if (target.depth)
+            {
+                // Zero, not one: a level tests GEQUAL, and RB_DEPTH_CLEAR is zero.
+                VkClearDepthStencilValue value{ 0.0f, 0 };
+                vkCmdClearDepthStencilImage(cmd, target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                            &value, 1, &range);
+                target.depthEmpty = true;
+            }
+            else
+            {
+                // Not black: a target the title has not drawn into, and a frame that reached
+                // the screen without a draw, are then distinguishable from an empty resolve.
+                VkClearColorValue value{};
+                value.float32[0] = 0.06f; value.float32[1] = 0.07f;
+                value.float32[2] = 0.10f; value.float32[3] = 1.0f;
+                vkCmdClearColorImage(cmd, target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                     &value, 1, &range);
+            }
+            Barrier(cmd, target.image, aspect, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    target.depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                                 : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_ACCESS_TRANSFER_WRITE_BIT,
+                    target.depth ? kDepthAccess : kColourAccess,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, target.depth ? kDepthStages : kColourStages);
         }
-        Barrier(cmd, target.image, aspect, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                target.depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-                             : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VK_ACCESS_TRANSFER_WRITE_BIT,
-                target.depth ? kDepthAccess : kColourAccess,
-                VK_PIPELINE_STAGE_TRANSFER_BIT, target.depth ? kDepthStages : kColourStages);
         vkEndCommandBuffer(cmd);
 
         VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };

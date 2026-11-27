@@ -15,6 +15,7 @@
 #include "objects.h"
 #include "volume.h"
 #include "../guest.h"
+#include "../gpu/memory_watch.h"
 #include "../diagnostics.h"
 #include "../env.h"
 #include "../log.h"
@@ -643,6 +644,7 @@ PPC_FUNC(__imp__NtReadFile)
         if (movies::On())
             movies::Read(file->path.filename().string().c_str(), length, offset, movies::Clock() - began);
         std::memcpy(guest::Base() + buffer, bounce.data(), got);
+        gpu::watch::Wrote(buffer, uint32_t(got));
         uint32_t status = (got == 0 && length != 0) ? X_STATUS_END_OF_FILE : X_STATUS_SUCCESS;
         if (iosb) { iosb->status = status; iosb->information = uint32_t(got); }
         if (event) event->Set();

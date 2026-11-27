@@ -9,6 +9,7 @@ const char vk::shaders::kBuildId[] = MW2_SHADER_BUILD;
 #ifdef MW2_HAVE_VULKAN
 
 #include <algorithm>
+#include <cstdlib>
 #include <iterator>
 #include <mutex>
 
@@ -58,6 +59,23 @@ const VkDynamicState vk::shaders::kDynamicStates[] = {
     VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE_EXT, VK_DYNAMIC_STATE_STENCIL_OP_EXT };
 const uint32_t vk::shaders::kDynamicStateCount = uint32_t(std::size(vk::shaders::kDynamicStates));
 
+const VkSpecializationInfo* vk::shaders::NoAlphaTest()
+{
+    static const VkBool32 off = VK_FALSE;
+    static const VkSpecializationMapEntry entry{ shader::kAlphaTestSpecId, 0, sizeof off };
+    static const VkSpecializationInfo info{ 1, &entry, sizeof off, &off };
+    return &info;
+}
+
+bool vk::shaders::AlphaTestVariants()
+{
+    static const bool on = [] {
+        const char* env = std::getenv("MW2_EARLY_Z");
+        return !(env && env[0] == '0');
+    }();
+    return on;
+}
+
 VkPipelineRasterizationStateCreateInfo vk::shaders::Rasterisation()
 {
     VkPipelineRasterizationStateCreateInfo raster{ VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
@@ -89,7 +107,8 @@ VkPipeline vk::shaders::MakeLibrary(VkGraphicsPipelineLibraryFlagsEXT part, cons
 
 namespace
 {
-    VkPipeline StageLibrary(shader::Type type, VkShaderModule module, VkFormat depthFormat, int& fromCache)
+    VkPipeline StageLibrary(shader::Type type, VkShaderModule module, VkFormat depthFormat, int& fromCache,
+                            const VkSpecializationInfo* specialisation = nullptr)
     {
         // Without a render pass, the shader stages learn from their own
         // rendering info whether there is a depth and stencil attachment:
@@ -110,6 +129,7 @@ namespace
         VkPipelineShaderStageCreateInfo stage{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
         stage.module = module;
         stage.pName = "main";
+        stage.pSpecializationInfo = specialisation;
         VkGraphicsPipelineCreateInfo info{};
         info.pDynamicState = &dynamic;
         VkPipeline made;
@@ -167,6 +187,10 @@ vk::shaders::Built vk::shaders::Build(shader::Type type, const uint32_t* code, s
     {
         built.library = StageLibrary(type, built.module, depthFormat, built.fromCache);
         if (!built.library) built.fromCache = -1;
+        int ignored = -1;
+        if (built.library && type == shader::Type::Pixel && AlphaTestVariants() &&
+            built.translation.OnlyAlphaTestDiscards())
+            built.noAlphaTestLibrary = StageLibrary(type, built.module, depthFormat, ignored, NoAlphaTest());
     }
     return built;
 }
@@ -174,8 +198,10 @@ vk::shaders::Built vk::shaders::Build(shader::Type type, const uint32_t* code, s
 void vk::shaders::Destroy(Built& built)
 {
     if (built.library) vkDestroyPipeline(Device(), built.library, nullptr);
+    if (built.noAlphaTestLibrary) vkDestroyPipeline(Device(), built.noAlphaTestLibrary, nullptr);
     if (built.module) vkDestroyShaderModule(Device(), built.module, nullptr);
     built.library = VK_NULL_HANDLE;
+    built.noAlphaTestLibrary = VK_NULL_HANDLE;
     built.module = VK_NULL_HANDLE;
 }
 

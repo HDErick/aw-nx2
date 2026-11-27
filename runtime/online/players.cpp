@@ -89,6 +89,12 @@ namespace
     };
     constexpr size_t kLargest = 64 * 1024;
     constexpr size_t kQueued = 512;
+    // The title asks for each of its ports' datagrams several times a frame,
+    // from more than one thread, and every look at the socket is a call into
+    // the system: on the Switch a synchronous request to its socket service,
+    // about a millisecond of the main thread's frame in a match. A look that
+    // found the socket empty is good for this long.
+    constexpr auto kDrainEvery = std::chrono::microseconds(1000);
     // A copy says who it is every second; one silent this long has left. On a
     // public relay anyone can say any name, so the list has a size too.
     constexpr auto kPeerGoneAfter = std::chrono::seconds(10);
@@ -405,12 +411,18 @@ namespace
         // it apart.
         void Drain()
         {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - drained_ < kDrainEvery) return;
             thread_local std::vector<uint8_t> packet(kLargest);
             for (;;)
             {
                 uint64_t from = 0;
                 const long got = transport_->Next(packet.data(), packet.size(), from);
-                if (got < 0) return;
+                if (got < 0)
+                {
+                    drained_ = now;
+                    return;
+                }
                 uint32_t magic = 0;
                 if (size_t(got) >= sizeof magic) std::memcpy(&magic, packet.data(), sizeof magic);
                 if (BigEndian32(magic) == kPresenceMagic && size_t(got) == sizeof(Presence))
@@ -452,6 +464,7 @@ namespace
         uint64_t account_ = 0;
         bool warned_ = false;                  // told once that another machine has this identity
         std::mutex lock_;
+        std::chrono::steady_clock::time_point drained_{};   // when Drain last found the socket empty
         std::map<uint16_t, std::deque<online::Datagram>> waiting_;
 
         std::map<uint64_t, Peer> peers_;      // by the transport's id for the copy

@@ -130,6 +130,15 @@ void gpu::AwaitArenaProgress(uint32_t block, uint32_t position, uint32_t sequenc
     g_reported.wait_for(held, kLongest, [&] { return Reached(*current, position, sequence); });
 }
 
+void gpu::AwaitProgressChange(uint32_t block, uint32_t seen, uint32_t longestUs)
+{
+    const be32* sequence = GuestPtr<be32>(block);
+    if (uint32_t(*sequence) != seen) return;
+    std::unique_lock held(g_reportLock);
+    g_reported.wait_for(held, std::chrono::microseconds(longestUs),
+                        [&] { return uint32_t(*sequence) != seen; });
+}
+
 uint32_t gpu::GetArenaSequence()
 {
     return g_sequence;

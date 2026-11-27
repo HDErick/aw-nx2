@@ -601,6 +601,8 @@ namespace vk::renderer::detail
         LogFrame(worldDrawn);
         NoteFrame(worldDrawn);
         SceneFrame(worldDrawn);
+        ZcullFrame(worldDrawn);
+        EarlyZFrame(worldDrawn);
         adaptive::Frame(worldDrawn, SceneNow());
         SetCutsceneActive(!worldDrawn);
         if (worldDrawn)

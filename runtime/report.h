@@ -70,6 +70,10 @@ namespace report
     // drawn smaller under load (MW2_SCENE_DYNAMIC): MW2_REPORT_SECONDS says
     // it beside each second's times. The renderer's thread.
     void Scene(uint32_t percent);
+    // A diagnostic's name for the frames now being drawn, said beside each
+    // second's times (MW2_REPORT_SECONDS); null for none. It must outlive the
+    // run: a literal.
+    void Variant(const char* name);
     struct Timed
     {
         const Time time;

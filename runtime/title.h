@@ -77,6 +77,11 @@
 #define T_Cbuf_AddText         82472B80   // the disc's first twelve instructions, and the same "p<digit> " prefix parse (112, 80, 48, 50, 32)
 #define T_D3D_Present          82119608   // the disc's, instruction for instruction (2096 bytes)
 #define T_D3D_ArenaWait        8210D670   // the same (180 bytes)
+#define T_D3D_GpuWaitPoll      82119F00   // the disc's sub_8210EFD8, instruction for instruction
+// XModelGetLodForDist(model, distance for the meshes, distance for the cull)
+// -> which of the model's meshes, or -1 (model_detail.cpp). The disc's
+// sub_8235C988 in other code: bltlr and mulli where the disc branches and shifts.
+#define T_XModelGetLodForDist  82342C68
 #define T_DEV_PresentInterval  14000u     // the flip packet writer, sub_821188C8, is the disc's sub_8210D9A0 word for word
 #define T_DEV_ProgressBlock    11024u
 // The one function that builds the memory export's words 4B00.... and
@@ -170,6 +175,13 @@
 #define T_Cbuf_AddText         824A2308   // the same "p<digit> " prefix parse (112, 80, 48, 50, 32)
 #define T_D3D_Present          8210E6E0   // the one caller of VdSwap
 #define T_D3D_ArenaWait        82102508
+// The poll every one of D3D's waits on the GPU calls between checks: it
+// only watches [device+11024]'s sequence for a hung GPU (five seconds
+// without a change). Its seven callers include the arena wait above and
+// the fence wait (sub_821039A8), a seventh of the render thread spinning.
+#define T_D3D_GpuWaitPoll      8210EFD8
+// XModelGetLodForDist (model_detail.cpp): the campaign's sub_824D7188 word for word
+#define T_XModelGetLodForDist  8235C988
 #define T_DEV_PresentInterval  14000u     // the flip packet writer, sub_8210D9A0, is the campaign's word for word
 #define T_DEV_ProgressBlock    11024u
 // The streamed-image pool's move, done by the GPU with a memory export
@@ -343,6 +355,15 @@
 // MW3's sub_8209B5E8 instruction for instruction (and MW2's, by
 // tools/port_hooks.py): the first load is [device+11024].
 #define T_D3D_ArenaWait        820DD7F8
+// The poll every one of D3D's waits on the GPU calls between checks
+// (multiplayer's sub_8210EFD8 instruction for instruction; seven callers).
+#define T_D3D_GpuWaitPoll      820DF6B0
+// XModelGetLodForDist(model, distance for the meshes, distance for the cull)
+// -> which of the model's meshes, or -1 (model_detail.cpp). Its callers pass
+// the distance to the view times the two scales R_RegisterDvars' r_clampLodScale
+// bounds (sub_825D07A0: the field of view's, the second at most 1); the
+// r_*LodDist settings' XModelSetTestLods (sub_824D71F0) is a lone blr here too.
+#define T_XModelGetLodForDist  824D7188
 // The device structure, from the flip packet writer (sub_820D82E8, MW3's
 // sub_820A11B8), which reads 11028, the present interval, 12284 (MW3: 12156),
 // 11028 and 11069 in MW3's order.

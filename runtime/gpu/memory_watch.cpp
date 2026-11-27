@@ -3,6 +3,7 @@
 #ifndef _WIN32
 #include <unistd.h>
 #endif
+#include "../env.h"
 #include "../guest_memory.h"
 #include "../log.h"
 #include "../report.h"
@@ -20,10 +21,47 @@
 #include <sys/mman.h>
 #endif
 
+#ifdef MW2_SWITCH
+// Horizon gives a process no way to change the protection of the views guest
+// memory is mapped through (runtime/switch/guest_memory_switch.cpp), so the
+// guest's stores keep the watch instead: every one of them, after its data,
+// clears the byte here of the 4 KB page of guest address space it wrote
+// (runtime/mmio_hook.h), and arming a page sets its bytes in both windows
+// onto the physical bank. A page reads written when either byte is clear.
+// The runtime's own writes into guest memory say so through WillWrite and
+// Wrote.
+extern "C" __attribute__((visibility("hidden"), aligned(4096))) uint8_t mw2_dirty[1u << 20] = {};
+// Defined in the recompiled code once switch/mark_stores.sh has been through
+// it: without it every vector store, reservation and dcbz goes unseen, and a
+// library built before then links to this no more.
+extern "C" const int mw2_ppc_stores_marked;
+#endif
+
 namespace
 {
     constexpr uint32_t kPhysicalBytes = guest::kPhysicalEnd - guest::kPhysicalBase;
     constexpr uint32_t kPages = kPhysicalBytes / gpu::watch::kPageBytes;
+
+#ifdef MW2_SWITCH
+    static_assert(gpu::watch::kPageBytes == 4096, "mw2_dirty has a byte a 4 KB page");
+    constexpr uint32_t kDirtyPhysical = guest::kPhysicalBase >> 12;
+    constexpr uint32_t kDirtyAperture = guest::kApertureBase >> 12;
+
+    bool WrittenInTable(uint32_t page)
+    {
+        const volatile uint8_t* table = mw2_dirty;
+        return !table[kDirtyPhysical + page] || !table[kDirtyAperture + page];
+    }
+
+    void MarkWritten(uint32_t guestAddress, uint32_t bytes)
+    {
+        if (!bytes) return;
+        const uint32_t first = guestAddress >> 12;
+        const uint32_t last = uint32_t(std::min<uint64_t>(uint64_t(guestAddress) + bytes - 1,
+                                                           0xFFFFFFFFull) >> 12);
+        std::memset(mw2_dirty + first, 0, last - first + 1);
+    }
+#endif
 
     // A page's life. The consumer moves Never or Loose to Arming and Arming to
     // Watched; anyone who writes moves Arming or Watched to Loose, and makes
@@ -47,6 +85,8 @@ namespace
     uint64_t g_lastServed[kPages];   // the last submission to read the page's copy
     uint32_t g_armedFrame[kPages];
     uint8_t  g_strikes[kPages];      // how often it was written soon after being copied
+    // Let go by Age rather than written: no strike when it is armed again.
+    uint8_t  g_aged[kPages];
     // Which copy the page holds: a stamp that rises with every copy made, so
     // "watched" can be asked as "watched since" -- a page written and copied
     // again in between reads Watched with a later stamp.
@@ -73,6 +113,18 @@ namespace
     // page, so both have to be read-only for a write to be seen.
     bool Protect(uint32_t firstPage, uint32_t pages, bool writable)
     {
+#ifdef MW2_SWITCH
+        // Armed: both windows' bytes set before the caller reads the pages,
+        // so that a store the guest makes after that clears a byte that is
+        // seen. Made writable: nothing, a page always is.
+        if (!writable)
+        {
+            std::memset(mw2_dirty + kDirtyPhysical + firstPage, 1, pages);
+            std::memset(mw2_dirty + kDirtyAperture + firstPage, 1, pages);
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+        }
+        return true;
+#endif
         uint8_t* base = guest::Base();
         const size_t offset = size_t(firstPage) * gpu::watch::kPageBytes;
         const size_t length = size_t(pages) * gpu::watch::kPageBytes;
@@ -86,8 +138,7 @@ namespace
             DWORD was;
             ok &= VirtualProtect(base + window + offset, length, writable ? PAGE_READWRITE : PAGE_READONLY, &was) != 0;
 #elif defined(MW2_SWITCH)
-            (void)base; (void)offset; (void)length; (void)writable;
-            ok = false;
+            (void)base; (void)offset; (void)length;
 #else
             ok &= mprotect(base + window + offset, length, writable ? PROT_READ | PROT_WRITE : PROT_READ) == 0;
 #endif
@@ -151,10 +202,11 @@ namespace
             // geometry goes round a ring that comes back to a page every few
             // frames, and copying it back in after each lap cost a fault and
             // two mprotects a page for data the next lap overwrites unread.
-            if (was == kLoose)
+            if (was == kLoose && !g_aged[p])
                 g_strikes[p] = (frame - g_armedFrame[p] < 1024)
                                    ? uint8_t(std::min(g_strikes[p] + 1, 10))
                                    : 0;
+            g_aged[p] = 0;
             g_armedFrame[p] = uint32_t(frame);
             g_state[p].store(kArming, std::memory_order_release);
         }
@@ -177,6 +229,16 @@ namespace
         bool all = true;
         for (uint32_t p = first; p < first + count; p++)
         {
+#ifdef MW2_SWITCH
+            // Stored to since its bytes were set: Loose, and nothing to undo.
+            if (WrittenInTable(p))
+            {
+                g_state[p].store(kLoose, std::memory_order_release);
+                g_armedWrittenDuring++;
+                all = false;
+                continue;
+            }
+#endif
             uint8_t arming = kArming;
             if (!g_state[p].compare_exchange_strong(arming, kWatched, std::memory_order_acq_rel))
             {
@@ -206,12 +268,17 @@ void gpu::watch::Stop()
 void gpu::watch::Start(uint8_t* shadow, uint32_t bytes)
 {
 #ifdef MW2_SWITCH
-    // Horizon gives a process no way to change the protection of the views
-    // guest memory is mapped through (runtime/switch/guest_memory_switch.cpp),
-    // so there is no watch: readers hash the bytes instead.
+    // Kept by the guest's stores (mw2_dirty above), and without a shadow:
+    // that is 512 MB more than the console has to spare.
     (void)shadow; (void)bytes;
-    LOGI("gpu: no memory watch on Horizon; readers hash what they read");
-    g_shadow = nullptr;
+    if (mw2_ppc_stores_marked && (!env::Text("MW2_WATCH") || env::Flag("MW2_WATCH")))
+    {
+        LOGI("gpu: guest memory watched by the guest's own stores");
+        g_shadow = nullptr;
+        g_enabled.store(true, std::memory_order_release);
+    }
+    else
+        LOGI("gpu: no memory watch (MW2_WATCH=0); readers hash what they read");
     return;
 #endif
     // A host page larger than the unit protected here cannot be made to
@@ -274,6 +341,22 @@ bool gpu::watch::HandleFault(const void* address)
 
 namespace
 {
+    // A page's state as the consumer asks it. On Horizon a store clears its
+    // byte without touching the state, so an armed page whose byte is clear
+    // is Loose from here on.
+    uint8_t StateOf(uint32_t page)
+    {
+        const uint8_t state = g_state[page].load(std::memory_order_acquire);
+#ifdef MW2_SWITCH
+        if (state >= kArming && WrittenInTable(page))
+        {
+            g_state[page].store(kLoose, std::memory_order_release);
+            return kLoose;
+        }
+#endif
+        return state;
+    }
+
     // Every page of the range watched, copying in those that can be. A copy is
     // never replaced while a submission on the GPU can read it. For the
     // shadow, pages the title keeps writing wait longer each time before they
@@ -282,13 +365,13 @@ namespace
                bool backOff)
     {
         uint32_t p = first;
-        while (p <= last && g_state[p].load(std::memory_order_acquire) == kWatched) p++;
+        while (p <= last && StateOf(p) == kWatched) p++;
         if (p > last) return true;
 
         uint64_t done = UINT64_MAX;
         for (uint32_t q = p; q <= last; q++)
         {
-            const uint8_t state = g_state[q].load(std::memory_order_acquire);
+            const uint8_t state = StateOf(q);
             if (state == kWatched) continue;
             if (g_lastServed[q] && done == UINT64_MAX) done = completed();
             if (g_lastServed[q] && g_lastServed[q] > done) { g_refusedInFlight++; return false; }
@@ -322,6 +405,12 @@ namespace
 void gpu::watch::WillWrite(uint32_t guestAddress, uint32_t bytes)
 {
     if (!g_enabled.load(std::memory_order_relaxed) || !bytes) return;
+#ifdef MW2_SWITCH
+    // Marked now and again once written (Wrote): a page armed in between
+    // would otherwise read unwritten over bytes that were about to change.
+    MarkWritten(guestAddress, bytes);
+    return;
+#endif
     const int64_t offset = PhysicalOffset(guestAddress);
     if (offset < 0) return;
     const uint32_t first = uint32_t(offset / kPageBytes);
@@ -343,6 +432,43 @@ void gpu::watch::WillWrite(uint32_t guestAddress, uint32_t bytes)
                !g_state[p].compare_exchange_weak(state, kLoose, std::memory_order_acq_rel)) {}
     }
     g_bulkWrites.fetch_add(1, std::memory_order_relaxed);
+}
+
+void gpu::watch::Wrote(uint32_t guestAddress, uint32_t bytes)
+{
+#ifdef MW2_SWITCH
+    if (!g_enabled.load(std::memory_order_relaxed) || !bytes) return;
+    // The bytes before the mark, as a guest store has them.
+    std::atomic_thread_fence(std::memory_order_release);
+    MarkWritten(guestAddress, bytes);
+    g_bulkWrites.fetch_add(1, std::memory_order_relaxed);
+#else
+    (void)guestAddress; (void)bytes;
+#endif
+}
+
+void gpu::watch::Age(uint64_t frame)
+{
+#ifdef MW2_SWITCH
+    // A store's mark can land before its data does -- nothing orders the two
+    // -- and a page armed between them reads unwritten over bytes that are
+    // not what was read. Rare, and no write from the runtime that forgot to
+    // say so can be ruled out either; so every page is let go once in a
+    // while, a slice a frame, and whatever reads it signs it again.
+    static const uint32_t lap = uint32_t(env::Number("MW2_WATCH_AGE", 512));
+    if (!lap || !g_enabled.load(std::memory_order_relaxed)) return;
+    static uint32_t cursor = 0;
+    const uint32_t slice = std::max<uint32_t>(1, kPages / lap);
+    for (uint32_t i = 0; i < slice; i++, cursor = (cursor + 1) % kPages)
+        if (g_state[cursor].load(std::memory_order_relaxed) >= kArming)
+        {
+            g_aged[cursor] = 1;
+            g_state[cursor].store(kLoose, std::memory_order_release);
+        }
+    (void)frame;
+#else
+    (void)frame;
+#endif
 }
 
 bool gpu::watch::Serve(uint32_t physical, uint32_t bytes, uint64_t recording, uint64_t (*completed)(),
@@ -381,7 +507,7 @@ bool gpu::watch::Unwritten(uint32_t physical, uint32_t bytes, uint64_t since)
     uint32_t first, last;
     if (!since || !Pages(physical, bytes, first, last)) return false;
     for (uint32_t q = first; q <= last; q++)
-        if (g_state[q].load(std::memory_order_acquire) != kWatched || g_armedAt[q] > since)
+        if (StateOf(q) != kWatched || g_armedAt[q] > since)
             return false;
     return true;
 }
@@ -393,7 +519,7 @@ uint32_t gpu::watch::WrittenSince(uint32_t physical, uint32_t bytes, uint64_t si
     if (!since || !Pages(physical, bytes, first, last)) return UINT32_MAX;
     uint32_t count = 0;
     for (uint32_t q = first; q <= last; q++)
-        if (g_state[q].load(std::memory_order_acquire) != kWatched || g_armedAt[q] > since)
+        if (StateOf(q) != kWatched || g_armedAt[q] > since)
         {
             if (count == most) return UINT32_MAX;
             pages[count++] = q - first;

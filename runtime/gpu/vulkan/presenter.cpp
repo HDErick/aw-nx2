@@ -1766,9 +1766,8 @@ namespace
 #elif defined(MW2_SWITCH)
             // The one screen is always there.
             g.shown = true;
-            // The applet's messages. Closing the game from the HOME menu ends
-            // the process without asking; an exit request is the only message
-            // that asks.
+            // The applet's messages. The HOME menu's close is an exit request,
+            // the exit being held for it (horizon::Initialise).
             if (!horizon::Pump()) crash::RequestExit("the system asked the game to close");
             // In the HOME menu's background a present waits for a screen the
             // game does not have: the frames are let go, as on a phone whose

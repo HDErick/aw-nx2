@@ -15,11 +15,13 @@
 #include "../weapon_timing.h"
 #include "../guest.h"
 #include "../log.h"
+#include "../report.h"
 
 #include <atomic>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 
@@ -220,6 +222,39 @@ namespace
         for (const char* command : kLightCommands) console::RunNow(command);
         if (level == kOff) console::RunNow("r_postfx_enable 0");
     }
+
+    // MW2_WAIT_SLEEP: the longest, in microseconds, D3D's poll in its waits
+    // on the GPU sleeps (T_D3D_GpuWaitPoll); 0 leaves the title spinning
+    // there. MW2_WAIT_SLEEP_TURN=N spins every other N presents, for a
+    // comparison within one run (report::Variant).
+    std::atomic<bool> g_waitsSpinTurn{ false };
+
+    [[maybe_unused]] uint32_t WaitSleepUs()
+    {
+        static const uint32_t longest = [] {
+            const char* text = env::Text("MW2_WAIT_SLEEP");
+            const uint32_t chosen = text ? uint32_t(std::strtoul(text, nullptr, 10)) : 500u;
+            LOGI("gpu waits: %s (MW2_WAIT_SLEEP=%u)", chosen ? "asleep until progress" : "spinning", chosen);
+            return chosen;
+        }();
+        return g_waitsSpinTurn.load(std::memory_order_relaxed) ? 0u : longest;
+    }
+
+    void WaitSleepFrame()
+    {
+        static const unsigned turn = [] {
+            const char* text = env::Text("MW2_WAIT_SLEEP_TURN");
+            return text ? unsigned(std::strtoul(text, nullptr, 10)) : 0u;
+        }();
+        if (!turn) return;
+        static unsigned frames = 0;   // the presenting thread's own
+        const bool spinning = g_waitsSpinTurn.load(std::memory_order_relaxed);
+        if (!frames && !spinning) report::Variant("waits asleep");
+        if (++frames < turn) return;
+        frames = 0;
+        g_waitsSpinTurn.store(!spinning, std::memory_order_relaxed);
+        report::Variant(!spinning ? "waits spinning" : "waits asleep");
+    }
 }
 
 void live::SetSunShadows(int asked)
@@ -238,6 +273,7 @@ GUEST_HOOK(T_D3D_Present)
     Shadows();
     PostEffects();
     weapon_timing::Frame();
+    WaitSleepFrame();
     GUEST_ORIG(T_D3D_Present)(ctx, base);
     HoldToLimit();
     pacing::Note(pacing::kPresentEnd);
@@ -289,6 +325,25 @@ GUEST_HOOK(T_D3D_ArenaWait)
 
     g_arenaWaitActive.store(false, std::memory_order_release);
 }
+
+#ifdef T_D3D_GpuWaitPoll
+// D3D's poll between the checks of each of its waits on the GPU: for arena
+// space, a fence, the frames in flight, a resource's last use. Its one test
+// is for a GPU hung five seconds, so the title spins on it, and the fence
+// wait's spin was a seventh of the render thread with the command processor
+// the slower (Switch, multiplayer). Asleep here first until the command
+// processor next reports progress, which most of the waits are for, or
+// MW2_WAIT_SLEEP microseconds for the rest; then the poll as ever. Its
+// argument: the device at +0 and the sequence it last saw at +8.
+GUEST_HOOK(T_D3D_GpuWaitPoll)
+{
+    const uint32_t longest = WaitSleepUs();
+    const uint32_t device = longest ? uint32_t(*GuestPtr<be32>(ctx.r3.u32)) : 0u;
+    const uint32_t block = device ? uint32_t(*GuestPtr<be32>(device + T_DEV_ProgressBlock)) : 0u;
+    if (block) gpu::AwaitProgressChange(block, *GuestPtr<be32>(ctx.r3.u32 + 8), longest);
+    GUEST_ORIG(T_D3D_GpuWaitPoll)(ctx, base);
+}
+#endif
 
 #if MW2_DIAGNOSTICS && defined(T_D3D_ReplayRecording)
 namespace

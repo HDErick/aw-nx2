@@ -115,6 +115,10 @@ namespace vk::renderer::detail
         uint32_t samples = 1;   // the render pass's, so the rasteriser matches it
         uint32_t depthControl = 0; // for legacy mode where depth/stencil is static
         uint32_t modeCntl = 0;     // for legacy mode where cull/frontface is static
+        // 1: the pixel shader with its alpha test specialised away
+        // (shader::kAlphaTestSpecId), for a draw with the test off.
+        uint32_t noAlphaTest = 0;
+        uint32_t spare = 0;        // keeps the key whole words with no padding (WordsHash)
         auto operator<=>(const PipelineKey&) const = default;
     };
 
@@ -184,6 +188,9 @@ namespace vk::renderer::detail
         // The shader compiled on its own, as a pipeline library for its stage
         // (renderer_libraries.cpp); null on a device without them.
         VkPipeline library = VK_NULL_HANDLE;
+        // A pixel shader's library with the alpha test specialised away, for
+        // draws with the test off (vk::shaders::Built); null where none.
+        VkPipeline noAlphaTestLibrary = VK_NULL_HANDLE;
         shader::Type type = shader::Type::Vertex;
         std::vector<uint32_t> code;     // kept so the shader cache can be written
     };
@@ -992,6 +999,14 @@ namespace vk::renderer::detail
     void ClearAliasedDepth(uint32_t fromTile);
     void ClearAliasedColour(uint32_t baseTile, uint32_t tilesPerRow, uint32_t rows, uint32_t packed);
     void ClearAfterResolve(const gpu::RegisterFile& r, const gpu::CopyControl& control);
+    // Depth targets cleared by rendering instances of their own, so that NVK
+    // keeps ZCULL for them (MW2_ZCULL); and a frame finished, which takes
+    // MW2_ZCULL_TURN's comparison a step (renderer_targets.cpp).
+    bool DepthClearsInPass();
+    void ZcullFrame(bool world);
+    // A world frame finished, which takes MW2_EARLY_Z_TURN's comparison a
+    // step (renderer_draw.cpp).
+    void EarlyZFrame(bool world);
 
     // The scene drawn smaller (renderer_scene.cpp). Whether the device and
     // the switches have it, decided once at start-up; a frame finished, which
@@ -1260,4 +1275,8 @@ namespace vk::renderer::detail
     void PassTimesBetween();
     // What came since the last mark, by a name of its own (printf's format).
     void PassTimesMark(const char* format, ...);
+    // A draw of the pass open: whether the hardware tests its depth after its
+    // pixel shader (it may discard and the draw writes depth or stencil), and
+    // whether it does only for the alpha test's discard with the test off.
+    void PassTimesNoteDraw(bool lateZ, bool lateForAlphaTestOff);
 }

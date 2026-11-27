@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <condition_variable>
 #include <memory>
@@ -19,6 +20,13 @@
 // Waits follow NT's dispatcher: one lock guards every object's state, a wait
 // on several objects is satisfied atomically, and a waiting thread sleeps
 // until something it waits on is signalled rather than polling.
+//
+// An event without a dispatcher header in guest memory is the exception: its
+// state is atomic, and setting, clearing or taking it while nobody sleeps on
+// it does not take the lock. The title sets and clears its job events
+// thousands of times a frame from every thread, and on Horizon a contended
+// mutex is handed to a waiter that may not run for a while, so one global lock
+// there kept guest threads blocked a fifth to nearly half of their time.
 namespace kernel
 {
     // The pseudo-handles the kernel defines for "the caller".
@@ -34,10 +42,11 @@ namespace kernel
 
         const char* creatorThread = nullptr;
         uint32_t creatorLr = 0;
-        const char* lastSignalerThread = nullptr;
-        uint32_t lastSignalerLr = 0;
-        uint32_t setCounter = 0;
-        uint32_t resetCounter = 0;
+        // For the wait report only; written without the lock, so approximate.
+        std::atomic<const char*> lastSignalerThread{ nullptr };
+        std::atomic<uint32_t> lastSignalerLr{ 0 };
+        std::atomic<uint32_t> setCounter{ 0 };
+        std::atomic<uint32_t> resetCounter{ 0 };
     };
 
     struct WaitBlock;
@@ -50,19 +59,38 @@ namespace kernel
         // What satisfying a wait does: an auto-reset event resets, a semaphore
         // counts down, a mutant is taken.
         virtual void Satisfy(uintptr_t) {}
+        // Signalled and satisfied as one step, for a wait on any of several.
+        virtual bool Acquire(uintptr_t thread)
+        {
+            if (!Signalled(thread)) return false;
+            Satisfy(thread);
+            return true;
+        }
+        // Gives back what Acquire took, when a wait for all of several could
+        // not have them all after all.
+        virtual void Unsatisfy(uintptr_t) {}
+        // Without the dispatcher lock: 1 if a wait on this alone is satisfied
+        // (and the object satisfied), 0 if it is not, -1 if only the lock can say.
+        virtual int AcquireUnlocked(uintptr_t) { return -1; }
         // Wakes every thread waiting on this object to look again.
         void Wake();
         std::vector<WaitBlock*> waiters;
+        // How many threads are registered in `waiters`; read without the lock.
+        std::atomic<uint32_t> waiting{ 0 };
     };
 
     struct Event : Dispatcher
     {
-        bool signalled = false;
+        std::atomic<bool> signalled{ false };
         bool manualReset = true;   // a notification event; false is synchronization
         const char* TypeName() const override { return "event"; }
-        bool Signalled(uintptr_t) const override { return signalled; }
+        bool Signalled(uintptr_t) const override { return signalled.load(); }
         void Satisfy(uintptr_t) override;
-        // Return the previous state. Take the dispatcher lock themselves.
+        bool Acquire(uintptr_t) override;
+        void Unsatisfy(uintptr_t) override;
+        int AcquireUnlocked(uintptr_t) override;
+        // Return the previous state. Take the dispatcher lock themselves when
+        // the event has a guest header or a thread is waiting on it.
         bool Set(const char* thread = nullptr, uint32_t lr = 0);
         bool Reset(const char* thread = nullptr, uint32_t lr = 0);
     };
@@ -74,6 +102,7 @@ namespace kernel
         const char* TypeName() const override { return "semaphore"; }
         bool Signalled(uintptr_t) const override { return count > 0; }
         void Satisfy(uintptr_t) override { count--; }
+        void Unsatisfy(uintptr_t) override { count++; }
         // Returns the previous count. Takes the dispatcher lock itself.
         int32_t Release(int32_t delta, bool* limitExceeded = nullptr);
     };
@@ -87,6 +116,7 @@ namespace kernel
         const char* TypeName() const override { return "mutant"; }
         bool Signalled(uintptr_t thread) const override { return !owner || owner == thread; }
         void Satisfy(uintptr_t thread) override { owner = thread; depth++; }
+        void Unsatisfy(uintptr_t) override { if (depth && --depth == 0) owner = 0; }
         // Returns the previous depth. Takes the dispatcher lock itself.
         int32_t Release();
     };
@@ -119,6 +149,18 @@ namespace kernel
     std::shared_ptr<T> LookupHandleAs(uint32_t handle)
     {
         return std::dynamic_pointer_cast<T>(LookupHandle(handle));
+    }
+
+    // LookupHandle without the handle table's lock for the objects threads
+    // signal and wait on most: events, semaphores and mutants are remembered
+    // per thread until any handle is closed. The object stays alive while
+    // `hold` does or, for those, while this thread's next lookups leave it
+    // remembered -- so use the pointer before looking up another handle.
+    Object* LookupHandleFast(uint32_t handle, std::shared_ptr<Object>& hold);
+    template <typename T>
+    T* LookupHandleFastAs(uint32_t handle, std::shared_ptr<Object>& hold)
+    {
+        return dynamic_cast<T*>(LookupHandleFast(handle, hold));
     }
 
     // The object whose dispatcher header is at `guestAddress`, taken up from

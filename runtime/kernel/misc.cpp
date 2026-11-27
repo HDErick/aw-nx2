@@ -3,6 +3,7 @@
 #include "../pacing_trace.h"
 #include "kernel.h"
 #include "../guest.h"
+#include "../gpu/memory_watch.h"
 #include "../log.h"
 #include "../crash.h"
 #include "../install/install.h"
@@ -400,6 +401,7 @@ PPC_FUNC(__imp__RtlFillMemoryUlong)
     auto* dest = GuestPtr<be32>(ctx.r3.u32);
     if (!dest) return;
     for (uint32_t i = 0; i < length / 4; i++) dest[i] = ctx.r5.u32;
+    gpu::watch::Wrote(ctx.r3.u32, length);
 }
 
 PPC_FUNC(__imp__RtlCompareMemoryUlong)

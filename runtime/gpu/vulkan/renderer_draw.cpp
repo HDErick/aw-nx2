@@ -1,7 +1,9 @@
 // A draw: the render target and pass it goes into, its constants and
 // textures, the fixed-function state, and the command itself.
 #include "renderer_state.h"
+#include "shader_build.h"
 #include "../../diagnostics.h"
+#include "../../report.h"
 #include "texture_cache.h"
 #include "../texture.h"
 #include "../../guest.h"
@@ -12,12 +14,36 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 #ifdef MW2_HAVE_VULKAN
 
 namespace vk::renderer::detail
 {
+    namespace
+    {
+        // MW2_EARLY_Z_TURN: the draws with the alpha test off left on their
+        // pixel shaders' one form for every other N world frames, for a
+        // comparison within one run (report::Variant).
+        bool g_earlyZHeld = false;
+    }
+
+    void EarlyZFrame(bool world)
+    {
+        static const unsigned turn = [] {
+            const char* env = std::getenv("MW2_EARLY_Z_TURN");
+            return env ? unsigned(std::strtoul(env, nullptr, 10)) : 0u;
+        }();
+        if (!turn || !world || !vk::shaders::AlphaTestVariants()) return;
+        static unsigned frames = 0;
+        if (!frames && !g_earlyZHeld) report::Variant("early-Z on");
+        if (++frames < turn) return;
+        frames = 0;
+        g_earlyZHeld = !g_earlyZHeld;
+        report::Variant(g_earlyZHeld ? "early-Z held" : "early-Z on");
+    }
+
     void ScissorOf(const gpu::RegisterFile& r, VkRect2D& scissor)
     {
         const gpu::ScissorCorner topLeft{ r[gpu::PA_SC_WINDOW_SCISSOR_TL] };
@@ -252,6 +278,26 @@ namespace vk::renderer::detail
     // each of one vkCmdDrawMultiEXT, which makes fewer draws than
     // maxMultiDrawCount, never as many.
     constexpr uint32_t kLongestRun = 2048;   // RADV's maxMultiDrawCount
+
+    // Diagnostic, MW2_GPU_EXPERIMENT=scissor|trim: where the graphics chip's
+    // time goes. "scissor" draws everything through a 1x1 scissor, so no
+    // pixel is shaded; "trim" makes every hardware draw its first triangle
+    // alone, so what is left is the cost of the draw itself.
+    enum : uint32_t { kExperimentScissor = 1, kExperimentTrim = 2 };
+    uint32_t Experiment()
+    {
+        static const uint32_t asked = [] {
+            const char* text = env::Text("MW2_GPU_EXPERIMENT");
+            if (!text) return 0u;
+            const uint32_t which = std::strcmp(text, "scissor") == 0 ? kExperimentScissor
+                                 : std::strcmp(text, "trim") == 0    ? kExperimentTrim
+                                                                    : 0u;
+            LOGI("renderer: MW2_GPU_EXPERIMENT=%s%s", text, which ? "" : " is not known");
+            return which;
+        }();
+        return asked;
+    }
+
     struct Gathering
     {
         VkCommandBuffer command = VK_NULL_HANDLE;
@@ -328,7 +374,11 @@ namespace vk::renderer::detail
             if (set & kPipeline)
                 vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             if (set & kViewport) vkCmdSetViewport(command, 0, 1, &viewport);
-            if (set & kScissor) vkCmdSetScissor(command, 0, 1, &scissor);
+            if (set & kScissor)
+            {
+                static const VkRect2D tiny{ { 0, 0 }, { 1, 1 } };
+                vkCmdSetScissor(command, 0, 1, Experiment() == kExperimentScissor ? &tiny : &scissor);
+            }
             if (set & kDepthBias) vkCmdSetDepthBias(command, depthBias[0], 0.0f, depthBias[1]);
             if (set & kFaces)
             {
@@ -397,6 +447,13 @@ void vk::renderer::detail::MakeGatheredDraws()
     {
         GatheredCounts::Add(run.counts.runs);
         GatheredCounts::Add(run.counts.inRuns, run.count);
+    }
+    if (Experiment() == kExperimentTrim)
+    {
+        if (run.indexed) run.indexCount = std::min(run.indexCount, 3u);
+        else
+            for (uint32_t i = 0; i < run.count; i++)
+                run.draws[i].vertexCount = std::min(run.draws[i].vertexCount, 3u);
     }
     // The table goes in as the base vertex, which the vertex shader takes
     // away from the vertex index again.
@@ -859,6 +916,18 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     const bool noColour = DepthOnlyPipelines() && !key.colourMask;
     key.blendControl = noColour ? kPassThroughBlend : r[gpu::RB_BLENDCONTROL0];
     key.samples = colourTarget->samples;
+    // A draw with the alpha test off takes its pixel shader in the form with
+    // the test specialised away, where there is one: a shader that cannot
+    // discard, so the GPU tests depth before running it instead of after,
+    // which it has to for one that may wherever the draw writes depth.
+    {
+        const gpu::ColorControl control{ r[gpu::RB_COLORCONTROL] };
+        const bool alphaTestOff = !(control.AlphaTest() && control.AlphaFunc() != 7) ||
+                                  edramMode == gpu::EdramMode::DepthOnly;
+        if (!depthOnly && alphaTestOff && !g_earlyZHeld && vk::shaders::AlphaTestVariants() &&
+            pixel->translation.OnlyAlphaTestDiscards() && (!pixel->library || pixel->noAlphaTestLibrary))
+            key.noAlphaTest = 1;
+    }
     if (vk::pipeline::LegacyMode())
     {
         key.depthControl = depthControl;
@@ -1243,6 +1312,18 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     if (CountingPrimitives())
         NotePrimitives(topology, op.count, modeCntl, edramMode == gpu::EdramMode::DepthOnly, op.joins,
                        pixelStateChanged);
+    {
+        // Every translated pixel shader that writes colour 0 carries the alpha
+        // test's discard, unless the draw has it specialised away.
+        const shader::Translation& program = pixel->translation;
+        const gpu::ColorControl control{ r[gpu::RB_COLORCONTROL] };
+        const bool writesDepthOrStencil = (depthState.ZEnable() && depthState.ZWrite()) || depthState.StencilEnable();
+        const bool lateZ = writesDepthOrStencil && !key.noAlphaTest &&
+                           ((program.colourMask & 1) || program.kills || program.writesDepth || program.writesMemory);
+        const bool alphaTestOn = control.AlphaTest() && control.AlphaFunc() != 7;
+        PassTimesNoteDraw(lateZ, lateZ && !alphaTestOn && !control.AlphaToMask() && !program.kills &&
+                                     !program.writesDepth && !program.writesMemory);
+    }
     gpu::detail::SetCurrentDrawStage("Draw_Record");
     vk::record::Joining(op);
     colourTarget->draws++;

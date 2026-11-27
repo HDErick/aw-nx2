@@ -60,6 +60,14 @@ namespace gpu::watch
     // image pool's moves: the range is made writable in one call rather than
     // taking a fault a page. Any thread. `guestAddress` is virtual.
     void WillWrite(uint32_t guestAddress, uint32_t bytes);
+    // After this runtime has written guest memory: on Horizon, where the
+    // watch is kept by the guest's stores, the pages are marked written only
+    // now that the bytes are there. Any thread; nothing elsewhere.
+    void Wrote(uint32_t guestAddress, uint32_t bytes);
+    // Once a frame, ring consumer: on Horizon a slice of the watched pages is
+    // let go, as if written, so that every page is read again once in
+    // MW2_WATCH_AGE frames (512) whatever the watch missed. Nothing elsewhere.
+    void Age(uint64_t frame);
 
     // Nothing may have a system call write into guest memory: the kernel does
     // not fault on a read-only page, it fails the call (EFAULT, ERROR_NOACCESS). File reads
