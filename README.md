@@ -26,7 +26,7 @@ title update 17 and DLC packages, copied off the console they were bought on
 | Launcher (`aw-nx.nro`) | the one Homebrew Menu entry: campaign, multiplayer, Exo Zombies, bots and settings |
 | Multiplayer, disc (`awmp`) | works: signs in to the relay server, System Link games with bots (Team Deathmatch on Retreat, 3 against 3) |
 | Multiplayer, title update 17 (`awmp17`) | works with the player's update and packs: the owned map packs are in Map Select (Atlas Gorge, Havoc, Supremacy, Reckoning); Sideshow with 6 bots |
-| Exo Zombies (`awmp17`) | works: the launcher's entry, Outbreak, round 1 |
+| Exo Zombies (`awmp17`) | works: the launcher's entry, Outbreak, round 1 at 55 to 58 fps (OC, adaptive) |
 | Campaign to multiplayer | the game closes with a notice; opening it again carries on in multiplayer with the campaign's launch data |
 | Crossplay with Android (relay server) | the Switch signs in to the same relay as the Android port and was heard by, and heard, another player's Android copy there (copies only meet with the same title and network version); a match between them is untested |
 | Handheld / docked | tested handheld; docked untested (clocks are re-applied when the system changes them) |
@@ -47,6 +47,7 @@ fastest rates of the console's own tables.
 | Multiplayer, System Link on `mp_venus`, 6 bots | 40.3 | 44.6 | 56.0 | **55 to 57** |
 | Multiplayer (title update 17), `mp_sideshow` in a match, 6 bots | | | | **45.5** |
 | Campaign, Induction's opening (the heaviest scene tested) | 28.1 | | | **49.5** |
+| Exo Zombies (title update 17), Outbreak, round 1 | | | | **55 to 58** |
 | Menus, front end, virtual lobby | 60 | 60 | 60 | **60** |
 
 By the size of the frame (OC, adaptive): about 56 fps at 1,000 draws, 53.5 at
