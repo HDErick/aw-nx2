@@ -612,6 +612,7 @@ extern "C" [[noreturn]] void __wrap_svcExitProcess(void)
 extern "C" [[noreturn]] void MW2ReportBadIndirectCall(unsigned int guestAddress)
 {
     std::fprintf(stderr, "\n[E] ---- indirect call to %08X has no recompiled function ----\n", guestAddress);
+    LOGE("indirect call to %08X has no recompiled function", guestAddress);
     if (guestAddress == 0)
         std::fprintf(stderr, "[E] target is null: the guest read a function pointer that was never written\n");
     else if (guestAddress < PPC_CODE_BASE || guestAddress >= PPC_CODE_BASE + PPC_CODE_SIZE)

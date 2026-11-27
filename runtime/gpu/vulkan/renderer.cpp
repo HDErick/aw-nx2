@@ -349,7 +349,10 @@ bool vk::renderer::Initialise()
         g.guestQueries = VK_NULL_HANDLE;
     g.guestQueryRing = std::clamp(uint32_t(env::Number("MW2_QUERY_RING", kGuestQueryRing)),
                                   2 * kMaxGuestQueries, kGuestQueryRing);
-    vk::gpu_time::Start(g.physical, g.device, g.queue, vk::pipeline::QueueFamily(), StartScene());
+    // The chip's time is what the scene's size follows, and what the frame
+    // rate and the sun's shadows do where the run follows the device.
+    const bool scene = StartScene();
+    vk::gpu_time::Start(g.physical, g.device, g.queue, vk::pipeline::QueueFamily(), scene || adaptive::On());
     StartPassTimes();
 
     VkFenceCreateInfo fence{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };

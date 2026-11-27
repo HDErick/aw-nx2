@@ -112,8 +112,13 @@ endforeach()
 string(SHA256 SHADER_BUILD "${shader_build_text}")
 set_source_files_properties("${ROOT}/runtime/gpu/vulkan/shader_build.cpp" PROPERTIES
     COMPILE_DEFINITIONS "MW2_SHADER_BUILD=\"${SHADER_BUILD}\"")
+# Only copies of one release meet online: the network version is a hash of
+# this tag, or of "dev" when it is empty (runtime/version.cpp). The Android
+# app's releases are built without one (.github/workflows/android-release-aw.yml),
+# so the Switch leaves it empty too and plays with them.
+set(AW_NX_RELEASE_TAG "" CACHE STRING "The release tag the network version is made from; empty as the Android app's")
 set_source_files_properties("${ROOT}/runtime/version.cpp" PROPERTIES
-    COMPILE_DEFINITIONS "MW2_RELEASE_TAG=\"\"")
+    COMPILE_DEFINITIONS "MW2_RELEASE_TAG=\"${AW_NX_RELEASE_TAG}\"")
 
 file(READ "${PLAYLISTS}" playlists_hex HEX)
 string(LENGTH "${playlists_hex}" playlists_length)
