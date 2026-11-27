@@ -11,7 +11,9 @@ driver. The Switch-side approach (guest memory window, NVK on Tegra X1) follows
 [mw2nx](https://github.com/kyokoxdev/mw2nx).
 
 **No game data is included or ever committed.** You need your own AW Game Disc
-and Install Disc (USA/EUR 2014, no title update).
+and Install Disc (USA/EUR 2014). The map packs and Exo Zombies need your own
+title update 17 and DLC packages, copied off the console they were bought on
+([docs/dlc.md](docs/dlc.md)).
 
 ## Status
 
@@ -21,7 +23,11 @@ and Install Disc (USA/EUR 2014, no title update).
 | Campaign levels | playable; the first mission (Induction) was tested for minutes at a time |
 | Audio (XMA through FFmpeg, 5.1 to stereo via audout) | works |
 | Input (handheld Joy-Cons, controllers 1-4; positional: Switch B = Xbox A, Y = X) | works |
-| Multiplayer (`awmp`) | builds (`TITLE=awmp`), untested on the Switch |
+| Launcher (`aw-nx.nro`) | the one Homebrew Menu entry: campaign, multiplayer, Exo Zombies, bots and settings |
+| Multiplayer, disc (`awmp`) | works: signs in to the relay server, System Link games with bots (Team Deathmatch on Retreat, 3 against 3) |
+| Multiplayer, title update 17 (`awmp17`) | works with the player's update and packs: the owned map packs are in Map Select (Atlas Gorge, Havoc, Supremacy, Reckoning); Sideshow with 6 bots |
+| Exo Zombies (`awmp17`) | works: the launcher's entry, Outbreak, round 1 |
+| Campaign to multiplayer | the game closes with a notice; opening it again carries on in multiplayer with the campaign's launch data |
 | Handheld / docked | tested handheld; docked untested (clocks are re-applied when the system changes them) |
 
 ### Performance (Switch OLED, the first level, same scene replay)
@@ -45,6 +51,10 @@ as it was tested (about five minutes in the level).
 
 Menus and front end hold 60 fps. 30 fps in levels needs about 33 ms of GPU a
 frame. `MW2_FPS_LIMIT=30` paces at an even 30 where the GPU keeps up.
+
+Multiplayer matches with 6 bots (Retreat, Sideshow) run at 25 to 30 fps: 27 to
+35 ms of GPU a frame, and the renderer thread at 34 to 44 ms, 14 to 19 ms of it
+hashing texture reads. Exo Zombies on Outbreak is about 24 fps.
 
 What the defaults trade: `MW2_POST=light` turns off depth of field, glow
 (bloom), lens veil, chromatic aberration and distortion. The title's 2x/4x MSAA
