@@ -350,6 +350,16 @@ namespace
                 { "MW2_FPS_LIMIT", "Frame rate limit",
                   "30 is steadier where a level is too much for the console at 60.",
                   { { "60", "60 frames a second" }, { "30", "30 frames a second" } }, "60" },
+                { "MW2_ADAPTIVE", "Graphics",
+                  "Adaptive draws the scene a little smaller and leaves shadows out while the console is behind, "
+                  "and distant models simpler, nearer 60 frames a second. Full quality keeps every pixel, shadow "
+                  "and mesh, at 40 to 45 in a match.",
+                  { { "", "Adaptive" }, { "0", "Full quality" } }, "" },
+                { "MW2_CLOCKS", "Clocks",
+                  "With Horizon-OC (V2, Lite, OLED) the game asks for 1963 MHz of CPU and 1075 of GPU, about a "
+                  "tenth more frames; keep its RAM overclock off, which crashed the game. Stock stays at 1785 and "
+                  "921 MHz and lasts longer on battery.",
+                  { { "", "Overclocked where installed" }, { "stock", "Stock" } }, "" },
             };
         }
 
@@ -490,7 +500,8 @@ namespace
                                 "Left and right: how many computer players join the matches this console hosts "
                                 "(System Link, Create Game, a private match). Difficulty and teams are in Settings." });
             entries.push_back({ Action::Settings, "SETTINGS", "",
-                                "Your name, the network and relay server, unlocks, bots and the frame rate." });
+                                "Your name, the network and relay server, unlocks, bots, the frame rate, graphics "
+                                "and clocks." });
             entries.push_back({ Action::Quit, "QUIT", "", "Back to the Homebrew Menu." });
             return entries;
         }

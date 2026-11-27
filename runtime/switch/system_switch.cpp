@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -52,48 +53,150 @@ namespace
     // The clocks the game runs at. An application gets 1020 MHz of CPU and, in
     // the hand, 307.2 to 460.8 MHz of GPU: the recompiled title's main and
     // render threads are each a core's work, and the menus alone came to 36
-    // frames a second. These are rates of the console's own tables -- the CPU's
-    // boost rate, the GPU's highest (921.6 MHz; 768 is its docked one) -- and
-    // the system's are put back at exit. In a level the graphics chip is the
-    // limit, and its frame follows its clock.
+    // frames a second. The stock rates are the highest of the console's own
+    // tables -- the CPU's boost rate, the GPU's 921.6 MHz (768 is its docked
+    // one) -- and a multiplayer match ran 56 fps on them. The overclocked ones
+    // are Horizon-OC's CPU and GPU defaults for every Mariko console (V2,
+    // Lite, OLED), a tenth more frames at full quality; without its loader
+    // they land on the stock ones, so they are the default. The memory stays
+    // at 1600 MHz (see HocTopMemoryHz). The system's are put back at exit.
     struct Clock
     {
         PcvModuleId module;
+        u32 hocModule;          // hoc-clk's SysClkModule
         const char* name;
         const char* setting;
-        u32 standard;           // MHz, unless the setting says otherwise
+        u32 stock, overclock;   // MHz, unless the setting says otherwise
         ClkrstSession session{};
-        u32 before = 0, wanted = 0;
+        u32 before = 0, wanted = 0, seen = 0;
         bool open = false;
     };
     Clock g_clocks[] = {
-        { PcvModuleId_CpuBus, "CPU", "MW2_CPU_MHZ", 1785 },
-        { PcvModuleId_GPU, "GPU", "MW2_GPU_MHZ", 922 },
-        { PcvModuleId_EMC, "memory", "MW2_EMC_MHZ", 1600 },
+        { PcvModuleId_CpuBus, 0, "CPU", "MW2_CPU_MHZ", 1785, 1963 },
+        { PcvModuleId_GPU, 1, "GPU", "MW2_GPU_MHZ", 922, 1075 },
+        { PcvModuleId_EMC, 2, "memory", "MW2_EMC_MHZ", 1600, 1600 },
     };
     std::atomic<bool> g_clocksSet{ false };
     u64 g_clockCheck = 0;
+    bool g_overclock = true;
 
     u32 WantedMhz(const Clock& clock)
     {
         const char* text = std::getenv(clock.setting);
         const long mhz = text ? std::strtol(text, nullptr, 10) : 0;
-        return mhz > 0 ? u32(mhz) : clock.standard;
+        return mhz > 0 ? u32(mhz) : g_overclock ? clock.overclock : clock.stock;
+    }
+
+    // Horizon-OC's hoc-clk puts every clock it did not set itself back to
+    // stock on its next tick, 300 ms on: set behind its back, the GPU spent
+    // most of a match at 307.2 MHz (29 fps). Where it runs the game asks it
+    // instead, with the temporary override its overlay uses, and clears that
+    // at exit. Its own caps and thermal and power limits then apply.
+    Service g_hoc{};
+    bool g_hocOpen = false;
+    constexpr u32 kHocSetOverride = 8;
+    int g_hocChanges = 0;
+
+    // A request for a service no one has registered waits until one does;
+    // Atmosphère's sm answers whether it is there (65100).
+    bool HasService(const char* name)
+    {
+        const SmServiceName encoded = smEncodeName(name);
+        u8 has = 0;
+        const Result rc = hosversionAtLeast(12, 0, 0)
+                              ? tipcDispatchInOut(smGetServiceSessionTipc(), 65100, encoded, has)
+                              : serviceDispatchInOut(smGetServiceSession(), 65100, encoded, has);
+        return R_SUCCEEDED(rc) && has;
+    }
+
+    Result HocOverride(const Clock& clock, u32 hz)
+    {
+        const struct { u32 module, hz; } args{ clock.hocModule, hz };
+        return serviceDispatchIn(&g_hoc, kHocSetOverride, args);
+    }
+
+    // The memory's highest rate, above 1600 MHz only with Horizon-OC's loader
+    // overclocking it. On an OLED with it at 1866 (its default) the graphics
+    // chip faulted (2520-0000, the Vulkan device lost) in three of four
+    // full-quality matches -- one at 1600, which the loader moves into the
+    // 1331.2 MHz table -- and in none of five with it at 1600, so the game
+    // does not ask for it and says so when it is on.
+    u32 HocTopMemoryHz()
+    {
+        constexpr u32 kHocGetFreqList = 11;
+        u32 list[32]{}, count = 0;
+        const struct { u32 module, maxCount; } args{ 2, 32 };
+        SfDispatchParams params{};
+        params.buffer_attrs.attr0 = SfBufferAttr_HipcAutoSelect | SfBufferAttr_Out;
+        params.buffers[0] = { list, sizeof list };
+        if (R_FAILED(serviceDispatchImpl(&g_hoc, kHocGetFreqList, &args, sizeof args, &count, sizeof count, params)))
+            return 0;
+        u32 top = 0;
+        for (u32 i = 0; i < count && i < 32; i++) top = std::max(top, list[i]);
+        return top;
+    }
+
+    // The console's warmth and charge, every MW2_POWER_LOG seconds (60; 0 never).
+    bool g_ts = false, g_psm = false;
+    TsSession g_soc{}, g_board{};
+    u64 g_powerEvery = 0, g_powerLast = 0;
+
+    void LogPower()
+    {
+        float soc = 0.f, board = 0.f;
+        if (g_ts)
+        {
+            tsSessionGetTemperature(&g_soc, &soc);
+            tsSessionGetTemperature(&g_board, &board);
+        }
+        u32 charge = 0;
+        PsmChargerType charger = PsmChargerType_Unconnected;
+        if (g_psm)
+        {
+            psmGetBatteryChargePercentage(&charge);
+            psmGetChargerType(&charger);
+        }
+        char rates[96];
+        int at = 0;
+        for (Clock& clock : g_clocks)
+        {
+            u32 hz = 0;
+            if (clock.open) clkrstGetClockRate(&clock.session, &hz);
+            at += std::snprintf(rates + at, sizeof rates - size_t(at), "%s%s %.1f", at ? ", " : "", clock.name, hz / 1e6);
+        }
+        LOGI("power: SoC %.0f C, board %.0f C, battery %u%%, charger %s; %s MHz", soc, board, charge,
+             charger == PsmChargerType_Unconnected ? "none" :
+             charger == PsmChargerType_EnoughPower ? "enough power" : "low power", rates);
     }
 
     // What the system put back -- after sleep, or the console docked or
-    // taken out -- is set again, at most once every two seconds.
+    // taken out -- is set again, at most once every two seconds. hoc-clk
+    // keeps the override itself; what it does with it is only logged.
     void KeepClocks()
     {
         if (!g_clocksSet.load(std::memory_order_relaxed)) return;
         const u64 now = armGetSystemTick();
+        if (g_powerEvery && now - g_powerLast >= g_powerEvery)
+        {
+            g_powerLast = now;
+            LogPower();
+        }
         if (now - g_clockCheck < armNsToTicks(2000000000ull)) return;
         g_clockCheck = now;
         for (Clock& clock : g_clocks)
         {
             u32 hz = 0;
             if (!clock.open || R_FAILED(clkrstGetClockRate(&clock.session, &hz))) continue;
-            if (hz + 1000000 < clock.wanted)
+            if (g_hocOpen)
+            {
+                if (hz != clock.seen && g_hocChanges < 40)
+                {
+                    LOGI("clocks: hoc-clk has the %s at %.1f MHz%s", clock.name, hz / 1e6,
+                         ++g_hocChanges == 40 ? " (no more of these are logged)" : "");
+                }
+                clock.seen = hz;
+            }
+            else if (hz + 1000000 < clock.wanted)
             {
                 clkrstSetClockRate(&clock.session, clock.wanted);
                 LOGI("clocks: the system had the %s at %.1f MHz; %.1f again", clock.name, hz / 1e6,
@@ -119,13 +222,29 @@ void horizon::ApplyDefaults()
     // The title's 2x and 4x surfaces at one sample, as on Android; every
     // figure in docs/switches.md was taken so. MW2_NO_MSAA=0 multisamples.
     setenv("MW2_NO_MSAA", "1", 0);
-    // Horizon has no memory watch (gpu/memory_watch.cpp), so the 512 MB
-    // shadow of guest memory behind the frame arena was never read; it was a
-    // sixth of the heap, and a level ran out of the rest. Vertices stay in the
-    // guest's byte order, as they were with the shadow, so the shaders and
-    // both caches are unchanged: MW2_HOST_ORDER=1 has the copy exchange them.
+    // The 512 MB shadow of guest memory behind the frame arena was a sixth of
+    // the heap, and a level ran out of the rest. Horizon has no page
+    // protection to watch memory with; the recompiled stores mark the pages
+    // they write instead (gpu/memory_watch.cpp, MW2_WATCH=0 stops it), which
+    // keeps vertex copies and unchanged textures without the shadow. Vertices
+    // stay in the guest's byte order, so the shaders and both caches are
+    // unchanged: MW2_HOST_ORDER=1 has the copy exchange them.
     setenv("MW2_NO_SHADOW", "1", 0);
     setenv("MW2_HOST_ORDER", "0", 0);
+    // As on Android: the scene is drawn at 92 to 58% of its width as the
+    // frame needs (MW2_SCENE_DYNAMIC follows this unless set), and the
+    // governor turns the shadow map off and on. A multiplayer match at full
+    // quality was 42 to 44 fps at the stock clocks, 50 so. The launcher's
+    // Graphics setting writes MW2_ADAPTIVE=0 for the whole frame.
+    setenv("MW2_ADAPTIVE", "1", 0);
+    // With it, models change to their coarser meshes 4 times nearer
+    // (model_detail.cpp); where the last mesh stops being drawn stays the
+    // console's, so nothing disappears sooner. The campaign's opening went
+    // from 44.7 to 49.5 fps on the same views, the graphics chip 2.5 ms and
+    // the renderer's thread 3.7 ms lighter (fewer indices to convert); a
+    // multiplayer match kept its rate and drew the scene larger. 2 gave 1.6 fps.
+    if (std::strcmp(std::getenv("MW2_ADAPTIVE"), "0") != 0)
+        setenv("MW2_LOD_BIAS", "4", 0);
 #if !defined(AW_TITLE_MP)
     // .env is the multiplayer's as well (the launcher writes one for both);
     // the campaign plays with no network, as the Android app's does.
@@ -133,22 +252,27 @@ void horizon::ApplyDefaults()
         unsetenv(name);
 #endif
     LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s, post effects %s, no MSAA %s, no shadow %s,"
-         " host-order vertices %s",
+         " host-order vertices %s, adaptive %s, detail bias %s",
          std::getenv("MW2_PIPELINE_CACHE"), std::getenv("MW2_SHADER_CACHE"), std::getenv("MW2_ASYNC_PIPELINES"),
          std::getenv("MW2_POST"), std::getenv("MW2_NO_MSAA"), std::getenv("MW2_NO_SHADOW"),
-         std::getenv("MW2_HOST_ORDER"));
+         std::getenv("MW2_HOST_ORDER"), std::getenv("MW2_ADAPTIVE"),
+         std::getenv("MW2_LOD_BIAS") ? std::getenv("MW2_LOD_BIAS") : "1");
 }
 
 void horizon::SetClocks()
 {
+    // MW2_CLOCKS: unset or oc, the overclocked rates (the stock ones where
+    // the console has no overclock); stock, the stock ones; 0, the system's.
     const char* setting = std::getenv("MW2_CLOCKS");
     if ((setting && setting[0] == '0') || g_clocksSet.load()) return;
+    g_overclock = !(setting && std::strcmp(setting, "stock") == 0);
     if (R_FAILED(clkrstInitialize()))
     {
         LOGW("clocks: clkrst is not available; the system's clocks stay");
         return;
     }
-    char line[160];
+    g_hocOpen = HasService("hoc:clk") && R_SUCCEEDED(smGetService(&g_hoc, "hoc:clk"));
+    char line[200];
     int at = 0;
     for (Clock& clock : g_clocks)
     {
@@ -156,17 +280,72 @@ void horizon::SetClocks()
         clock.open = true;
         clkrstGetClockRate(&clock.session, &clock.before);
         clock.wanted = WantedMhz(clock) * 1000000u;
+        if (g_hocOpen)
+            HocOverride(clock, clock.wanted);
+        else
+        {
+            u32 now = 0;
+            if (R_SUCCEEDED(clkrstSetClockRate(&clock.session, clock.wanted)))
+                clkrstGetClockRate(&clock.session, &now);
+            // A rate between two of the table's lands on one of them: that is what is kept.
+            if (now) clock.wanted = now;
+        }
+    }
+    // hoc-clk sets an override on its next tick.
+    for (int wait = 0; g_hocOpen && wait < 30; ++wait)
+    {
+        bool landed = true;
+        for (Clock& clock : g_clocks)
+        {
+            u32 hz = 0;
+            if (clock.open && clock.before != clock.wanted && R_SUCCEEDED(clkrstGetClockRate(&clock.session, &hz)) &&
+                hz == clock.before)
+                landed = false;
+        }
+        if (landed) break;
+        svcSleepThread(50000000);
+    }
+    for (Clock& clock : g_clocks)
+    {
+        if (!clock.open) continue;
         u32 now = 0;
-        if (R_SUCCEEDED(clkrstSetClockRate(&clock.session, clock.wanted)))
-            clkrstGetClockRate(&clock.session, &now);
-        // A rate between two of the table's lands on one of them: that is what is kept.
-        if (now) clock.wanted = now;
+        clkrstGetClockRate(&clock.session, &now);
+        clock.seen = now;
         at += std::snprintf(line + at, sizeof line - size_t(at), "%s%s %.1f -> %.1f MHz", at ? ", " : "",
                             clock.name, clock.before / 1e6, now / 1e6);
     }
     g_clocksSet.store(true);
     g_clockCheck = armGetSystemTick();
-    LOGI("clocks: %s (%s)", line, Docked() ? "docked" : "handheld");
+    LOGI("clocks: %s (%s, %s rates%s)", line, Docked() ? "docked" : "handheld", g_overclock ? "overclocked" : "stock",
+         g_hocOpen ? ", asked of Horizon-OC's hoc-clk" : "");
+    if (g_hocOpen)
+    {
+        for (Clock& clock : g_clocks)
+            if (clock.open && clock.seen + 1000000 < clock.wanted && clock.seen < clock.stock * 1000000u)
+                LOGW("clocks: hoc-clk holds the %s at %.1f MHz, under the stock %u: its overlay's Uncapped"
+                     " Clocks lifts its cap in the hand", clock.name, clock.seen / 1e6, clock.stock);
+        if (const u32 top = HocTopMemoryHz(); top > 1600000000u)
+            LOGW("clocks: Horizon-OC's loader overclocks the memory to %.1f MHz, and with that on the graphics chip"
+                 " faulted mid-match (the Vulkan device lost) at any memory rate; mariko_emc_max_clock=1600000 in"
+                 " sdmc:/config/horizon-oc/config.ini turns it off at the next boot", top / 1e6);
+        else if (top)
+            LOGI("clocks: Horizon-OC's memory overclock is off (its rates go to %.1f MHz)", top / 1e6);
+    }
+    g_psm = R_SUCCEEDED(psmInitialize());
+    if (R_SUCCEEDED(tsInitialize()))
+    {
+        g_ts = R_SUCCEEDED(tsOpenSession(&g_soc, TsDeviceCode_LocationExternal));
+        if (g_ts && R_FAILED(tsOpenSession(&g_board, TsDeviceCode_LocationInternal)))
+        {
+            tsSessionClose(&g_soc);
+            g_ts = false;
+        }
+    }
+    const char* every = std::getenv("MW2_POWER_LOG");
+    const long seconds = every ? std::strtol(every, nullptr, 10) : 60;
+    g_powerEvery = seconds > 0 ? armNsToTicks(u64(seconds) * 1000000000ull) : 0;
+    g_powerLast = armGetSystemTick();
+    LogPower();
 }
 
 void horizon::RestoreClocks()
@@ -175,10 +354,18 @@ void horizon::RestoreClocks()
     for (Clock& clock : g_clocks)
         if (clock.open)
         {
-            if (clock.before) clkrstSetClockRate(&clock.session, clock.before);
+            if (g_hocOpen)
+                HocOverride(clock, 0);
+            else if (clock.before)
+                clkrstSetClockRate(&clock.session, clock.before);
             clkrstCloseSession(&clock.session);
             clock.open = false;
         }
+    if (g_hocOpen)
+    {
+        serviceClose(&g_hoc);
+        g_hocOpen = false;
+    }
     clkrstExit();
 }
 
@@ -190,6 +377,12 @@ void horizon::Initialise(int, char**)
     g_nifm = R_SUCCEEDED(nifmInitialize(NifmServiceType_User));
     // A game is not a menu left alone: no dimming, no sleeping, while it runs.
     appletSetMediaPlaybackState(true);
+    // Closing from the HOME menu otherwise ends the process there and then,
+    // the pipelines compiled since the last save lost with it. Held, the close
+    // is an exit request (Pump), the caches are written on the way out, and
+    // the system still ends the process itself 15 seconds on.
+    if (appletGetAppletType() == AppletType_Application && R_FAILED(appletLockExit()))
+        LOGW("the HOME menu's close cannot be held: what was compiled since the last save is lost with it");
 }
 
 void horizon::StartRecording()

@@ -2280,6 +2280,7 @@ void vk::textures::NewFrame()
     }
     g.lateReads.resize(kept);
     g.frame++;
+    gpu::watch::Age(g.frame);
     g.epoch++;
     if (!g.device) return;
     // Every half minute, what the cache holds and how much of it is in use.

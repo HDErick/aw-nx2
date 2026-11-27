@@ -61,11 +61,14 @@ namespace
     // The share of its width the scene was last drawn at, in percent
     // (report::Scene); 0 where it is never drawn smaller.
     std::atomic<uint32_t> g_scene{ 0 };
+    // report::Variant's.
+    std::atomic<const char*> g_variant{ nullptr };
     // The window's and the display's threads (report::Late).
     std::atomic<uint64_t> g_late[report::kLatenessCount]{}, g_lateCount[report::kLatenessCount]{};
 }
 
 void report::Scene(uint32_t percent) { g_scene.store(percent, std::memory_order_relaxed); }
+void report::Variant(const char* name) { g_variant.store(name, std::memory_order_relaxed); }
 
 void report::Late(Lateness of, uint64_t nanoseconds)
 {
@@ -298,9 +301,12 @@ void report::Frame(bool world)
         {
             auto took = [&](Time time) { return double(spent[time] - m.spentAtSample[time]) / 1e6 / double(m.frames); };
             auto each = [&](uint64_t now, uint64_t before) { return double(now - before) / double(m.frames); };
-            char scene[48] = "";
+            char scene[96] = "";
+            int sceneLength = 0;
             if (const uint32_t share = g_scene.load(std::memory_order_relaxed))
-                std::snprintf(scene, sizeof scene, "; the scene at %u%% of its width", share);
+                sceneLength = std::snprintf(scene, sizeof scene, "; the scene at %u%% of its width", share);
+            if (const char* const variant = g_variant.load(std::memory_order_relaxed))
+                std::snprintf(scene + sceneLength, sizeof scene - size_t(sceneLength), "; %s", variant);
             const Work& was = m.workAtSample;
             LOGI("report: second %.0f: %llu frames, %llu on time, the longest %.0f ms; a frame: the graphics chip"
                  " %.1f ms, the renderer's thread %.1f ms (%.1f waiting for the chip, %.1f reading textures,"

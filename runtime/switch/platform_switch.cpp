@@ -25,8 +25,28 @@ namespace
         return id;
     }
 
-    // An application has cores 0 to 2; the third is the system's.
-    constexpr u32 kAllCores = 0b111;
+    // An application has cores 0 to 2; the fourth is the system's, and a
+    // process whose NPDM allows it (an hbl.nsp patched for it, as mw2nx's
+    // forwarder is) may use it as well. MW2_CORE3=0 keeps to the three.
+    u32 AllCores()
+    {
+        static const u32 mask = [] {
+            u64 process = 0;
+            if (R_FAILED(svcGetInfo(&process, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) || !(process & 0b111))
+                process = 0b111;
+            u32 cores = u32(process & 0b1111);
+            const char* asked = std::getenv("MW2_CORE3");
+            if (asked && asked[0] == '0') cores &= 0b111;
+            LOGI("switch: the process may run on cores 0x%X; its threads use 0x%X%s", u32(process), cores,
+                 cores & 0b1000 ? "" : (process & 0b1000) ? " (MW2_CORE3=0)" : " (hbl.nsp keeps core 3 out)");
+            return cores;
+        }();
+        return mask;
+    }
+
+    // The title's frame threads, the main thread, the recorder and the
+    // texture readers: off the ring consumer's core.
+    u32 PerformanceCores() { return AllCores() & ~0b100u; }
 
     // Priorities: 0 is the highest an application may have, 0x3F the lowest.
     // The process's first thread runs at 0x2C.
@@ -70,22 +90,21 @@ void platform::LowerThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, k
 void platform::IdleThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, kIdlePriority); }
 void platform::GuestThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, kGuestPriority); }
 
-// Three cores. The ring consumer, the one stage every frame passes through,
-// has the last to itself as far as the others let it: they may still run
-// there when it waits, which a mask that kept them off would waste. The
-// title's threads are kept to the first two, which is where the system's own
-// work lands least.
+// Three cores, or four where the process has the system's. The ring consumer,
+// the one stage every frame passes through, has core 2 to itself as far as the
+// others let it: they may still run there when it waits, which a mask that
+// kept them off would waste. The title's frame threads are kept to the rest.
 void platform::SetThreadAffinity(ThreadAffinityRole role, uint32_t thread)
 {
     // Only the calling thread: Horizon names threads by handle, and a thread
     // id does not lead back to one.
     if (thread && thread != ThreadId()) return;
     s32 ideal = -1;   // unchanged
-    u32 mask = kAllCores;
+    u32 mask = AllCores();
     switch (role)
     {
     case ThreadAffinityRole::PrimeCore:       ideal = 2; mask = 0b100; break;
-    case ThreadAffinityRole::PerformanceCore: ideal = 0; mask = 0b011; break;
+    case ThreadAffinityRole::PerformanceCore: ideal = 0; mask = PerformanceCores(); break;
     case ThreadAffinityRole::WorkerCore:
     case ThreadAffinityRole::SpareCore:
     case ThreadAffinityRole::Default:         break;
@@ -93,7 +112,7 @@ void platform::SetThreadAffinity(ThreadAffinityRole role, uint32_t thread)
     if (ideal >= 0)
     {
         // The ideal core has to be in the mask at every step, the current one too.
-        svcSetThreadCoreMask(CUR_THREAD_HANDLE, -1, kAllCores);
+        svcSetThreadCoreMask(CUR_THREAD_HANDLE, -1, AllCores());
         svcSetThreadCoreMask(CUR_THREAD_HANDLE, ideal, mask);
     }
     else svcSetThreadCoreMask(CUR_THREAD_HANDLE, -1, mask);
@@ -104,9 +123,9 @@ uint32_t platform::CoreCount(ThreadAffinityRole role)
     switch (role)
     {
     case ThreadAffinityRole::PrimeCore:       return 1;
-    case ThreadAffinityRole::PerformanceCore: return 2;
+    case ThreadAffinityRole::PerformanceCore: return uint32_t(__builtin_popcount(PerformanceCores()));
     case ThreadAffinityRole::WorkerCore:
-    case ThreadAffinityRole::SpareCore:       return 3;
+    case ThreadAffinityRole::SpareCore:       return uint32_t(__builtin_popcount(AllCores()));
     case ThreadAffinityRole::Default:         return 0;
     }
     return 0;

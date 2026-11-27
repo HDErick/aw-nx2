@@ -249,6 +249,7 @@ namespace vk::renderer::detail
         entry.translation = std::move(built.translation);
         entry.module = built.module;
         entry.library = built.library;
+        entry.noAlphaTestLibrary = built.noAlphaTestLibrary;
         return entry;
     }
 
@@ -287,8 +288,9 @@ namespace vk::renderer::detail
     {
         const VkPipeline input = InputLibrary(key.topology);
         const VkPipeline output = OutputLibrary(key);
-        if (!input || !output) return VK_NULL_HANDLE;
-        const VkPipeline libraries[4] = { input, vertex.library, pixel.library, output };
+        const VkPipeline fragment = key.noAlphaTest ? pixel.noAlphaTestLibrary : pixel.library;
+        if (!input || !output || !fragment) return VK_NULL_HANDLE;
+        const VkPipeline libraries[4] = { input, vertex.library, fragment, output };
         const VkPipeline linked = Link(key, libraries, false);
         if (!linked) return VK_NULL_HANDLE;
         g.pipelinesLinked++;
@@ -385,6 +387,7 @@ namespace vk::renderer::detail
         for (auto& [hash, shader] : p.ready)
         {
             if (shader.library) vkDestroyPipeline(g.device, shader.library, nullptr);
+            if (shader.noAlphaTestLibrary) vkDestroyPipeline(g.device, shader.noAlphaTestLibrary, nullptr);
             if (shader.module) vkDestroyShaderModule(g.device, shader.module, nullptr);
         }
         p.ready.clear();

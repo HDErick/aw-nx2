@@ -59,11 +59,22 @@ namespace vk::shaders
     VkPipeline MakeLibrary(VkGraphicsPipelineLibraryFlagsEXT part, const VkPipelineShaderStageCreateInfo* stage,
                            VkGraphicsPipelineCreateInfo info, void* next = nullptr);
 
+    // The specialisation a pixel shader's stage is given for a draw with the
+    // alpha test off: shader::kAlphaTestSpecId false.
+    const VkSpecializationInfo* NoAlphaTest();
+    // Whether pixel shaders are given that form at all; MW2_EARLY_Z=0 keeps
+    // the one form for every draw.
+    bool AlphaTestVariants();
+
     struct Built
     {
         shader::Translation translation;
         VkShaderModule module = VK_NULL_HANDLE;   // null when it did not translate, or the driver refused it
         VkPipeline library = VK_NULL_HANDLE;      // null on a device without pipeline libraries
+        // A pixel shader's library with the alpha test specialised away
+        // (shader::kAlphaTestSpecId), for the draws with the test off; only
+        // where the test is all that discards (OnlyAlphaTestDiscards).
+        VkPipeline noAlphaTestLibrary = VK_NULL_HANDLE;
         // Whether the driver found the library in the pipeline cache: 1 it
         // did, 0 it compiled it, -1 it does not say (or there is no library).
         int fromCache = -1;

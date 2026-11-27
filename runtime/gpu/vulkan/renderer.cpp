@@ -40,6 +40,7 @@ void vk::renderer::Idle() {}
 #include "../../render_size.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace vk::renderer::detail
 {
@@ -48,6 +49,20 @@ namespace vk::renderer::detail
 
 namespace
 {
+    // Shutdown's steps that took long enough to matter: on the Switch it runs
+    // in the 15 seconds the HOME menu's close leaves the game.
+    struct ShutdownSteps
+    {
+        std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+        void Done(const char* what)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - began).count();
+            if (ms >= 200) LOGI("renderer: shutting down, %s took %lld ms", what, ms);
+            began = now;
+        }
+    };
+
     struct Compiled
     {
         bool checked = false, current = true;
@@ -629,18 +644,25 @@ void vk::renderer::Shutdown()
 {
     if (!g.device) return;
     g.ready = false;
+    ShutdownSteps steps;
     // Before anything is destroyed, the display table's pipeline included: the
     // last frames are still on the GPU, and they use it -- and the last
     // commands may still be with the recorder thread.
     vk::record::Stop();
+    steps.Done("the recorder");
     StopWarmupScheduler();
+    steps.Done("the warm-up");
     vkDeviceWaitIdle(g.device);
+    steps.Done("the GPU's last work");
     vk::gpu_time::Stop();
     StopPassTimes();
     SceneReport();
     StopPreparing();
+    steps.Done("the shader workers");
     vk::display::Shutdown();
+    steps.Done("the display table");
     SaveCachesAtEnd();
+    steps.Done("saving the caches");
     SummariseTargets();
     ClearRenderPassCache();
     g.pipelineCount = g.pipelines.size();
@@ -655,6 +677,7 @@ void vk::renderer::Shutdown()
     for (auto& [hash, shader] : g.shaders)
     {
         if (shader.library) vkDestroyPipeline(g.device, shader.library, nullptr);
+        if (shader.noAlphaTestLibrary) vkDestroyPipeline(g.device, shader.noAlphaTestLibrary, nullptr);
         if (shader.module) vkDestroyShaderModule(g.device, shader.module, nullptr);
     }
     for (auto& [key, target] : g.targets) DestroyTarget(target);
@@ -728,6 +751,7 @@ void vk::renderer::Shutdown()
     for (State::Slot& slot : g.slots) slot = State::Slot{};
     g.recording = false;
     g.device = VK_NULL_HANDLE;
+    steps.Done("destroying the rest");
 }
 
 bool vk::renderer::Ready() { return g.ready; }

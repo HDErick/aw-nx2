@@ -981,7 +981,7 @@ index bdd6bf6c26b..060bee02b12 100644
        struct nvk_push_descriptor_set *push_set = desc->sets[set_idx].push;
        uint64_t push_set_addr;
 diff --git a/src/nouveau/vulkan/nvk_cmd_buffer.h b/src/nouveau/vulkan/nvk_cmd_buffer.h
-index 324a2b7f555..49313d20e26 100644
+index 324a2b7f555..fcd1694e8ad 100644
 --- a/src/nouveau/vulkan/nvk_cmd_buffer.h
 +++ b/src/nouveau/vulkan/nvk_cmd_buffer.h
 @@ -121,6 +121,22 @@ struct nvk_descriptor_state {
@@ -1007,7 +1007,33 @@ index 324a2b7f555..49313d20e26 100644
  };
  
  #define nvk_descriptor_state_get_root(desc, member, dst) do { \
-@@ -210,9 +226,47 @@ struct nvk_graphics_state {
+@@ -199,8 +215,25 @@ struct nvk_rendering_state {
+    /* True if all the conditions are met to allow rendering to linear */
+    bool linear;
+ 
++   /* nvk_zcull_suspended as it was when this rendering instance began */
++   bool zcull_suspended;
++
+ };
+ 
++/* Diagnostic for the application that links NVK in: while non-zero, rendering
++ * instances begun from then on neither use nor store ZCULL, so frames with and
++ * without it can be compared in one run. Set it only between rendering
++ * instances, on the thread recording them.
++ */
++extern volatile int nvk_zcull_suspended;
++
++/* Which way the application's depth tests face, for ZCULL to keep the bound it
++ * can cull against: non-zero for GREATER/GEQUAL, a depth range reversed so
++ * that it is cleared to 0. ZCULL culls nothing for tests facing the other way.
++ * Read as each rendering instance begins.
++ */
++extern volatile int nvk_zcull_greater;
++
+ struct nvk_graphics_state {
+    struct nvk_rendering_state render;
+    struct nvk_descriptor_state descriptors;
+@@ -210,9 +243,47 @@ struct nvk_graphics_state {
  
     struct nvk_cbuf_group {
        uint16_t dirty;
@@ -1055,7 +1081,7 @@ index 324a2b7f555..49313d20e26 100644
     /* Used for meta save/restore */
     VkDeviceAddressRangeKHR vb0;
  
-@@ -227,6 +281,200 @@ struct nvk_compute_state {
+@@ -227,6 +298,200 @@ struct nvk_compute_state {
     bool active_compute_invocations_query;
  };
  
@@ -1256,7 +1282,7 @@ index 324a2b7f555..49313d20e26 100644
  struct nvk_cmd_push {
     void *map;
     uint64_t addr;
-@@ -243,6 +491,16 @@ struct nvk_cmd_buffer {
+@@ -243,6 +508,16 @@ struct nvk_cmd_buffer {
        struct nvk_graphics_state gfx;
        struct nvk_compute_state cs;
        VkQueryPipelineStatisticFlags inherited_pipeline_statistics;
@@ -1273,7 +1299,7 @@ index 324a2b7f555..49313d20e26 100644
     } state;
  
     /** List of nvk_cmd_mem
-@@ -285,6 +543,81 @@ VK_DEFINE_HANDLE_CASTS(nvk_cmd_buffer, vk.base, VkCommandBuffer,
+@@ -285,6 +560,81 @@ VK_DEFINE_HANDLE_CASTS(nvk_cmd_buffer, vk.base, VkCommandBuffer,
  
  extern const struct vk_command_buffer_ops nvk_cmd_buffer_ops;
  
@@ -1355,7 +1381,7 @@ index 324a2b7f555..49313d20e26 100644
  static inline struct nvk_device *
  nvk_cmd_buffer_device(struct nvk_cmd_buffer *cmd)
  {
-@@ -315,6 +648,58 @@ nvk_cmd_buffer_push(struct nvk_cmd_buffer *cmd, uint32_t dw_count)
+@@ -315,6 +665,58 @@ nvk_cmd_buffer_push(struct nvk_cmd_buffer *cmd, uint32_t dw_count)
     return &cmd->push;
  }
  
@@ -1415,7 +1441,7 @@ index 324a2b7f555..49313d20e26 100644
  nvk_cmd_buffer_push_indirect(struct nvk_cmd_buffer *cmd,
                               uint64_t addr, uint32_t dw_count);
 diff --git a/src/nouveau/vulkan/nvk_cmd_draw.c b/src/nouveau/vulkan/nvk_cmd_draw.c
-index eac173e766d..b5ba12aaa83 100644
+index eac173e766d..f45c933d9b1 100644
 --- a/src/nouveau/vulkan/nvk_cmd_draw.c
 +++ b/src/nouveau/vulkan/nvk_cmd_draw.c
 @@ -774,6 +774,137 @@ nvk_cmd_buffer_dirty_render_pass(struct nvk_cmd_buffer *cmd)
@@ -1610,7 +1636,50 @@ index eac173e766d..b5ba12aaa83 100644
  
     if (cmd->vk.level != VK_COMMAND_BUFFER_LEVEL_PRIMARY &&
         (pBeginInfo->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT)) {
-@@ -1939,6 +2098,32 @@ nvk_CmdEndRendering2KHR(VkCommandBuffer commandBuffer,
+@@ -1192,6 +1351,9 @@ nvk_get_zcull_plane(struct nvk_rendering_state *render) {
+    return NULL;
+ }
+ 
++volatile int nvk_zcull_suspended = 0;
++volatile int nvk_zcull_greater = 0;
++
+ static uint32_t
+ nvk_vk_format_to_zcull_format(VkFormat format) {
+    switch (format) {
+@@ -1533,7 +1695,9 @@ nvk_CmdBeginRendering(VkCommandBuffer commandBuffer,
+ 
+    /* TODO: zcull for depth-stencil */
+    struct nvk_zcull_plane *zcull_plane = nvk_get_zcull_plane(render);
++   render->zcull_suspended = nvk_zcull_suspended != 0;
+    bool use_zcull = pdev->info.has_zcull_info &&
++      !render->zcull_suspended &&
+       pRenderingInfo->pDepthAttachment != NULL &&
+       pRenderingInfo->pDepthAttachment->imageView != VK_NULL_HANDLE &&
+       pRenderingInfo->pDepthAttachment->loadOp != VK_ATTACHMENT_LOAD_OP_NONE &&
+@@ -1604,9 +1768,11 @@ nvk_CmdBeginRendering(VkCommandBuffer commandBuffer,
+       VkFormat fmt = render->depth_att.iview->vk.format;
+       P_IMMD(p, NV9097, SET_ZCULL_DIR_FORMAT, {
+          /* I've tried a variety of depthCompareOp values and depth clear
+-          * values, but the blob seems to always use ZDIR_LESS
++          * values, but the blob seems to always use ZDIR_LESS. An application
++          * whose depth range is reversed says so (nvk_zcull_greater): with
++          * ZDIR_LESS its GEQUAL tests are never culled.
+           */
+-         .zdir = ZDIR_LESS,
++         .zdir = nvk_zcull_greater ? ZDIR_GREATER : ZDIR_LESS,
+          .zformat = nvk_vk_format_to_zcull_format(fmt),
+       });
+ 
+@@ -1831,7 +1997,7 @@ nvk_CmdEndRendering2KHR(VkCommandBuffer commandBuffer,
+    struct nvk_rendering_state *render = &cmd->state.gfx.render;
+ 
+    struct nvk_zcull_plane* zcull_plane = nvk_get_zcull_plane(render);
+-   if (zcull_plane &&
++   if (zcull_plane && !render->zcull_suspended &&
+        render->depth_att.store_op == VK_ATTACHMENT_STORE_OP_STORE) {
+       struct nv_push *p = nvk_cmd_buffer_push(cmd, 2);
+       P_IMMD(p, NV9097, STORE_ZCULL, 0);
+@@ -1939,6 +2105,32 @@ nvk_CmdEndRendering2KHR(VkCommandBuffer commandBuffer,
     }
  }
  
@@ -1643,7 +1712,7 @@ index eac173e766d..b5ba12aaa83 100644
  void
  nvk_cmd_bind_graphics_shader(struct nvk_cmd_buffer *cmd,
                               const mesa_shader_stage stage,
-@@ -1959,6 +2144,13 @@ nvk_cmd_bind_graphics_shader(struct nvk_cmd_buffer *cmd,
+@@ -1959,6 +2151,13 @@ nvk_cmd_bind_graphics_shader(struct nvk_cmd_buffer *cmd,
  
     cmd->state.gfx.shaders[stage] = shader;
     cmd->state.gfx.shaders_dirty |= mesa_to_vk_shader_stage(stage);
@@ -1657,7 +1726,7 @@ index eac173e766d..b5ba12aaa83 100644
  }
  
  #define NVK_MME_TESS_PARAMS(domain, spacing, prims) \
-@@ -2303,12 +2495,71 @@ const struct nvk_mme_test_case nvk_mme_set_tess_params_tests[] = {{
+@@ -2303,12 +2502,71 @@ const struct nvk_mme_test_case nvk_mme_set_tess_params_tests[] = {{
  },
  {}};
  
@@ -1729,7 +1798,7 @@ index eac173e766d..b5ba12aaa83 100644
     /* Map shader types to shaders */
     struct nvk_shader *type_shader[6] = { NULL, };
     uint32_t types_dirty = 0;
-@@ -2346,6 +2597,10 @@ nvk_cmd_flush_gfx_shaders(struct nvk_cmd_buffer *cmd)
+@@ -2346,6 +2604,10 @@ nvk_cmd_flush_gfx_shaders(struct nvk_cmd_buffer *cmd)
                         sizeof(cbuf_group->cbufs[i])) != 0) {
                 cbuf_group->cbufs[i] = cbuf_map->cbufs[i];
                 cbuf_group->dirty |= BITFIELD_BIT(i);
@@ -1740,7 +1809,7 @@ index eac173e766d..b5ba12aaa83 100644
              }
           }
        }
-@@ -2394,6 +2649,14 @@ nvk_cmd_flush_gfx_shaders(struct nvk_cmd_buffer *cmd)
+@@ -2394,6 +2656,14 @@ nvk_cmd_flush_gfx_shaders(struct nvk_cmd_buffer *cmd)
        nv_push_raw(p, &last_vtgm->push_dw[dw_start], dw_count);
     }
  
@@ -1755,7 +1824,7 @@ index eac173e766d..b5ba12aaa83 100644
     cmd->state.gfx.shaders_dirty = 0;
  }
  
-@@ -4214,6 +4477,143 @@ nvk_flush_cb_state(struct nvk_cmd_buffer *cmd)
+@@ -4214,6 +4484,143 @@ nvk_flush_cb_state(struct nvk_cmd_buffer *cmd)
     }
  }
  
@@ -1899,7 +1968,7 @@ index eac173e766d..b5ba12aaa83 100644
  void
  nvk_cmd_flush_gfx_dynamic_state(struct nvk_cmd_buffer *cmd)
  {
-@@ -4223,6 +4623,14 @@ nvk_cmd_flush_gfx_dynamic_state(struct nvk_cmd_buffer *cmd)
+@@ -4223,6 +4630,14 @@ nvk_cmd_flush_gfx_dynamic_state(struct nvk_cmd_buffer *cmd)
     if (!vk_dynamic_graphics_state_any_dirty(dyn))
        return;
  
@@ -1914,7 +1983,7 @@ index eac173e766d..b5ba12aaa83 100644
     nvk_flush_vi_state(cmd);
     nvk_flush_ia_state(cmd);
     nvk_flush_ts_state(cmd);
-@@ -4324,6 +4732,78 @@ nvk_mme_bind_cbuf_desc(struct mme_builder *b)
+@@ -4324,6 +4739,78 @@ nvk_mme_bind_cbuf_desc(struct mme_builder *b)
     mme_emit(b, cb);
  }
  
@@ -1993,7 +2062,7 @@ index eac173e766d..b5ba12aaa83 100644
  void
  nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
  {
-@@ -4332,13 +4812,29 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
+@@ -4332,13 +4819,29 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
     const uint32_t min_cbuf_alignment = nvk_min_cbuf_alignment(&pdev->info);
     struct nvk_descriptor_state *desc = &cmd->state.gfx.descriptors;
  
@@ -2025,7 +2094,7 @@ index eac173e766d..b5ba12aaa83 100644
     for (mesa_shader_stage stage = 0; stage < MESA_SHADER_MESH_STAGES; stage++) {
        const struct nvk_shader *shader = cmd->state.gfx.shaders[stage];
        if (shader == NULL)
-@@ -4348,7 +4844,37 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
+@@ -4348,7 +4851,37 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
        assert(group < ARRAY_SIZE(cbuf_shaders));
        cbuf_shaders[group] = shader;
     }
@@ -2063,7 +2132,7 @@ index eac173e766d..b5ba12aaa83 100644
     bool bound_any_cbuf = false;
     for (uint32_t g = 0; g < ARRAY_SIZE(cbuf_shaders); g++) {
        if (cbuf_shaders[g] == NULL)
-@@ -4358,6 +4884,12 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
+@@ -4358,6 +4891,12 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
        const struct nvk_cbuf_map *cbuf_map = &shader->cbuf_map;
        struct nvk_cbuf_group *group = &cmd->state.gfx.cbuf_groups[g];
  
@@ -2076,7 +2145,7 @@ index eac173e766d..b5ba12aaa83 100644
        /* We only bother to re-bind cbufs that are in use */
        const uint32_t rebind =
           group->dirty & BITFIELD_MASK(cbuf_map->cbuf_count);
-@@ -4372,6 +4904,10 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
+@@ -4372,6 +4911,10 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
              continue;
  
           bound_any_cbuf = true;
@@ -2087,7 +2156,7 @@ index eac173e766d..b5ba12aaa83 100644
  
           struct nvk_buffer_address ba;
           if (nvk_cmd_buffer_get_cbuf_addr(cmd, desc, shader, cbuf, &ba)) {
-@@ -4381,6 +4917,15 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
+@@ -4381,6 +4924,15 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
  
              struct nv_push *p = nvk_cmd_buffer_push(cmd, 6);
  
@@ -2103,7 +2172,7 @@ index eac173e766d..b5ba12aaa83 100644
              if (ba.size > 0) {
                 P_MTHD(p, NV9097, SET_CONSTANT_BUFFER_SELECTOR_A);
                 P_NV9097_SET_CONSTANT_BUFFER_SELECTOR_A(p, ba.size);
-@@ -4392,6 +4937,16 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
+@@ -4392,6 +4944,16 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
                 .valid = ba.size > 0,
                 .shader_slot = c,
              });
@@ -2120,7 +2189,7 @@ index eac173e766d..b5ba12aaa83 100644
           } else {
              uint64_t desc_addr =
                 nvk_cmd_buffer_get_cbuf_descriptor_addr(cmd, desc, cbuf);
-@@ -4404,6 +4959,17 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
+@@ -4404,6 +4966,17 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
                 P_INLINE_DATA(p, desc_addr >> 32);
                 P_INLINE_DATA(p, desc_addr);
              } else {
@@ -2138,7 +2207,7 @@ index eac173e766d..b5ba12aaa83 100644
                 struct nv_push *p = nvk_cmd_buffer_push(cmd, 2);
  
                 P_1INC(p, NV9097, CALL_MME_MACRO(NVK_MME_BIND_CBUF_DESC));
-@@ -4428,7 +4994,155 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
+@@ -4428,8 +5001,156 @@ nvk_cmd_flush_gfx_cbufs(struct nvk_cmd_buffer *cmd)
        P_1INC(p, NV9097, CALL_MME_MACRO(NVK_MME_SELECT_CB0));
        P_INLINE_DATA(p, 0);
     }
@@ -2185,8 +2254,8 @@ index eac173e766d..b5ba12aaa83 100644
 +                   (size_t)MAX2(shader->push_dw_count,
 +                                shader->vtgm_push_dw_count) * 4);
 +   }
-+}
-+
+ }
+ 
 +static void
 +nvk_sw_count_before_flush(struct nvk_cmd_buffer *cmd)
 +{
@@ -2289,12 +2358,13 @@ index eac173e766d..b5ba12aaa83 100644
 +   }
 +   cmd->state.sw.measuring_pipe = false;
 +   nvk_sw_measured_copy(cmd, state);
- }
++}
 +#endif
- 
++
  static void
  nvk_cmd_flush_gfx_state(struct nvk_cmd_buffer *cmd)
-@@ -4443,10 +5157,37 @@ nvk_cmd_flush_gfx_state(struct nvk_cmd_buffer *cmd)
+ {
+@@ -4443,10 +5164,37 @@ nvk_cmd_flush_gfx_state(struct nvk_cmd_buffer *cmd)
                                         dev->interlock_memory->va->addr);
        }
     }
@@ -2332,7 +2402,7 @@ index eac173e766d..b5ba12aaa83 100644
  
     if (NAK_CAN_PRINTF)
        nvk_cmd_buffer_flush_printf_buffer(cmd, &cmd->state.gfx.descriptors);
-@@ -4663,12 +5404,31 @@ nvk_cmd_bind_vertex_buffer(struct nvk_cmd_buffer *cmd, uint32_t vb_idx,
+@@ -4663,12 +5411,31 @@ nvk_cmd_bind_vertex_buffer(struct nvk_cmd_buffer *cmd, uint32_t vb_idx,
        cmd->state.gfx.vb0 = addr_range;
  
     struct nv_push *p = nvk_cmd_buffer_push(cmd, 5);
@@ -2364,7 +2434,7 @@ index eac173e766d..b5ba12aaa83 100644
  }
  
  VKAPI_ATTR void VKAPI_CALL
-@@ -4678,6 +5438,9 @@ nvk_CmdBindVertexBuffers3KHR(VkCommandBuffer commandBuffer,
+@@ -4678,6 +5445,9 @@ nvk_CmdBindVertexBuffers3KHR(VkCommandBuffer commandBuffer,
                               const VkBindVertexBuffer3InfoKHR* pBindingInfos)
  {
     VK_FROM_HANDLE(nvk_cmd_buffer, cmd, commandBuffer);
@@ -2374,7 +2444,7 @@ index eac173e766d..b5ba12aaa83 100644
  
     vk_cmd_set_vertex_binding_strides2(&cmd->vk, firstBinding,
                                         bindingCount, pBindingInfos);
-@@ -4693,6 +5456,9 @@ nvk_CmdBindVertexBuffers3KHR(VkCommandBuffer commandBuffer,
+@@ -4693,6 +5463,9 @@ nvk_CmdBindVertexBuffers3KHR(VkCommandBuffer commandBuffer,
  
        nvk_cmd_bind_vertex_buffer(cmd, idx, addr_range);
     }
@@ -2384,7 +2454,7 @@ index eac173e766d..b5ba12aaa83 100644
  }
  
  static void
-@@ -4933,15 +5699,44 @@ nvk_CmdDraw(VkCommandBuffer commandBuffer,
+@@ -4933,15 +5706,44 @@ nvk_CmdDraw(VkCommandBuffer commandBuffer,
     if (unlikely(!vertexCount || !instanceCount))
        return;
  
@@ -2429,7 +2499,7 @@ index eac173e766d..b5ba12aaa83 100644
  }
  
  VKAPI_ATTR void VKAPI_CALL
-@@ -5111,9 +5906,29 @@ nvk_CmdDrawIndexed(VkCommandBuffer commandBuffer,
+@@ -5111,9 +5913,29 @@ nvk_CmdDrawIndexed(VkCommandBuffer commandBuffer,
     if (unlikely(!indexCount || !instanceCount))
        return;
  
@@ -2459,7 +2529,7 @@ index eac173e766d..b5ba12aaa83 100644
     P_1INC(p, NV9097, CALL_MME_MACRO(NVK_MME_DRAW_INDEXED));
     P_INLINE_DATA(p, 0 /* draw_index */);
     P_INLINE_DATA(p, indexCount);
-@@ -5121,6 +5936,18 @@ nvk_CmdDrawIndexed(VkCommandBuffer commandBuffer,
+@@ -5121,6 +5943,18 @@ nvk_CmdDrawIndexed(VkCommandBuffer commandBuffer,
     P_INLINE_DATA(p, firstIndex);
     P_INLINE_DATA(p, vertexOffset);
     P_INLINE_DATA(p, firstInstance);

@@ -79,6 +79,7 @@ void vk::pipeline::OnDeviceLost(void (*)(const char*)) {}
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <shared_mutex>
 #include <string>
@@ -1461,48 +1462,113 @@ namespace
     // `last`: the run is ending. The index and the log's line otherwise wait
     // for kSayEvery, since the warm-up saves after every few pipelines.
     constexpr auto kSayEvery = std::chrono::seconds(10);
+
+    // How long, at least, between two writes of the cache's file while the
+    // run goes on, MW2_PIPELINE_CACHE_SAVE_SECONDS. On the Switch the cache
+    // is one file of 140 MB a few matches in, and a handful of new pipelines
+    // wrote all of it again every 30 seconds: three seconds of the SD card
+    // each time. The run's end writes it whatever this says.
+    std::chrono::seconds CacheWriteEvery()
+    {
+#ifdef MW2_SWITCH
+        constexpr uint64_t kSeconds = 120;
+#else
+        constexpr uint64_t kSeconds = 0;
+#endif
+        static const uint64_t seconds = env::Number("MW2_PIPELINE_CACHE_SAVE_SECONDS", kSeconds);
+        return std::chrono::seconds(seconds);
+    }
+
+    // And how much it has to have grown, MW2_PIPELINE_CACHE_SAVE_KB, while
+    // the game is played. A match on a map played before adds 400 KB to the
+    // Switch's 140 MB, and the 3.6 seconds of writing it all made frames of
+    // 60 to 130 ms as the level's own reads from the card waited. What is
+    // left is written as the game closes (the HOME menu's close too, held
+    // for it: horizon::Initialise); were it lost, the list in shaders.bin,
+    // written every few seconds, has the loading screen build it again.
+    size_t CacheWriteGrowth()
+    {
+#ifdef MW2_SWITCH
+        constexpr uint64_t kKilobytes = 8192;
+#else
+        constexpr uint64_t kKilobytes = 0;
+#endif
+        static const uint64_t kilobytes = env::Number("MW2_PIPELINE_CACHE_SAVE_KB", kKilobytes);
+        return size_t(kilobytes) << 10;
+    }
+
     void SaveCache(bool last = false)
     {
-        std::unique_lock lock(c.lock);
         // Do not persist cache blobs to disk on Mali by default --
         // in-session use only. MW2_PERSIST_PIPELINE_CACHE=1 keeps saving.
         if (!PersistCache()) return;
         const char* path = CachePath();
-        if (!path || !g.cache) return;
-        const size_t size = CacheBytes(g.cache);
-        if (!size) return;
-        // Nothing new since it was last written: the driver's cache only
-        // grows, and the warm-up asks after every few pipelines whether or
-        // not they were in it already -- 147 times in a hundred seconds of a
-        // level played before, 10 MB to the phone's storage each time.
-        if (size != g.cacheSavedBytes)
-        {
-            size_t got = size;
-            // The copy is as large as the cache, 48 MB a level in on the
-            // Switch; with no room for it the save waits for the next one
-            // instead of ending the game.
-            std::unique_ptr<uint8_t[]> data(new (std::nothrow) uint8_t[size]);
-            if (!data)
-            {
-                LOGW("pipeline: no room for a %zu KB copy of the pipeline cache; it is saved later", size / 1024);
-                return;
-            }
-            if (vkGetPipelineCacheData(g.device, g.cache, &got, data.get()) != VK_SUCCESS) return;
+        if (!path) return;
+        // One saver at a time: the thread, or the run's end.
+        static std::mutex saving;
+        static std::chrono::steady_clock::time_point written = std::chrono::steady_clock::now();
+        std::lock_guard one(saving);
+        const uint64_t budget = CacheBudget();
+        const auto now = std::chrono::steady_clock::now();
+        // With no budget nothing closes, and nothing needs the cache's size
+        // until it is to be written: asking it walks every object in it.
+        if (!last && !budget && now - written < CacheWriteEvery()) return;
 
+        size_t size = 0, got = 0;
+        std::unique_ptr<uint8_t[]> data;
+        {
+            // Shared, and only while the copy is made: a creation is held
+            // back by it (alone, under NVK), and was by the write to storage
+            // as well -- the 1.9 second stalls of a Switch match.
+            std::shared_lock lock(c.lock);
+            if (!g.cache) return;
+            size = CacheBytes(g.cache);
+            if (!size) return;
+            // Nothing new since it was last written: the driver's cache only
+            // grows, and the warm-up asks after every few pipelines whether or
+            // not they were in it already -- 147 times in a hundred seconds of a
+            // level played before, 10 MB to the phone's storage each time.
+            const bool closes = budget && size >= budget / kCacheParts;
+            const bool grown = size >= g.cacheSavedBytes + CacheWriteGrowth();
+            const bool due = last || closes || (now - written >= CacheWriteEvery() && grown);
+            if (size != g.cacheSavedBytes && due)
+            {
+                got = size;
+                // The copy is as large as the cache, 48 MB a level in on the
+                // Switch; with no room for it the save waits for the next one
+                // instead of ending the game.
+                data.reset(new (std::nothrow) uint8_t[size]);
+                if (!data)
+                {
+                    LOGW("pipeline: no room for a %zu KB copy of the pipeline cache; it is saved later", size / 1024);
+                    return;
+                }
+                if (vkGetPipelineCacheData(g.device, g.cache, &got, data.get()) != VK_SUCCESS) return;
+            }
+        }
+        if (data)
+        {
             PipelineCacheHeader header{};
             header.vendorID = g.deviceProperties.vendorID;
             header.deviceID = g.deviceProperties.deviceID;
             header.driverVersion = g.deviceProperties.driverVersion;
             std::memcpy(header.pipelineCacheUUID, g.deviceProperties.pipelineCacheUUID, VK_UUID_SIZE);
             header.dataSize = got;
+            const auto began = std::chrono::steady_clock::now();
             if (!ReplaceFile(path, &header, sizeof header, data.get(), got)) return;
+            data.reset();
+            written = std::chrono::steady_clock::now();
             g.cacheSavedBytes = size;
-            LOGI("pipeline: wrote %zu KB of pipeline cache to %s", (got + sizeof header) / 1024, path);
+            LOGI("pipeline: wrote %zu KB of pipeline cache to %s in %lld ms", (got + sizeof header) / 1024, path,
+                 (long long)std::chrono::duration_cast<std::chrono::milliseconds>(written - began).count());
         }
 
-        const uint64_t budget = CacheBudget();
-        const auto now = std::chrono::steady_clock::now();
-        const bool closes = budget && size >= budget / kCacheParts;
+        std::unique_lock lock(c.lock);
+        if (!g.cache) return;
+        // Closed only as its file has it: what was made while the file was
+        // written waits for the next save, which writes it and closes.
+        const bool closes = budget && size >= budget / kCacheParts && size == g.cacheSavedBytes &&
+                            CacheBytes(g.cache) == size;
         if (closes) CloseCache(path, size);
         else if (!last && now - c.said < kSayEvery) return;
         else if (!c.closed.empty() && c.indexed != c.foundClosed.load(std::memory_order_relaxed)) WriteIndex(path);

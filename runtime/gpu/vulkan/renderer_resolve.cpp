@@ -5,6 +5,7 @@
 #include "presenter.h"
 #include "texture_cache.h"
 #include "texture_formats.h"
+#include "../memory_watch.h"
 #include "../texture.h"
 #include "../../guest.h"
 #include "../../kernel/physical.h"
@@ -236,6 +237,7 @@ namespace vk::renderer::detail
             uint8_t* texture = guest::Base() + kernel::FromPhysical(copy.destination);
             const uint8_t* from = g.luminanceBackMapped + size_t(copy.place) * LuminancePlaceBytes();
             const size_t row = size_t(copy.width) * copy.scale;
+            size_t end = 0;
             for (uint32_t y = 0; y < copy.height; y++)
                 for (uint32_t x = 0; x < copy.width; x++)
                 {
@@ -257,9 +259,12 @@ namespace vk::renderer::detail
                     case 3: texel = (texel << 16) | (texel >> 16); break;
                     default: break;
                     }
-                    std::memcpy(texture + gpu::TiledOffset2D(int32_t(copy.x + x), int32_t(copy.y + y),
-                                                             copy.pitch, 2), &texel, 4);
+                    const size_t at = gpu::TiledOffset2D(int32_t(copy.x + x), int32_t(copy.y + y),
+                                                         copy.pitch, 2);
+                    std::memcpy(texture + at, &texel, 4);
+                    end = std::max(end, at + 4);
                 }
+            gpu::watch::Wrote(kernel::FromPhysical(copy.destination), uint32_t(end));
             if (!g.luminanceWrites)
                 LOGI("renderer: the scene's luminance (%ux%u floats) is written back to %08X for the title's"
                      " exposure", copy.width, copy.height, copy.destination);

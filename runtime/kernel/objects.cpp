@@ -192,6 +192,19 @@ void kernel::Dispatcher::Wake()
     for (WaitBlock* waiter : waiters) waiter->wake.notify_one();
 }
 
+namespace
+{
+    // The wait report's bookkeeping: a plain load and store rather than an
+    // atomic increment, so a set racing another may go uncounted.
+    void NoteSignal(Object& object, std::atomic<uint32_t>& counter, const char* thread, uint32_t lr)
+    {
+        counter.store(counter.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        object.lastSignalerThread.store(thread ? thread : crash::CurrentThreadName(),
+                                        std::memory_order_relaxed);
+        object.lastSignalerLr.store(lr, std::memory_order_relaxed);
+    }
+}
+
 void kernel::Event::Satisfy(uintptr_t)
 {
     if (!manualReset)
@@ -201,28 +214,67 @@ void kernel::Event::Satisfy(uintptr_t)
     }
 }
 
+// An auto-reset event may be taken by a wait that does not hold the lock
+// (AcquireUnlocked), so even under it the reset is a compare-and-swap.
+bool kernel::Event::Acquire(uintptr_t)
+{
+    if (manualReset) return signalled.load();
+    bool expected = true;
+    if (!signalled.compare_exchange_strong(expected, false)) return false;
+    if (guestHeader) *GuestPtr<be32>(guestHeader + 4) = 0;
+    return true;
+}
+
+void kernel::Event::Unsatisfy(uintptr_t)
+{
+    if (manualReset) return;
+    signalled = true;
+    if (guestHeader) *GuestPtr<be32>(guestHeader + 4) = 1;
+}
+
+// Only for an event whose state is not mirrored in a guest header, which the
+// title may read itself and which only the lock keeps in step.
+int kernel::Event::AcquireUnlocked(uintptr_t thread)
+{
+    if (guestHeader) return -1;
+    return Acquire(thread) ? 1 : 0;
+}
+
+// Without the lock unless someone may be asleep on the event. A waiter counts
+// itself in `waiting` before it looks at the state a last time and sleeps, and
+// both that and the exchange here are sequentially consistent: either the
+// waiter sees the event set, or this sees the waiter and wakes it under the lock.
 bool kernel::Event::Set(const char* thread, uint32_t lr)
 {
+    NoteSignal(*this, setCounter, thread, lr);
+    if (!guestHeader)
+    {
+        const bool was = signalled.exchange(true);
+        if (waiting.load() == 0) return was;
+        std::lock_guard held(g_dispatcher);
+        Wake();
+        return was;
+    }
     std::lock_guard held(g_dispatcher);
-    const bool was = signalled;
-    signalled = true;
-    setCounter++;
-    lastSignalerThread = thread ? thread : crash::CurrentThreadName();
-    lastSignalerLr = lr;
-    if (guestHeader) *GuestPtr<be32>(guestHeader + 4) = 1;
+    const bool was = signalled.exchange(true);
+    *GuestPtr<be32>(guestHeader + 4) = 1;
     Wake();
     return was;
 }
 
 bool kernel::Event::Reset(const char* thread, uint32_t lr)
 {
+    NoteSignal(*this, resetCounter, thread, lr);
+    if (!guestHeader)
+    {
+        // Clearing an event that is clear, as a job loop does every pass,
+        // writes nothing to a line every other thread reads.
+        if (!signalled.load(std::memory_order_acquire)) return false;
+        return signalled.exchange(false);
+    }
     std::lock_guard held(g_dispatcher);
-    const bool was = signalled;
-    signalled = false;
-    resetCounter++;
-    lastSignalerThread = thread ? thread : crash::CurrentThreadName();
-    lastSignalerLr = lr;
-    if (guestHeader) *GuestPtr<be32>(guestHeader + 4) = 0;
+    const bool was = signalled.exchange(false);
+    *GuestPtr<be32>(guestHeader + 4) = 0;
     return was;
 }
 
@@ -264,9 +316,16 @@ int32_t kernel::Mutant::Release()
 uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
                       const int64_t* timeout100ns)
 {
+    const uintptr_t me = CurrentThread();
+    if (count == 1)
+    {
+        const int taken = objects[0]->AcquireUnlocked(me);
+        if (taken == 1) return 0;   // STATUS_WAIT_0
+        if (taken == 0 && timeout100ns && *timeout100ns == 0) return X_STATUS_TIMEOUT;
+    }
+
     Clock::time_point deadline;
     const bool timed = DeadlineFor(timeout100ns, deadline);
-    const uintptr_t me = CurrentThread();
     WaitBlock block;
     bool registered = false;
     uint32_t result = X_STATUS_TIMEOUT;
@@ -280,18 +339,36 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
             for (uint32_t i = 0; i < count && ready; i++) ready = objects[i]->Signalled(me);
             if (ready)
             {
-                for (uint32_t i = 0; i < count; i++) objects[i]->Satisfy(me);
-                result = X_STATUS_SUCCESS;
-                break;
+                // An auto-reset event can still be taken from under us by a
+                // wait without the lock; then give back what was taken and
+                // look again. An object named twice is taken once.
+                const auto repeated = [&](uint32_t n) {
+                    for (uint32_t j = 0; j < n; j++)
+                        if (objects[j] == objects[n]) return true;
+                    return false;
+                };
+                uint32_t taken = 0;
+                while (taken < count && (repeated(taken) || objects[taken]->Acquire(me))) taken++;
+                if (taken == count)
+                {
+                    result = X_STATUS_SUCCESS;
+                    break;
+                }
+                while (taken--)
+                {
+                    if (repeated(taken)) continue;
+                    objects[taken]->Unsatisfy(me);
+                    objects[taken]->Wake();
+                }
+                continue;
             }
         }
         else
         {
             uint32_t i = 0;
-            while (i < count && !objects[i]->Signalled(me)) i++;
+            while (i < count && !objects[i]->Acquire(me)) i++;
             if (i < count)
             {
-                objects[i]->Satisfy(me);
                 result = i;   // STATUS_WAIT_0 + i
                 break;
             }
@@ -299,8 +376,14 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
         if (timed && Clock::now() >= deadline) break;
         if (!registered)
         {
-            for (uint32_t i = 0; i < count; i++) objects[i]->waiters.push_back(&block);
+            for (uint32_t i = 0; i < count; i++)
+            {
+                objects[i]->waiters.push_back(&block);
+                objects[i]->waiting.fetch_add(1);
+            }
             registered = true;
+            // Look once more now that a set without the lock will see us.
+            continue;
         }
         if (timed) block.wake.wait_until(held, deadline);
         else block.wake.wait(held);
@@ -310,6 +393,7 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
         {
             auto& list = objects[i]->waiters;
             list.erase(std::find(list.begin(), list.end(), &block));
+            objects[i]->waiting.fetch_sub(1, std::memory_order_relaxed);
         }
     return result;
 }
@@ -335,10 +419,61 @@ std::shared_ptr<Object> kernel::LookupHandle(uint32_t handle)
     return it == g_handles.end() ? nullptr : it->second;
 }
 
+namespace
+{
+    // Bumped by every close, which forgets what each thread remembers. Handles
+    // are never reused, so a remembered one is right until then.
+    std::atomic<uint32_t> g_handleGeneration{ 0 };
+
+    struct RememberedHandle
+    {
+        uint32_t handle = 0;
+        uint32_t generation = 0;
+        std::shared_ptr<Object> object;
+    };
+    constexpr uint32_t kRemembered = 16;
+    // Never freed: a thread_local with a destructor needs thread-exit hooks
+    // not every libc here has, and a thread's sixteen entries are small.
+    thread_local RememberedHandle* t_remembered = nullptr;
+
+    // Only what holds nothing but its state: a file or a thread kept alive
+    // past its close would keep a host resource with it.
+    bool Rememberable(const Object& object)
+    {
+        return dynamic_cast<const Event*>(&object) || dynamic_cast<const Semaphore*>(&object)
+            || dynamic_cast<const Mutant*>(&object);
+    }
+}
+
+Object* kernel::LookupHandleFast(uint32_t handle, std::shared_ptr<Object>& hold)
+{
+    if (!t_remembered) t_remembered = new RememberedHandle[kRemembered];
+    RememberedHandle& slot = t_remembered[(handle >> 2) % kRemembered];
+    const uint32_t generation = g_handleGeneration.load(std::memory_order_acquire);
+    if (slot.handle == handle && slot.generation == generation && slot.object)
+        return slot.object.get();
+    std::shared_ptr<Object> object = LookupHandle(handle);
+    if (!object) return nullptr;
+    Object* raw = object.get();
+    if (Rememberable(*raw))
+    {
+        slot.handle = handle;
+        slot.generation = generation;
+        slot.object = std::move(object);
+    }
+    else
+    {
+        hold = std::move(object);
+    }
+    return raw;
+}
+
 bool kernel::CloseHandle(uint32_t handle)
 {
     std::lock_guard held(g_handleLock);
-    return g_handles.erase(handle) != 0;
+    if (g_handles.erase(handle) == 0) return false;
+    g_handleGeneration.fetch_add(1, std::memory_order_acq_rel);
+    return true;
 }
 
 std::shared_ptr<Dispatcher> kernel::ObjectAt(uint32_t guestAddress)

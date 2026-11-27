@@ -1,5 +1,13 @@
 // MW2_LOD_BIAS=<1 to 8>: how many times nearer than on the console a model
-// changes to its coarser meshes. 1, and unset, is the console's.
+// changes to its coarser meshes. 1, and unset, is the console's. The Switch
+// sets 4 while the frame is adaptive (switch/system_switch.cpp).
+//
+// Advanced Warfare's three executables have the same function (title.h) and
+// the same dead settings: R_RegisterDvars (sub_825A3C08 in its campaign)
+// registers r_forceLod and r_*LodDist for a XModelSetTestLods (sub_824D71F0)
+// that is a `blr`. Its r_clampLodScale (0 to 2) is a floor under both of the
+// scales its callers multiply the distance by (sub_825D07A0), the cull's as
+// well as the meshes', so raising it would also stop drawing models sooner.
 //
 // A model carries up to four meshes, each with the distance it is drawn
 // within, and XModelGetLodForDist picks one: the first whose distance the

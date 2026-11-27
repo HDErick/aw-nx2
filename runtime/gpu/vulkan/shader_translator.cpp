@@ -81,6 +81,21 @@ namespace
         Id ConstantBlock(uint32_t block);
         Id RecordWord(uint32_t index);
         Id RecordFloat(uint32_t index);
+        // The boolean specialisation constant the alpha test is gated by
+        // (kAlphaTestSpecId), declared at its first use.
+        Id AlphaTestSpecialised()
+        {
+            if (!m_alphaTestSpec)
+            {
+                m_alphaTestSpec = m_module.Allocate();
+                spirv::Module::Emit(m_module.Declarations(), spirv::Op::SpecConstantTrue,
+                                    { m_bool, m_alphaTestSpec });
+                spirv::Module::Emit(m_module.Decorations(), spirv::Op::Decorate,
+                                    { m_alphaTestSpec, uint32_t(spirv::Decoration::SpecId), shader::kAlphaTestSpecId });
+            }
+            return m_alphaTestSpec;
+        }
+        Id m_alphaTestSpec = 0;
         Id RecordTexel(uint32_t texel);
         Id FetchConstantWord(uint32_t pair, uint32_t word);
         Id ArenaWord(Id dword);
@@ -2833,7 +2848,9 @@ namespace
             // does not write its alpha leaves exactly that. The prepass shaders do
             // not write alpha, which is why their fragments were being discarded
             // and their depth never written, and the sky then filled the hole in.
-            Id enabled = Emit(Op::INotEqual, m_bool, { function, m_module.ConstantU(7) });
+            Id enabled = Emit(Op::LogicalAnd, m_bool,
+                              { Emit(Op::INotEqual, m_bool, { function, m_module.ConstantU(7) }),
+                                AlphaTestSpecialised() });
             Id rejected = Emit(Op::IEqual, m_bool,
                                { Emit(Op::BitwiseAnd, uint32, { function, mask }), zero });
             Id failed = Emit(Op::LogicalAnd, m_bool, { enabled, rejected });
