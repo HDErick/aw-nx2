@@ -12,8 +12,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
-file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" AW_NX_VERSION_FILE LIMIT_COUNT 1)
-set(AW_NX_VERSION "${AW_NX_VERSION_FILE}" CACHE STRING "The NRO's version (switch/VERSION)")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" AW_NX_VERSION LIMIT_COUNT 1)
+# Not cached, and a change to the file configures again: a build folder kept
+# from an earlier release takes the new version with the update.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION")
 
 add_executable(launcher main.cpp content.cpp disc.cpp report.cpp third_party/qrcodegen/qrcodegen.c)
 target_compile_definitions(launcher PRIVATE AW_NX_VERSION="${AW_NX_VERSION}")
