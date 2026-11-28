@@ -6,20 +6,27 @@
     python tools/release/release.py tag
     python tools/release/release.py withdraw
     python tools/release/release.py gates [--wait]
+    python tools/release/release.py published-apk
     python tools/release/release.py device-template
     python tools/release/release.py publish --device-report <report.json>
     python tools/release/release.py verify-public
+    python tools/release/release.py announce [--dry-run]
 
 Each step refuses to go on when a gate fails and says which. Nothing is
 published by anything but `publish`, which runs the gates again on the drafts
 as they are then and wants the report of the device gates (5 and 6), which a
-person or an agent fills after trying the apps on the devices.
+person or an agent fills after trying the apps on the devices. The update of
+gate 6 is tried as a player has it: the previous published APK, the game code
+built on the device by that app, and the new APK put over it with
+`pm install -r` from a file on the device; the report says so and publish
+checks what it can (the old APK's SHA-256, whether a rebuild ran as the notes
+say it would, the game-code line after it).
 
   sync     filters the private branch into the four public mirrors' histories
            (the paths docs/android-releases.md names), checks each for game
-           files, for a blob over 20 MB and for anything of a game that is not
-           released, and that the public main is an ancestor of the result;
-           --push then pushes main, never forced.
+           files, for a blob over 20 MB and for a path the filter drops, and
+           that the public main is an ancestor of the result; --push then
+           pushes main, never forced.
   tag      pushes the next version's tag to each mirror: its workflow builds
            the app and drafts the release.
   withdraw takes a tag and its draft back, for a release that is to be cut
@@ -36,9 +43,28 @@ person or an agent fills after trying the apps on the devices.
              with that SHA-256 (publish makes it public before the apps).
            7 the notes (docs/releases/<game>-<tag>.txt): plain text, under
              1,450 characters, with a line on known issues.
+  published-apk
+           downloads the previous published release's APK from GitHub
+           Releases (what a player's phone updates from), checks it as gate 2
+           does, and prints its path and SHA-256: the old app of gate 6.
+  announce the Discord Releases message of each game's latest published release
+           (tools/release/announce.py): --dry-run prints it and sends nothing.
+           The message is sent by .github/workflows/announce-release.yml when a
+           release is published, so this step is for a look beforehand (on the
+           last release) or a resend; it needs no RELEASE_WORK, and sending
+           takes the webhook from DISCORD_RELEASES_WEBHOOK or --webhook-file.
   publish  toolchain first when it is still a draft, then the games, then
            verify-public: the download addresses answer with the drafts'
-           bytes and each repository's latest release is the new tag.
+           bytes and each repository's latest release is the new tag. Last,
+           the Discord bot's cases the release provably fixed are told
+           "Fixed in <game> <tag>" in their threads (botctl fixed-in, below).
+           --dry-run runs the gates, publishes nothing and prints those cases.
+  fixed-in the last part of publish alone, for the tags of this release: the
+           Discord bot is given each game's repository, tag and the commit
+           the tag is at, and tells the open cases whose issue was closed by
+           a commit in that tag's history, each thread once. --dry-run prints
+           them and posts nothing. It never fails or holds up a release: the
+           bot is stopped after BOT_SECONDS and a failure is one warning.
 
 Where things are: RELEASE_WORK (or --work) is the folder holding the mirrors'
 clones (public-hist, mw2-public, cod4-public, aw-public; made when missing),
@@ -53,6 +79,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import zipfile
@@ -61,6 +88,9 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY / "tools"))
 import check_runtime_apk  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import announce  # noqa: E402
 
 OWNER = "yassinsolim"
 RELEASE_CERTIFICATE_SHA256 = "3aad5c3b3e4817007c659eb0b03e4480184aff631d13e0badbaa15f47ab36e06"
@@ -78,7 +108,7 @@ READMES = [game[1] for game in GAMES.values()]
 
 # What the private history has and the public ones must not (docs/android-releases.md).
 DROPPED_FOLDERS = ["ppc/", "iw4L-cpp/", "build-tests/", "pgo/", "android/toolchain/build/",
-                   "android/toolchain-probe/build/", "aw/"]
+                   "android/toolchain-probe/build/", "aw/", "bo3/"]
 DROPPED_FILES = [
     "android/app/src/main/assets/shader_cache.bin",
     "android/app/src/main/res/drawable/banner_mw2.png",
@@ -88,17 +118,19 @@ DROPPED_FILES = [
     "docs/HOMELAB-RELAY-REQUEST.md", "docs/images/multiplayer-menu.png",
     "docs/images/readme/multiplayer-menu.jpg", "docs/images/readme/split-screen.jpg",
 ]
-DROPPED_GLOBS = ["ppc_aw*"]
+DROPPED_GLOBS = ["ppc_aw*", "ppc_bo3*"]
 # Two earlier launcher icons, wherever they were in the tree.
 DROPPED_BLOBS = ["1f2bbd4247228de79269766ed3f5850630b3955d", "acdce15999039b8a20bb8008717f0a126ea1d5d0"]
 # The public copy of this private commit has one more newline at its message's end.
 MESSAGE_WITH_NEWLINE = "be9b1af"
-# No path of a game that is not released may be in a mirror, whatever merged into the branch.
-UNRELEASED = re.compile(r"(?i)(^|[/_.-])bo3([/_.-]|$)")
-GAME_PATH = re.compile(r"(?i)\.(xex|xexp|ff|ffm|iwd|iwi|bik|iso|god|pak|apk|aab|so|pe)$|^(aw|cod4|mw2|mw3|ppc[^/]*)/")
+GAME_PATH = re.compile(r"(?i)\.(xex|xexp|ff|ffm|iwd|iwi|bik|iso|god|pak|apk|aab|so|pe)$|^(aw|bo3|cod4|mw2|mw3|ppc[^/]*)/")
 ADRENOTOOLS_LIBRARIES = ("libhook_impl.so", "libmain_hook.so", "libfile_redirect_hook.so", "libgsl_alloc_hook.so")
 DEVICES = ("thor", "flip")
 DEVICE_CHECKS = ("campaign", "multiplayer", "visual", "turnip", "fps")
+# The Discord bot's command on this PC (yassinsolim/projects-bot, its docs/discord-bot.md); PROJECTS_BOT moves it.
+BOTCTL = Path(os.environ.get("PROJECTS_BOT", Path.home() / "projects-bot")) / "botctl.cmd"
+BOT_SECONDS = 300  # for one game's cases
+DISCORD_NAMES = {"mw3": "MW3", "mw2": "MW2", "cod4": "CoD4", "aw": "AW"}
 
 
 class Refused(Exception):
@@ -111,6 +143,28 @@ def run(*command, cwd=None, check=True, stdin=None):
     if check and done.returncode != 0:
         raise Refused(f"{' '.join(str(part) for part in command[:6])} ...: {out[-1500:]}")
     return out
+
+
+def bounded(command, seconds, cwd=None):
+    """The exit code and output of a command that may not hold the release up: over time, it and its children are killed.
+
+    The output goes to a file, not a pipe: a child that outlives the kill cannot keep this waiting for a pipe's end.
+    """
+    with tempfile.TemporaryFile() as output:
+        process = subprocess.Popen([str(part) for part in command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=output,
+                                   stderr=subprocess.DEVNULL)
+        try:
+            code = process.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.name == "nt":  # botctl.cmd is cmd.exe, then the launcher, then Python: all of them go
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, timeout=30)
+            finally:
+                process.kill()
+                process.wait(timeout=30)
+            raise
+        output.seek(0)
+        return code, output.read().decode("utf-8", "replace").strip()
 
 
 def gh_json(*command):
@@ -185,11 +239,11 @@ class Release:
 
     # ---- the mirrors --------------------------------------------------------
     def history_problems(self, clone, extra=()):
-        """Game files, dropped paths, unreleased games and large blobs anywhere in refilter's history."""
+        """Game files, dropped paths and large blobs anywhere in refilter's history."""
         paths = set(filter(None, run("git", "log", "--format=", "--name-only", "-m", "--no-renames", "refilter",
                                      cwd=clone).splitlines()))
         bad = sorted(path for path in paths if path.startswith(tuple(DROPPED_FOLDERS)) or path in DROPPED_FILES
-                     or path in extra or GAME_PATH.search(path) or UNRELEASED.search(path))
+                     or path in extra or GAME_PATH.search(path))
         objects = subprocess.run(["git", "rev-list", "--objects", "refilter"], cwd=clone, capture_output=True).stdout
         sizes = subprocess.run(["git", "cat-file", "--batch-check=%(objecttype) %(objectsize) %(objectname) %(rest)"],
                                cwd=clone, input=objects, capture_output=True).stdout.decode("utf-8", "replace")
@@ -477,18 +531,67 @@ class Release:
         return report, toolchain
 
     # ---- the device gates' report and publishing -----------------------------
+    def published_apk(self, game):
+        """The published release's APK as GitHub Releases serves it: what a player's phone downloads and updates from."""
+        was = self.state.get("published", {}).get(game) or self.published(game)
+        folder = self.out / "published" / f"{game}-{was}"
+        folder.mkdir(parents=True, exist_ok=True)
+        apk = folder / f"{game}-recomp-{was}.apk"
+        if not apk.exists():
+            run("gh", "release", "download", was, "-R", self.repo(game), "-D", folder, "-p", apk.name)
+        self.gate_apk(game, was, apk)
+        return apk
+
     def device_template(self):
         report = {"note": "Gates 5 and 6. Every 'pass' has to be true and every 'evidence' a file or folder that "
-                          "exists; 'apk_sha256' is the draft's APK, or 'equivalent' says what was tried in its place.",
+                          "exists; 'apk_sha256' is the draft's APK, or 'equivalent' says what was tried in its place. "
+                          "The update is the player's (docs/android-releases.md, The update as a player does it).",
                   "games": {}}
         for game in self.games:
             devices = {device: {check: {"pass": False, "evidence": "", "result": ""} for check in DEVICE_CHECKS}
                        for device in DEVICES}
             report["games"][game] = {
                 "apk_sha256": "", "equivalent": "", "devices": devices,
-                "update": {"pass": False, "from": self.state.get("published", {}).get(game, ""), "saves_kept": False,
-                           "settings_kept": False, "game_code": "", "evidence": ""}}
+                "update": {
+                    "pass": False, "from": self.state.get("published", {}).get(game, ""),
+                    # The published APK, from `published-apk`, installed first; or, on a device that has the owner's
+                    # app, the package suffix the previous version was built and signed under instead.
+                    "from_apk_sha256": "", "test_package": "",
+                    "built_on_device": False,
+                    # The command that put the new app over the old: "pm install -r", from a file on the device.
+                    "installed_with": "",
+                    "saves_kept": False, "settings_kept": False,
+                    # Whether a build ran after the update, and the report's "game code:" line from after it.
+                    "game_code_rebuilt": None, "game_code": "",
+                    "minutes": 0, "evidence": "",
+                    # The fast check kept before it: the new app over the old with `adb install -r` on game code from a PC.
+                    "precheck": {"pass": False, "evidence": ""}}}
         print(json.dumps(report, indent=2))
+
+    def update_problems(self, game, update, gates):
+        """What is wrong with the report of gate 6, the update as a player does it."""
+        problems = []
+        if not all(update.get(key) is True for key in ("pass", "saves_kept", "settings_kept", "built_on_device")):
+            problems.append("not passed, or the old app did not build the game code on the device")
+        if not Path(update.get("evidence", "") or "?").exists():
+            problems.append("no evidence")
+        if not Path(update.get("precheck", {}).get("evidence", "") or "?").exists() or \
+                update.get("precheck", {}).get("pass") is not True:
+            problems.append("the fast pre-check (adb install -r over game code from a PC) is not passed, or has no evidence")
+        if update.get("installed_with") != "pm install -r":
+            problems.append("not put over the old app with pm install -r from a file on the device")
+        # A phone with the owner's app on it cannot take the real package: the test package says what stood in.
+        if not update.get("test_package") and update.get("from_apk_sha256") != sha256_of(self.published_apk(game)):
+            problems.append("the old app is not the published APK as GitHub Releases serves it")
+        # Gate 4 says whether the notes promise a rebuild: the update has to do what they say, and nothing else.
+        rebuild_due = "is built again" in gates["games"][game]["abi"]
+        if update.get("game_code_rebuilt") is not rebuild_due:
+            problems.append(f"the game code was {'not ' if rebuild_due else ''}rebuilt after the update, "
+                            f"and the notes say it {'is' if rebuild_due else 'is not'} to be")
+        line = update.get("game_code", "")
+        if not line or "MISSING" in line or (not rebuild_due and "rebuild is due" in line):
+            problems.append("the report's game-code line after the update is missing, or says MISSING or a rebuild is due")
+        return problems
 
     def device_gates(self, path, gates):
         report = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -505,17 +608,20 @@ class Release:
                     one = entry.get("devices", {}).get(device, {}).get(check, {})
                     if one.get("pass") is not True or not Path(one.get("evidence", "") or "?").exists():
                         problems.append(f"{game}, {device}, {check}: not passed, or no evidence")
-            update = entry.get("update", {})
-            if not all(update.get(key) is True for key in ("pass", "saves_kept", "settings_kept")) or \
-                    not update.get("game_code") or not Path(update.get("evidence", "") or "?").exists():
-                problems.append(f"{game}: the update from {self.state['published'][game]}: not passed, or no evidence")
+            for found in self.update_problems(game, entry.get("update", {}), gates):
+                problems.append(f"{game}: the update from {self.state['published'][game]}: {found}")
         if problems:
             raise Refused("gates 5 and 6: " + "; ".join(problems))
         print("gates 5 and 6: PASS by", path)
 
-    def publish(self, device_report):
+    def publish(self, device_report, dry_run=False):
         gates, (toolchain_repo, toolchain_tag, toolchain) = self.gates(wait=False)
         self.device_gates(device_report, gates)
+        if dry_run:
+            for game in self.games:
+                print(f"dry run: {self.repo(game)} {self.state['tags'][game]} passes the gates and is not published")
+            self.tell_discord(dry_run=True)
+            return
         if toolchain_tag:
             run("gh", "release", "edit", toolchain_tag, "-R", toolchain_repo, "--draft=false", "--prerelease", "--latest=false")
             print(f"published {toolchain_repo} {toolchain_tag}")
@@ -527,6 +633,40 @@ class Release:
                 "--prerelease=false", "--latest")
             print(f"published https://github.com/{self.repo(game)}/releases/tag/{tag}")
         self.verify_public()
+        self.tell_discord()
+
+    def tell_discord(self, dry_run=False):
+        """'Fixed in <game> <tag>; please update' in the Discord threads of the cases this release provably fixed.
+
+        The bot gets the evidence and decides: the repository, the tag and the commit the tag is at in the mirror's
+        clone. It tells nobody unless GitHub has that tag at that commit in a published full release, and tells a
+        case only when the commit that closed its issue is in the tag's history. A dry run posts nothing. The
+        release is out by now: a bot that is missing, fails or hangs is a warning and nothing more.
+        """
+        if not BOTCTL.is_file():
+            print(f"discord: no bot at {BOTCTL}, no 'fixed in' replies")
+            return
+        for game in self.games:
+            tag = self.state["tags"][game]
+            try:
+                code, commit = bounded(("git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"), 60,
+                                       cwd=self.work / GAMES[game][0])
+                if code != 0 or not re.fullmatch(r"[0-9a-f]{40}", commit):
+                    print(f"discord: WARNING: {game}: no 'fixed in' replies: {tag} is not a tag in the mirror's clone")
+                    continue
+                code, out = bounded((BOTCTL, "fixed-in", "--repo", self.repo(game), "--name", DISCORD_NAMES[game],
+                                     "--version", tag, "--commit", commit, *(["--dry-run"] if dry_run else [])), BOT_SECONDS)
+            except subprocess.TimeoutExpired as late:
+                print(f"discord: WARNING: {game}: the bot was stopped after {late.timeout} s; `release.py fixed-in` "
+                      "tells the cases it did not reach")
+                continue
+            except OSError as error:
+                print(f"discord: WARNING: {game}: no 'fixed in' replies: the bot did not start ({type(error).__name__})")
+                continue
+            for line in out.splitlines():
+                print("discord:", line)
+            if code != 0:
+                print(f"discord: WARNING: {game}: the bot ended with {code}; `release.py fixed-in` tries again")
 
     def verify_public(self):
         """What a player's app and setup fetch: the latest tag, the APK and statements by address, the build tools."""
@@ -580,8 +720,8 @@ class Release:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("step", choices=("status", "sync", "tag", "withdraw", "gates", "device-template", "publish",
-                                         "verify-public"))
+    parser.add_argument("step", choices=("status", "sync", "tag", "withdraw", "gates", "published-apk", "device-template",
+                                         "publish", "verify-public", "announce", "fixed-in"))
     parser.add_argument("--work", help="the folder with the mirrors' clones and the SDK (RELEASE_WORK)")
     parser.add_argument("--branch", default="origin/android", help="the private branch to release")
     parser.add_argument("--games", default=",".join(GAMES))
@@ -589,9 +729,19 @@ def main():
                         help="a tag other than the published one's patch plus one")
     parser.add_argument("--push", action="store_true", help="sync: push each mirror's main")
     parser.add_argument("--wait", action="store_true", help="gates: wait for the workflows to end")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="announce, fixed-in: print the messages, send nothing; publish: the gates only, nothing "
+                             "published or sent")
+    parser.add_argument("--webhook-file", help="announce: a file holding the webhook, instead of DISCORD_RELEASES_WEBHOOK")
     parser.add_argument("--device-report", help="publish: the filled report of gates 5 and 6")
     args = parser.parse_args()
     try:
+        if args.step == "announce":
+            for game in args.games.split(","):
+                announce.announce(f"{OWNER}/{game}-recomp", None, args.dry_run, args.webhook_file)
+            return 0
+        if args.dry_run and args.step not in ("publish", "fixed-in"):
+            raise Refused(f"{args.step} has no dry run")
         release = Release(args)
         if args.step == "status":
             release.status()
@@ -603,15 +753,23 @@ def main():
             release.withdraw()
         elif args.step == "gates":
             release.gates(args.wait)
+        elif args.step == "published-apk":
+            for game in release.games:
+                apk = release.published_apk(game)
+                print(f"{game}: {apk} {sha256_of(apk)}")
         elif args.step == "device-template":
             release.device_template()
         elif args.step == "publish":
             if not args.device_report:
                 raise Refused("publish wants --device-report: the device gates (5 and 6) are not this script's to pass")
-            release.publish(args.device_report)
+            release.publish(args.device_report, args.dry_run)
+        elif args.step == "fixed-in":
+            if not all(game in release.state.get("tags", {}) for game in release.games):
+                raise Refused("fixed-in is for the tags of this release: there are none in out/release/state.json")
+            release.tell_discord(args.dry_run)
         else:
             release.verify_public()
-    except Refused as refused:
+    except (Refused, announce.Refused) as refused:
         print(f"REFUSED: {refused}", file=sys.stderr)
         return 1
     return 0

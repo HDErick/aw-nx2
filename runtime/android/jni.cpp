@@ -29,6 +29,7 @@
 #include "../frame_rate.h"
 #include "../live_options.h"
 #include "../online/service.h"
+#include "../kernel/kernel.h"
 #if MW2_SPLIT_GAME
 #include "game_library.h"
 #endif
@@ -215,7 +216,9 @@ namespace
 
     const char* TitleExecutable()
     {
-#if defined(MW2_TITLE_MP) || defined(MW3_TITLE_MP) || defined(COD4_TITLE_MP) || defined(AW_TITLE_MP)
+#if defined(BO3_TITLE_ZM)
+        return "default_zm.xex";
+#elif defined(MW2_TITLE_MP) || defined(MW3_TITLE_MP) || defined(COD4_TITLE_MP) || defined(AW_TITLE_MP)
         return "default_mp.xex";
 #else
         return "default.xex";
@@ -466,6 +469,22 @@ MW2_NATIVE(jstring, nativePerformance)(JNIEnv* env, jobject)
     return FromString(env, text);
 }
 
+// The run's play so far, for a player who chose to send performance reports
+// (docs/perf-reports.md, PerfReports.kt): a line each of name=value, numbers
+// and names and no path. The app asks as the run goes, since a run a player
+// ends is killed, and adds the phone and the settings.
+MW2_NATIVE(jstring, nativeSession)(JNIEnv* env, jobject)
+{
+    const adaptive::Session session = adaptive::SessionSoFar();
+    static const char* const kLimits[] = { "unknown", "gpu", "cpu" };
+    char numbers[160];
+    std::snprintf(numbers, sizeof numbers, "seconds=%.0f\nfps=%.1f\nlow1=%.1f\nlimit=%s\n", session.seconds,
+                  session.fps, session.low1, kLimits[session.limit]);
+    return FromString(env, std::string(numbers) + "map=" + kernel::LevelAsked() + "\ngpu=" + vk::pipeline::DeviceName() +
+                               "\ndriver=" + vk::pipeline::DriverName() + "\ndriver_version=" +
+                               vk::pipeline::DriverVersion() + "\n");
+}
+
 // ---- the surface -----------------------------------------------------------
 
 MW2_NATIVE(void, nativeSurfaceChanged)(JNIEnv* env, jobject, jobject surface, jint width,
@@ -541,9 +560,15 @@ MW2_NATIVE(void, nativeTouchState)(JNIEnv*, jobject, jint buttons, jint leftTrig
     android::input::SetTouchPad(pad);
 }
 
-MW2_NATIVE(void, nativeLookDelta)(JNIEnv*, jobject, jfloat dx, jfloat dy)
+// The app's times are the system's uptime, which is the steady clock's.
+MW2_NATIVE(void, nativeLookDelta)(JNIEnv*, jobject, jfloat dx, jfloat dy, jlong eventNanos)
 {
-    android::input::AddLook(float(dx), float(dy));
+    android::input::AddLook(float(dx), float(dy), eventNanos);
+}
+
+MW2_NATIVE(void, nativeGyroDelta)(JNIEnv*, jobject, jfloat right, jfloat down, jlong eventNanos)
+{
+    android::input::AddGyro(float(right), float(down), eventNanos);
 }
 
 MW2_NATIVE(void, nativeLookEnd)(JNIEnv*, jobject)
@@ -551,11 +576,10 @@ MW2_NATIVE(void, nativeLookEnd)(JNIEnv*, jobject)
     android::input::ClearLook();
 }
 
-MW2_NATIVE(void, nativeLookSettings)(JNIEnv*, jobject, jfloat sensitivityX, jfloat sensitivityY,
-                                     jfloat smoothing, jboolean invertY, jfloat saturation)
+MW2_NATIVE(void, nativeLookSettings)(JNIEnv*, jobject, jfloat degreesX, jfloat degreesY,
+                                     jfloat sightsFactor, jint gyroMode)
 {
-    android::input::SetLookSettings(sensitivityX, sensitivityY, smoothing, invertY == JNI_TRUE,
-                                    saturation);
+    android::input::SetLookSettings(degreesX, degreesY, sightsFactor, gyroMode);
 }
 
 MW2_NATIVE(void, nativePadState)(JNIEnv*, jobject, jint user, jint buttons, jint leftTrigger,
@@ -709,13 +733,14 @@ MW2_NATIVE(jstring, nativeApplyTu6)(JNIEnv* env, jobject, jstring packagePath, j
     return FromString(env, error);
 }
 
-// Blocking: writes Advanced Warfare's updated multiplayer executable for the
-// build of its game code on the device. Returns null when it worked, else the
-// sentence to show; other games' apps have no such executable.
+// Blocking: writes an executable a title update makes (Advanced Warfare's
+// updated multiplayer, Black Ops III's two) for the build of its game code on
+// the device. Returns null when it worked, else the sentence to show; other
+// games' apps have no such executable.
 MW2_NATIVE(jstring, nativeMakeUpdatedExecutable)(JNIEnv* env, jobject, jstring packagePath, jstring discExecutable, jstring target)
 {
     std::string error = "This game has no title update to build.";
-#if defined(AW_TITLE) && defined(MW2_HAVE_XEX_PATCHER)
+#if (defined(AW_TITLE) || defined(BO3_TITLE)) && defined(MW2_HAVE_XEX_PATCHER)
     if (install::MakeUpdatedExecutable(ToString(env, packagePath), ToString(env, discExecutable), ToString(env, target), error))
         return nullptr;
 #else
@@ -775,6 +800,13 @@ MW2_NATIVE(void, nativeStats)(JNIEnv* env, jobject, jfloatArray out)
         values[6] = jfloat(ws.queued);
         if (len >= 8) values[7] = jfloat(ws.completed);
         if (len >= 9) values[8] = jfloat(ws.lastCompileMs);
+        // The compile before the first frame, shown over the black screen.
+        if (len >= 22)
+        {
+            values[19] = jfloat(ws.bootTotal);
+            values[20] = jfloat(ws.bootDone);
+            values[21] = ws.bootKept ? 1.0f : 0.0f;
+        }
     }
     if (len >= 14)
     {
@@ -787,6 +819,18 @@ MW2_NATIVE(void, nativeStats)(JNIEnv* env, jobject, jfloatArray out)
         values[11] = jfloat(now.scenePercent);
         values[12] = now.follows ? 1.0f : 0.0f;
         values[13] = jfloat(now.display);
+        if (len >= 19)
+        {
+            // The counter's last word and the Best looking preset's measure:
+            // what the last window's frames waited for (adaptive::Late, as
+            // its number) and how long ago it ended, and of the play so far
+            // its seconds, the chip's time a frame and the share that came late.
+            values[14] = jfloat(int(now.late));
+            values[15] = jfloat(now.age);
+            values[16] = jfloat(now.playSeconds);
+            values[17] = jfloat(now.playGpuMs);
+            values[18] = jfloat(now.playMissed);
+        }
     }
     env->SetFloatArrayRegion(out, 0, len, values.data());
 }

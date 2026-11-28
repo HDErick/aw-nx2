@@ -116,6 +116,24 @@ class PictureChecks(unittest.TestCase):
         still[6][60:480, 450:510] = 20
         self.assertEqual(checks(still).get("local-flicker"), detectors.FAIL)
 
+    def test_post_passed_close_while_strafing_is_not_flicker(self):
+        # A post so near that it crosses the picture between two frames: a narrow band from the
+        # top down most of the picture in one frame alone, while the view moves.
+        base = scene()
+        moving = [np.roll(base, 14 * index, axis=1) for index in range(12)]
+        post = [picture.copy() for picture in moving]
+        post[6][0:470, 600:700] = 25
+        self.assertNotIn("local-flicker", checks(post))
+        # Standing still, the same band is a flash.
+        still = drifting(12)
+        still[6] = still[6].copy()
+        still[6][0:470, 600:700] = 25
+        self.assertEqual(checks(still).get("local-flicker"), detectors.FAIL)
+        # And so is a wide patch from the top while the view moves.
+        wide = [picture.copy() for picture in moving]
+        wide[6][0:470, 200:700] = 25
+        self.assertEqual(checks(wide).get("local-flicker"), detectors.FAIL)
+
     def lattice(self, picture):
         holed = picture.copy()
         for row in range(8):
@@ -131,6 +149,28 @@ class PictureChecks(unittest.TestCase):
             pictures[index] = self.lattice(pictures[index])
         found = checks(pictures)
         self.assertEqual(found.get("blocks"), detectors.FAIL)
+
+    def test_round_holes_are_not_a_block_lattice(self):
+        # Solar's honeycomb wall through the encoder: holes of a block's size in rows and columns
+        # with their corners gone, 0.85 of the box round each.
+        pictures = drifting(30)
+        corners = np.array([(5, 0), (12, 0), (17, 5), (17, 12), (12, 17), (5, 17), (0, 12), (0, 5)])
+        for index in range(10, 16):
+            for row in range(8):
+                for column in range(12):
+                    place = (60 + column * 45, 30 + row * 30 + (15 if column % 2 else 0))
+                    cv2.fillPoly(pictures[index], [corners + place], (0, 0, 0))
+        self.assertNotIn("blocks", checks(pictures))
+
+    def test_small_square_holes_are_not_a_block_lattice(self):
+        # A perforated screen on Riot: square holes in rows and columns, half a block's side.
+        pictures = drifting(30)
+        for index in range(10, 16):
+            for row in range(10):
+                for column in range(14):
+                    left, top = 300 + column * 12, 100 + row * 12
+                    pictures[index][top:top + 8, left:left + 8] = 0
+        self.assertNotIn("blocks", checks(pictures))
 
     def test_scattered_rectangles_are_not_a_lattice(self):
         picture = scene()
@@ -149,6 +189,15 @@ class PictureChecks(unittest.TestCase):
         pictures = drifting(30) + [np.zeros((HEIGHT, WIDTH, 3), np.uint8)] * 60 + drifting(30)
         self.assertNotIn("black", checks(pictures))
 
+    def test_dark_wall_is_not_black(self):
+        # A wall of an unlit doorway seen up close: levels 4 to 13 all over, varying by 1.2 among its
+        # pixels (Black Tuesday's walls: 1.9 to 3.0).
+        noise = np.random.default_rng(3).integers(3, 15, (HEIGHT // 4, WIDTH // 4, 3)).astype(np.uint8)
+        wall = cv2.GaussianBlur(cv2.resize(noise, (WIDTH, HEIGHT), interpolation=cv2.INTER_CUBIC), (0, 0), 2)
+        pictures = drifting(30) + drifting(360, wall) + drifting(30)
+        self.assertNotIn("black", checks(pictures))
+        self.assertNotIn("uniform", checks(pictures))
+
     def test_washed_white(self):
         washed = cv2.add(cv2.convertScaleAbs(scene(), alpha=0.2), 200)
         self.assertEqual(checks(drifting(30) + [washed] * 360).get("white"), detectors.FAIL)
@@ -159,6 +208,29 @@ class PictureChecks(unittest.TestCase):
             pictures[index] = pictures[index].copy()
             pictures[index][300:540, 200:760] = (128, 128, 128)
         self.assertEqual(checks(pictures).get("missing"), detectors.FAIL)
+
+    def test_post_filling_a_column_is_not_ground_gone(self):
+        # A post of one colour strafed past close by: the frame before, its edge was inside a
+        # column of regions (60 pixels wide here); now it fills that column, the rest standing.
+        def strafed(paint):
+            pictures = drifting(60)
+            for index in (19, 20, 39, 40):
+                pictures[index] = pictures[index].copy()
+                left = 510 if index in (19, 39) else 478
+                paint(pictures[index], left)
+            return pictures
+
+        def post(picture, left):
+            picture[0:360, left:left + 64] = (40, 50, 60)
+
+        self.assertNotIn("missing", checks(strafed(post)))
+
+        # Flat region by region but a different colour in each, it is not one surface, and fails.
+        def patched(picture, left):
+            for row in range(6):
+                picture[60 * row:60 * row + 60, left:left + 64] = 20 + 30 * (row % 2)
+
+        self.assertEqual(checks(strafed(patched)).get("missing"), detectors.FAIL)
 
     def test_frozen_while_the_game_runs(self):
         still = scene()

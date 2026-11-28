@@ -2,10 +2,10 @@
 <resources>
     <!-- app_name comes from the product flavour (campaign or multiplayer). -->
     <string name="subtitle">A recompilation, running natively</string>
-    <string name="wordmark">MODERN WARFARE 2</string>
-    <string name="wordmark_recompiled">MW2 RECOMPILED</string>
+    <string name="wordmark" translatable="false">MODERN WARFARE 2</string>
+    <string name="wordmark_recompiled" translatable="false">MW2 RECOMPILED</string>
     <!-- The same for both games: what the port stands on. Who wrote each is in the README's credits. -->
-    <string name="credit_line">Built on mw2-recompiled · mw2-android · XenonRecomp</string>
+    <string name="credit_line" translatable="false">Built on mw2-recompiled · mw2-android · XenonRecomp</string>
     <string name="disclaimer">UNOFFICIAL. NOT AFFILIATED WITH ACTIVISION, INFINITY WARD OR MICROSOFT.</string>
     <string name="hint_choose">TAP TO CHOOSE</string>
     <string name="entry_settings">SETTINGS</string>
@@ -43,6 +43,7 @@
     <string name="bots_title">Bots</string>
     <string name="bots_detail">Computer players for multiplayer. They join the matches this device hosts: System Link, Create Game, or a private match. They do nothing in a match somebody else hosts. Choose how many and how good here, then start Multiplayer.</string>
     <string name="bots_more">More in Settings</string>
+    <string name="status_update_needed">The game needs its title update and Compatibility Pack before it can be played: add them with Add DLC.</string>
 
     <!-- launcher -->
     <string name="play">Play</string>
@@ -170,6 +171,7 @@
     <string name="driver_imported">Imported %1$s.</string>
     <string name="driver_bad_zip">That archive does not look like a driver: it has no meta.json naming the library inside it.</string>
     <string name="driver_not_arm64">That driver is not for this phone (arm64 is needed).</string>
+    <string name="driver_needs_api">This driver needs Android API %1$d; this device has %2$d.</string>
     <string name="driver_remove">Remove</string>
     <string name="driver_removed">Removed.</string>
     <string name="driver_api">Vulkan %1$s, for Android API %2$d and later</string>
@@ -179,10 +181,45 @@
     <string name="section_sound">Sound</string>
     <string name="section_controls">Controls</string>
     <string name="section_files">Game files</string>
-    <string name="resolution">Display resolution: %1$d%%</string>
-    <string name="resolution_hint">How many pixels are actually drawn, as a share of the screen. The display scales the result up, which costs nothing. This is the single biggest thing a weaker phone can be given; 60 to 75 percent looks close to the original console.</string>
-    <string name="render_scale">Internal render multiplier: %1$dx</string>
-    <string name="render_scale_hint">Vulkan internal render scale (MW2_SCALE). Multiplies the title\'s base framebuffer dimensions: 1x native, 2x (supersampled), 3x (high-end). Higher multipliers require significant GPU horsepower.</string>
+    <!-- the presets (GraphicsPresets.kt): a name, and one line saying what it does -->
+    <string name="section_preset">Graphics preset</string>
+    <string-array name="preset_names">
+        <item>Automatic</item>
+        <item>Battery saver</item>
+        <item>Balanced</item>
+        <item>Best looking</item>
+        <item>Custom</item>
+    </string-array>
+    <string-array name="preset_lines">
+        <item>The game measures this device as you play and settles the frame rate, the 3D scene and the sun shadows by itself.</item>
+        <item>30 FPS, a smaller 3D scene and no sun shadows: the least heat and the longest play on a charge.</item>
+        <item>60 FPS, the 3D scene drawn smaller only while the graphics chip is late, sun shadows where there is room for them.</item>
+        <item>The screen\'s own rate where this device keeps it, the whole 3D scene at the screen\'s full resolution, sun shadows on; drawn at twice the size once play has shown the graphics chip has the time.</item>
+        <item>What the Advanced page says, setting by setting.</item>
+    </string-array>
+    <string name="advanced_graphics">Advanced\u2026</string>
+    <string name="advanced_graphics_hint">Each setting of a preset by itself: resolution, frame-rate limit, sun shadows, render multiplier, dynamic resolution and the graphics driver. Changing one makes the preset Custom.</string>
+    <string name="section_advanced">Advanced graphics</string>
+    <string name="advanced_intro">Resolution, frame-rate limit and sun shadows can also be changed in the game\'s own menu while you play, and take effect at once. Render multiplier, dynamic resolution and graphics driver take effect the next time the game starts.</string>
+    <string name="advanced_back">Back to Graphics</string>
+    <string name="resolution">Resolution scale: %1$d%%</string>
+    <string name="resolution_hint">The share of the screen\'s pixels the picture is made at; the screen enlarges it. 60 to 75% is close to the console\'s own picture.</string>
+    <string name="render_scale">Render multiplier: %1$dx</string>
+    <string name="render_scale_hint">Draws everything two or three times wider and taller than the console did, for sharper edges, at two to four times the graphics chip\'s work. Needs the game restarted.</string>
+    <string name="scene">Dynamic resolution: %1$s</string>
+    <string-array name="scene_choices">
+        <item>On</item>
+        <item>Off (always whole)</item>
+        <item>Always smaller</item>
+    </string-array>
+    <string name="scene_hint">On draws the 3D scene with fewer pixels while the graphics chip is late and whole again afterwards; the HUD and the menus keep theirs. Off always draws it whole; Always smaller always at 70% of its width. Needs the game restarted, and does nothing with a render multiplier above 1x.</string>
+    <string name="driver_choice">Graphics driver: %1$s</string>
+    <string name="driver_bundled">The Turnip driver this app carries</string>
+    <string name="driver_other">Other drivers\u2026</string>
+    <string name="driver_choice_hint">The software between the game and the graphics chip. On a Snapdragon the app\'s own is usually quicker and draws what the phone\'s gets wrong. Needs the game restarted.</string>
+    <string name="reset_graphics">Reset to automatic</string>
+    <string name="reset_graphics_hint">Puts everything on this page back as a newly installed app has it, and the preset to Automatic.</string>
+    <string name="reset_graphics_done">These settings are automatic again.</string>
     <string name="msaa">Smooth edges (multisampling)</string>
     <string name="detail">Detail at distance: %1$s</string>
     <string-array name="detail_biases">
@@ -194,8 +231,9 @@
     <string name="prefer_60">Lock display to 60 FPS (Hardware Lock)</string>
     <string name="fov">Field of View (FOV): %1$d°</string>
     <string name="fov_hint">85° is recommended for ultrawide 20:9 mobile displays. (65° was original 16:9 console FOV).</string>
-    <string name="fps_limit">FPS limit: %1$d</string>
-    <string name="fps_limit_auto">FPS limit: Auto (%1$d, or the fastest this device keeps)</string>
+    <string name="fps_limit">Frame-rate limit: %1$d FPS</string>
+    <string name="fps_limit_auto">Frame-rate limit: Auto (%1$d, or the fastest this device keeps)</string>
+    <string name="fps_limit_hint">Auto starts at the screen\'s rate and settles on what this device keeps; a number is held whatever happens. Only the rates this screen can show are offered.</string>
     <string name="held_to">Held to %1$d FPS: this is what the device keeps here</string>
     <!-- A toast, of which Android 12 and later show two lines: on the AYN Thor the sentence it was ended at "are sh…". -->
     <string name="display_held">Screen held at %1$d Hz by the system: %1$d FPS, not %2$d. See the launcher.</string>
@@ -203,15 +241,21 @@
     <string name="display_held_ayn">On an AYN handheld: turn on Settings \u203a Display \u203a Smooth Display, or the refresh rate tile in the quick settings (swipe down from the top). The dual-screen assistant can turn it off again after a restart.</string>
     <string name="sun_shadows">Sun shadows: %1$s</string>
     <string-array name="sun_shadows_choices">
-        <item>Chosen for this device</item>
+        <item>Auto</item>
         <item>On</item>
         <item>Off</item>
     </string-array>
-    <string name="sun_shadows_hint">The shadows the sun casts cost a fifth or more of a frame. Chosen for this device measures it: they come on once half a minute of play has held the frame rate with room to spare, and go again when frames come late with them. On keeps them at a lower frame rate.</string>
+    <string name="sun_shadows_hint">The shadows the sun casts cost a fifth or more of a frame. Auto has them where half a minute of play held its frame rate with room to spare; On keeps them at a lower frame rate; Off never draws them.</string>
     <string name="sharpening">Sharpening: %1$d%%</string>
     <string name="sharpening_off">Sharpening: off</string>
-    <string name="sharpening_hint">Sharpens the picture as it is enlarged to the screen, which gives back some of the detail the enlarging blurs; 80 to 100% is nearest a picture drawn at the screen\'s own size. The game is then shown at the screen\'s full resolution whatever the resolution above says. It costs a third to half a millisecond of the graphics chip\'s time a frame: a few frames a second where the chip is already at its limit.</string>
-    <string name="show_stats">Show frames per second</string>
+    <string name="sharpening_hint">Sharpens the picture as it is enlarged to the screen, which gives back some of the detail the enlarging blurs; 80 to 100% is nearest a picture drawn at the screen\'s own size. The game is then shown at the screen\'s full resolution whatever the resolution scale says. It costs a third to half a millisecond of the graphics chip\'s time a frame: a few frames a second where the chip is already at its limit.</string>
+    <string name="show_stats">Show the performance counter</string>
+    <string name="show_stats_hint">A small line in the top corner of the game: frames a second, the time a frame takes, and whether the frame-rate limit, the graphics chip or the processor is what holds the frame rate where it is. Tap it for more. It can also be turned on and off in the game\'s menu.</string>
+    <!-- the counter over the game (GameActivity.limitText): what holds the frame rate where it is -->
+    <string name="counter_at_limit">held by the limit</string>
+    <string name="counter_chip">held by the graphics chip</string>
+    <string name="counter_processor">held by the processor</string>
+    <string name="counter_shaders">shaders %1$d%%</string>
     <string name="texture_budget_auto">Texture memory: chosen for this phone</string>
     <string name="texture_budget">Texture memory: %1$d MB</string>
     <string name="texture_hint">How much the texture cache may hold before it starts letting go of what has not been drawn for a while. Left alone, the runtime picks a figure from the memory this phone has.</string>
@@ -221,11 +265,36 @@
     <string name="use_gamepad">Use a physical controller</string>
     <string name="gamepad_hint">Turn this off to ignore controllers entirely. Some phones report an accessory, or their own sensors, as a gamepad with a stick that is not centred, which makes the character walk on its own.</string>
     <string name="vibration">Vibration</string>
-    <string name="invert_look">Invert looking up and down</string>
-    <string name="look_x">Look sensitivity, sideways: %1$.1f</string>
-    <string name="look_y">Look sensitivity, up and down: %1$.1f</string>
-    <string name="smoothing">Look smoothing: %1$d%%</string>
-    <string name="smoothing_hint">Evens out a finger\'s jitter on glass. Too much and aiming feels like it is on ice.</string>
+    <string name="invert_horizontal">Invert looking left and right</string>
+    <string name="invert_vertical">Invert looking up and down</string>
+    <string name="invert_hint">Each applies to a finger dragged on the look area and to the gyroscope.</string>
+    <string name="invert_pad_horizontal">Controller: invert the right stick left and right</string>
+    <string name="invert_pad_hint">For a physical controller\'s right stick only, and off by default. The games have their own invert option for looking up and down on a controller (in their controls options) and none for left and right, so turn up and down round there, not here, or it is inverted twice.</string>
+    <string name="touch_look">Touch look sensitivity: %1$d° a centimetre, half a turn in %2$.1f screen widths</string>
+    <string name="touch_look_hint">Drag on the right half of the screen to look. The view turns by how far the finger moves, the same however fast it moves and on every phone. A finger that pressed a button there (Fire, the face buttons) and is dragged off it turns the view too, so you can go on aiming while you fire.</string>
+    <string name="touch_look_vertical">Up and down: %1$d%% of sideways</string>
+    <string name="touch_look_aiming">While aiming: %1$d%% of the sensitivity</string>
+    <string name="touch_look_aiming_hint">For as long as Aim is held. A sight\'s zoom slows the turn besides, as the game slows a controller\'s stick.</string>
+    <string name="tap_to_fire">Tap the look area to fire</string>
+    <string name="tap_to_fire_hint">A short tap where you look fires a shot, without reaching for the Fire button.</string>
+    <string name="aim_when_firing">Aim when firing (touch)</string>
+    <string name="aim_when_firing_hint">The on-screen Fire button also aims: the sights come up as you press it and the shot follows a moment later; letting go of Fire lets go of both. If you are already holding Aim, Fire works as usual.</string>
+    <string name="aim_when_firing_delay">Aim before the shot: %1$d ms</string>
+    <string name="menu_aim_when_firing_delay">Aim before the shot</string>
+    <string name="floating_stick">Floating movement stick</string>
+    <string name="floating_stick_hint">The movement stick appears where your left thumb first touches the left side of the screen, and follows it, instead of sitting in one place.</string>
+    <string name="auto_sprint">Auto-sprint</string>
+    <string name="auto_sprint_hint">Hold the movement stick at its edge for a moment and sprint (the left stick click) is pressed for you; pull back and it is let go.</string>
+    <string name="gyro_aiming">Gyroscope aiming</string>
+    <string name="gyro_label">Gyroscope aiming: %1$s</string>
+    <string-array name="gyro_choices">
+        <item>Off</item>
+        <item>Always</item>
+        <item>While aiming</item>
+    </string-array>
+    <string name="gyro_hint">Turning the phone turns the view, on top of what your finger or a controller\'s stick does: sideways as a compass needle turns, up and down by tipping the top edge. While aiming, only for as long as Aim is held.</string>
+    <string name="gyro_sensitivity">Gyroscope sensitivity: %1$.2f×</string>
+    <string name="gyro_missing">This device has no gyroscope the app can read.</string>
     <string name="edit_controls_where">The on-screen pad is edited in the game: pause and choose “Edit controls”.</string>
     <string name="forget_install">Forget the installed files</string>
     <string name="forget_explained">The files stay on the phone; the app simply stops using them, and the next install can point somewhere else.</string>
@@ -252,7 +321,7 @@
 
     <!-- split-screen (a physical controller means a second player) -->
     <string name="splitscreen_title">Two-player split-screen?</string>
-    <string name="splitscreen_warning">A controller is attached, so a second player can join: Spec Ops co-op and split-screen multiplayer take a second player through the game\u2019s sign-in screen.\n\nHeads-up: two viewports cost frames. Expect dips below 60 FPS, a hot phone, and fast battery drain — lower the display resolution first on weaker devices.</string>
+    <string name="splitscreen_warning">A controller is attached, so a second player can join: Spec Ops co-op and split-screen multiplayer take a second player through the game\u2019s sign-in screen.\n\nHeads-up: two viewports cost frames. Expect dips below 60 FPS, a hot phone, and fast battery drain — choose the Battery saver or Balanced preset in Settings on weaker devices.</string>
     <string name="play_anyway">Play anyway</string>
     <string name="dont_show_again">Don\u2019t show again</string>
 
@@ -261,6 +330,9 @@
     <string name="prewarm_all_hint">Compiles every recorded pipeline before the title screen instead of warming them up during play. Boot takes minutes on a cold cache and the phone gets warm, but there is almost no in-game shader stutter left afterwards. Off means the quick 2-second boot with background warmup.</string>
     <string name="async_pipelines">Compile shaders in the background</string>
     <string name="async_pipelines_hint">Avoids freezes the first time a map is played; some objects may appear a few seconds late while their shaders compile. Off compiles each shader the moment it is first drawn, which can freeze the game briefly.</string>
+    <string name="boot_compile_progress">Compiling shaders: %1$d of %2$d (%3$d%%)</string>
+    <string name="boot_compile_once">A one-time wait: the next start reuses these shaders and is much quicker.</string>
+    <string name="boot_compile_every_start">Shaders are not kept between starts with this phone\'s graphics driver, so this wait comes back every time. Turn off Compile all shaders at boot in Settings to start sooner.</string>
     <string name="tab_multiplayer">MULTIPLAYER</string>
     <string name="section_bots">Bots</string>
     <string name="section_unlocks">Unlocks</string>
@@ -317,6 +389,26 @@
     <string name="lan_accept_hint">When another player on the network invites this phone to their lobby, join without asking. Off means invites are only logged.</string>
     <string name="lan_iface">Announced adapter (blank = auto)</string>
     <string name="lan_iface_hint">Which connection sessions invite to: a name or address piece (WiFi, wlan0, 192.168.1). Needed with a VPN and WiFi at once, so guests are told a door they can reach.</string>
+
+    <!-- performance reports (PerfReports.kt, PRIVACY.md) -->
+    <string name="section_perf">Performance reports</string>
+    <string name="perf_reports">Send anonymous performance reports</string>
+    <string name="perf_reports_hint">Off unless you turn it on. After each session the app sends how well the game ran on this phone, so the settings can be tuned for each chip. No name, no account, no files, no location; the server keeps no IP address. Everything a report holds: %1$s</string>
+    <string name="perf_sent">Reports sent</string>
+    <string name="perf_sent_none">No report has been sent from this phone.</string>
+    <plurals name="perf_waiting">
+        <item quantity="one">%1$d report is waiting to be sent.</item>
+        <item quantity="other">%1$d reports are waiting to be sent.</item>
+    </plurals>
+    <string name="perf_no_server">Reports cannot be sent right now, so this stays off. Try again later.</string>
+    <string name="perf_ask_title">Help tune the game for your phone?</string>
+    <string name="perf_ask_body">After each session the app can send a short anonymous report of how well the game ran. Reports from many phones show which settings suit each chip, and the results are public.\n\nA report holds only: the phone model, its chip and board, the graphics chip with its driver\'s name and version, the Android version, the app and game version, the game, mode and map, the minutes played, the average FPS and the 1%% low, whether the graphics chip or the processor held it back, your graphics settings (preset, scene scale, shadows, FPS limit, multiplier), how hot the phone got, and a random number that changes every month.\n\nNothing else: no name or account, no IP address kept, no file names, nothing about your disc or game files, no location, no contacts.\n\nIt is off unless you say yes. You can change your mind and read every report sent in Settings, Network.\n\n%1$s</string>
+    <string name="perf_yes">Yes, send them</string>
+    <string name="perf_no">No</string>
+    <string name="perf_example">Show me an example</string>
+    <string name="perf_example_title">An example report</string>
+    <string name="perf_example_sent_as">Sent as:</string>
+    <string name="perf_back">Back</string>
     <string name="invite_players">Invite a network player</string>
     <string name="no_players">Nobody else is heard on the server yet.</string>
     <string name="nobody_on_lan">No other players found on this network: are both devices on the same Wi-Fi? Two routers, a mesh\'s second network or a guest network keep them apart; Settings, NETWORK, Online joins them.</string>
@@ -349,10 +441,10 @@
     <string name="menu_gamepad">Physical controllers</string>
     <string name="menu_bots">Bots in my matches</string>
     <string name="menu_bots_none">None</string>
-    <string name="menu_resolution">Display resolution</string>
+    <string name="menu_resolution">Resolution scale</string>
     <string name="menu_percent">%1$d%%</string>
     <string name="menu_sharpening">Sharpening</string>
-    <string name="menu_fps_limit">FPS limit</string>
+    <string name="menu_fps_limit">Frame-rate limit</string>
     <string name="menu_sun_shadows">Sun shadows</string>
     <string-array name="menu_sun_shadows_choices">
         <item>Auto</item>
@@ -361,13 +453,31 @@
     </string-array>
     <string name="menu_fov">Field of view</string>
     <string name="menu_degrees">%1$d°</string>
+    <string name="menu_look">Touch look and gyroscope</string>
+    <string name="menu_look_sensitivity">Touch look sensitivity</string>
+    <string name="menu_degrees_per_cm">%1$d° a cm</string>
+    <string name="menu_look_vertical">Up and down</string>
+    <string name="menu_look_aiming">While aiming</string>
+    <string name="menu_gyro_sensitivity">Gyroscope sensitivity</string>
+    <string name="menu_factor">%1$.2f×</string>
+    <string name="menu_look_note">Drag on the right half of the screen to look: the view turns by how far the finger moves. Hold Fire and drag to aim while firing. Each setting is felt on the next swipe.</string>
     <string name="menu_detail">Detail at distance</string>
     <string name="menu_texture_budget">Texture memory</string>
     <string name="menu_auto">Auto</string>
     <string name="menu_megabytes">%1$d MB</string>
-    <string name="menu_stats">Frames per second shown</string>
+    <string name="menu_stats">Performance counter</string>
     <string name="menu_fill_screen">Fill the screen</string>
-    <string name="menu_render_scale">Internal render multiplier</string>
+    <string name="menu_render_scale">Render multiplier</string>
+    <string name="menu_preset">Preset</string>
+    <string name="menu_scene">Dynamic resolution</string>
+    <string-array name="menu_scene_choices">
+        <item>On</item>
+        <item>Off</item>
+        <item>Smaller</item>
+    </string-array>
+    <string name="menu_driver_phone">The phone\'s</string>
+    <string name="menu_driver_bundled">This app\'s</string>
+    <string name="menu_driver_imported">Imported</string>
     <string name="menu_times">%1$dx</string>
     <string name="menu_after_restart">* takes effect the next time the game is started. Everything else changes as you choose it, and is what Settings shows.</string>
     <string name="menu_hint">On a controller, Select and Start together open this menu: D-pad to choose, left and right to change, A to take, B to go back.</string>
@@ -381,6 +491,7 @@
     <string name="no_frame">The game has been running for %1$d seconds and no picture has reached the screen.</string>
     <string name="renderer_try_system">What to try: the phone\'s own driver in place of this one (also Settings \u203a Graphics driver).</string>
     <string name="renderer_try_bundled">What to try: the Turnip driver this app carries in place of the phone\'s own (also Settings \u203a Graphics driver).</string>
+    <string name="renderer_try_bundled_instead">What to try: the Turnip driver this app carries in place of the one imported (also Settings \u203a Graphics driver).</string>
     <string name="renderer_try_import">What to try: a system update for a newer graphics driver, or on a Snapdragon a Turnip driver imported in Settings \u203a Graphics driver.</string>
     <string name="renderer_use_system">Use the phone\'s driver</string>
     <string name="renderer_use_bundled">Use Turnip</string>
@@ -404,7 +515,7 @@
     <string name="build_online_done">%1$s and %2$s are now in this device\'s Download folder. They are your game\'s executables: keep them to yourself.\n\nNext, in your browser, signed in to GitHub:\n\n1. Open github.com/yassinsolim/recomp-builder, tap Use this template, Create a new repository, and choose Private.\n2. In your new repository: Add file, Upload files, choose the two files from Download, Commit changes.\n3. The build starts by itself and takes an hour or two (Actions shows it). Then open Releases, tap the .apk in the draft at the top and install it.\n\nNever make that repository public: it holds your copy of the game\'s code.</string>
     <string name="build_online_guide">Open the full guide</string>
     <!-- what setup on a PC is run as: said where a PC is the other way to build the game code -->
-    <string name="setup_command">setup\\setup.cmd</string>
+    <string name="setup_command" translatable="false">setup\\setup.cmd</string>
     <string name="setup_build_here">Build on this device</string>
     <string name="setup_guide">Open the guide</string>
     <string name="stats_line">%1$.0f fps   %2$d MB textures   %3$d×%4$d</string>
@@ -417,6 +528,7 @@
     <!-- editing the pad -->
     <string name="edit_pick_one">Touch a control to pick it up. Drag to move it, pinch to resize.</string>
     <string name="edit_selected">%1$s — drag to move, pinch to resize</string>
+    <string name="edit_selected_fixed">%1$s — drag to move</string>
     <string name="edit_hint">Hidden controls are shown faintly here so they can be turned back on.</string>
     <string name="size">Size</string>
     <string name="opacity">Opacity</string>
@@ -470,7 +582,7 @@
     <string name="build_jobs_memory">Compilers at once: %1$d (fewer: memory is short); battery %2$.0f °C</string>
     <string name="build_jobs_heat">Compilers at once: %1$d (fewer: the device is hot); battery %2$.0f °C</string>
     <string name="build_done">The game code is built.</string>
-    <string name="build_done_explained">The game code is built and ready: the game starts from the launcher.</string>
+    <string name="build_done_explained">The game code is built and ready: the game starts from the launcher.\n\nYou can now uninstall "CoD recompilation build tools" in Android Settings to save space. The tools are shared by all four ports: wait until none is building. Keep the game app, game code and disc images. If a later update needs a rebuild, the app downloads the tools again and Android asks you to install them.</string>
     <string name="build_failed">The build of the game code stopped</string>
     <string name="build_failed_where">What was done is kept, and Build carries on from it. A report is in %1$s.</string>
     <string name="build_unsupported_executable">%1$s is not a version of the game this app supports.</string>
@@ -481,7 +593,7 @@
     <string name="update_code_title">Updating the game</string>
     <string name="update_code_done">The game is up to date for this version of the app.</string>
     <string name="update_code_confirm">Android asks once whether the build tools may be updated. Tap to answer; the update of the game then carries on.</string>
-    <string name="update_code_toolchain">This update of the app needs the game built again. Tap to build it; it takes a few minutes.</string>
+    <string name="update_code_toolchain">This update of the app needs the game built again. Tap to build it; it takes a few minutes. If you removed the build tools, the app downloads them again and Android asks you to install them.</string>
     <string name="update_code_charger">The update of the game waits for the charger (battery %1$d%%). Tap to build it now.</string>
     <string name="update_code_open">The game has to be updated for this version of the app. Tap to start; it takes a few minutes.</string>
     <string name="update_code_never">Update the game code by itself: never</string>
@@ -587,8 +699,8 @@
     <string name="setup_dlc_skip">CONTINUE WITHOUT DLC</string>
     <string name="setup_dlc_add">Add my DLC</string>
     <string name="setup_done_heading">Ready to play</string>
-    <string name="setup_done_sentence">The campaign and the multiplayer are installed. Keep your .iso file where it is: the game plays from it.</string>
-    <string name="setup_done_sentence_two">The campaign and the multiplayer are installed. Keep your two .iso files where they are: the game plays from them.</string>
+    <string name="setup_done_sentence">The campaign and the multiplayer are installed. Keep your .iso file where it is: the game plays from it.\n\nYou can now uninstall "CoD recompilation build tools" in Android Settings to save space. They are shared by all four ports: wait until none is building. If an update needs a rebuild, the app downloads the tools again and Android asks you to install them. Keep the game app and game code.</string>
+    <string name="setup_done_sentence_two">The campaign and the multiplayer are installed. Keep your two .iso files where they are: the game plays from them.\n\nYou can now uninstall "CoD recompilation build tools" in Android Settings to save space. They are shared by all four ports: wait until none is building. If an update needs a rebuild, the app downloads the tools again and Android asks you to install them. Keep the game app and game code.</string>
     <string name="setup_play">PLAY</string>
     <string name="setup_to_main">Back to the main screen</string>
 
@@ -596,6 +708,7 @@
     <string name="game_help_title">Before you play</string>
     <string name="game_help_menu">Menu: tap Menu at the top right of the screen. On a controller, press Select and Start together.</string>
     <string name="game_help_settings">Settings: open the menu. Graphics, the on-screen buttons and controllers are all there.</string>
+    <string name="game_help_touch">Touch: the left stick moves; drag anywhere on the right half of the screen to look. Hold Fire and drag to aim while firing. The menu\'s Touch look and gyroscope sets how fast, and Edit controls moves the buttons.</string>
     <string name="game_help_quit">Quit: open the menu, then choose Quit.</string>
     <string name="game_help_ok">OK</string>
     <string name="game_help_pad">On a controller: A closes this, Y closes it and does not show it again.</string>
@@ -605,8 +718,56 @@
     <string name="share_log_copy">Copy the end of the log (for a chat)</string>
     <string name="share_log_copied">Copied.</string>
     <string name="entry_report">REPORT A PROBLEM</string>
+    <string name="entry_discord">JOIN OUR DISCORD</string>
+    <string name="discord_detail">Opens our Discord server: help, news and requests. For a bug, use Report a problem and attach your log.</string>
     <string name="report_problem_title">Report a problem</string>
     <string name="report_problem_detail">Opens the report form in your browser, with the game, the app\'s version and your device filled in.</string>
     <string name="report_problem_explained">The report needs the log file.\n\n1. Tap Share the log file and save it (Files, Drive) or email it to yourself.\n2. Come back and tap Open the form.\n3. In the form, attach that file in the Log box.</string>
     <string name="report_problem_open">Open the form</string>
+    <!-- Text the app built in code before (GameActivity's performance card and console, the installer, Settings' mods). -->
+    <string name="hud_title">PERFORMANCE</string>
+    <string name="hud_close">[▲ Close]</string>
+    <string name="hud_console">[⚡ CMD]</string>
+    <string name="hud_not_known">N/A</string>
+    <string name="hud_battery_charging">" (charging, %1$d%%)"</string>
+    <string name="hud_ram_value">%1$d MB (app) / %2$d MB (total)</string>
+    <string name="hud_section_fps">FPS / FRAME TIME</string>
+    <string name="hud_presented">Presented: %1$s frames  ·  %2$s</string>
+    <string name="hud_section_cpu">CPU &amp; SYSTEM</string>
+    <string name="hud_cpu">Use: %1$s (%2$d cores)</string>
+    <string name="hud_thermal">Chip: %1$s  ·  Battery: %2$s</string>
+    <string name="hud_section_gpu">GPU &amp; VULKAN</string>
+    <string name="hud_device">Device: %1$s</string>
+    <string name="hud_backend">Backend: %1$s</string>
+    <string name="hud_textures">Textures: %1$d MB  ·  %2$s</string>
+    <string name="hud_prewarm">Shaders: %1$d / %2$d (%3$d%%)  ·  last: %4$d ms</string>
+    <string name="hud_section_memory">MEMORY &amp; PICTURE</string>
+    <string name="hud_ram">App / device RAM: %1$s</string>
+    <string name="hud_render">Drawn at: %1$d×%2$d  •  Screen: %3$d Hz</string>
+    <string name="hud_held">Held to: %1$d FPS</string>
+    <string name="hud_held_auto">" (auto)"</string>
+    <string name="hud_gpu">GPU: %1$s ms</string>
+    <string name="hud_scene">Scene: %1$d%%</string>
+    <string name="hud_limit">Limit: %1$s</string>
+    <string name="hud_section_network">NETWORK</string>
+    <string name="hud_lan">Players heard on the local network: %1$d</string>
+    <string name="console_title">Console command</string>
+    <string name="console_run">Run</string>
+    <string name="console_hint">e.g. god, give all, cg_fov 85, cg_drawFPS 1…</string>
+    <string name="console_fov_wide">Wide view (85°)</string>
+    <string name="console_fov_default">Default view (65°)</string>
+    <string name="console_show_fps">Show FPS</string>
+    <string name="console_god">God mode</string>
+    <string name="console_all_weapons">All weapons</string>
+    <string name="console_ufo">Fly (UFO)</string>
+    <string name="console_full_bright">Full bright</string>
+    <string name="console_hide_gun">Hide the gun</string>
+    <string name="tu6_no_url">This TU6 build knows no address to download the update from.</string>
+    <string name="tu6_download_title">Title update 6</string>
+    <string name="tu6_download_description">Downloading the update</string>
+    <string name="tu6_not_downloaded">Title update 6 did not download.</string>
+    <string name="runtime_not_loaded">The runtime is not loaded.</string>
+    <string name="update_download_description">Downloading the new version</string>
+    <string name="mods_skip_executable">executables are never taken from a mod</string>
+    <string name="mods_skip_plugin">needs the CoD Xe plugin, which this port does not run</string>
 </resources>

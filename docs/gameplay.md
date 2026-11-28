@@ -194,6 +194,17 @@ The picture is drawn on the CPU with the launcher's fonts and laid over the
 middle of the frame by the presenter, as a copy: it is opaque.
 `MW2_DUMP_FRAMES` writes each state of it as `signin_<n>.ppm`.
 
+The Android build draws no screens. There, when the title asks, the
+controller pressed last is signed in at once as the screen's first entry
+would have it: the first profile of this machine nobody is playing as, or a
+new one ("Player 2"). The title's "You are not signed in to a profile ... Do
+you wish to sign in?" is then answered by YES, and that player's progress is
+saved. On a phone that question is rare: the touch controls, a built-in pad
+and the first physical pad are all the first controller, and only a second
+pad is another (`android/.../PadSlots.kt`, logged as `pad:` lines). A pad
+gets its slot on its first press, and one that comes back with a new device
+id after sleeping (a Bluetooth pad) gets its old slot back.
+
 ## The save-device prompt
 
 The campaign asks which storage device to save to until each controller has
@@ -282,6 +293,79 @@ turns as on the console and a sight slows by its zoom against the wider view.
 Measured with `MW2_TRACE_MATCH=1`, the right stick held 0.4 s three times: 83
 degrees a press from the hip at 65 and 80 at 100; 26 down a red dot sight at
 65 and 23 at 100.
+
+Advanced Warfare reads the switch in its campaign and in both builds of its
+multiplayer, and the Android app's slider sets it in the multiplayer. In
+the campaign the app still sends `cg_fov`: with `MW2_FOV=85` the visual
+suite's Induction failed at the squad mate's prompt on both phones in every
+attempt, where it passes with `cg_fov`, and why is not known yet; the
+switch itself was seen wider at 110 on Windows and through two restarts
+from a checkpoint on a Retroid Pocket Flip 2. Until 26
+November 2026 the app sent `cg_fov`, which this title's scripts put back to
+65 at every spawn as Modern Warfare 3's do: a tester's view of 110 was 65
+again after each death. The four functions, found from the pointer each
+executable keeps to `cg_fovScale`:
+
+| | campaign | multiplayer (disc) | multiplayer (title update 17) |
+|---|---|---|---|
+| `T_CG_ViewFov` | `822199C8`, not hooked | `82630250` | `825DD8B8` |
+| `T_CG_CullZoom` | `822174B8` | `8262DEF8` | `825DB658` |
+| `T_CG_SetViewFov` | `82216E88`: the view's two tangents, cg `+0x27010` and `+0x27014` | `8262E608`: the sensitivity scale, cg `+0x44914` | `825DBDD8`: the sensitivity scale, cg `+0x43114` |
+| `T_AimAssist_FovScale` (the turn rate's scale) | `82106710`, state `+276` | `827D0A18`, state `+260` | `827734F0`, state `+260` |
+| `T_FX_PlayOnTag` (an effect played on an entity's tag) | `822F4A80` | `82676CF0` | `8261C648` |
+| `cg_fov`'s pointer | `828FD160` | `829FF390` | `829AAEB4` |
+
+The multiplayer multiplies `cg_fovScale` by a scale of the scripts' for each
+client (the omnvar `fov_scale`, `sub_8262DE80`) wherever it reads it, so the
+aim assist's hook does not read the setting: it takes the hip's half angle
+back out of the scale the title has just stored. Seen on Windows in the
+update's multiplayer (Drift, ten bots): at `MW2_FOV=110` the view is as wide
+after a death and a respawn as before it, where `cg_fov 110` is back to 65.
+The turn rate's scale is 1.0 from the hip at 65 and at 110, and the
+sensitivity scale 1.0 from the hip at both and, down the ASM1's red dot
+sight, 0.57 at 65 and 0.47 at 110.
+
+**The blur of a slide covers a wider view.** The effects the title plays on
+the view for a slide and the other exo moves (`vfx/code/slide_view`,
+`missile_boost_view`) have a sprite whose material blurs the picture towards
+its own edges (`radialblur_sprite_screenedges_slide`, technique set
+`radialblur_sprite_fullscreen`). It is ordinary geometry: a sprite ten units
+ahead of the eye, 9.6 by 5.4 either way, which covers the console's 65
+degrees with an eighth to spare and nothing wider. At 110 it was a blurred
+rectangle some 530 by 300 in the middle of 1280 by 720 with sharp edges,
+which a tester recorded and took for a blur that had not stretched with the
+view; so it was with `cg_fov 110` as with `MW2_FOV=110`, since the title
+never sized it by its view. `T_FX_PlayOnTag`'s hook finds such a sprite in
+the effect it is handed (a sprite of one material whose name starts
+`radialblur_sprite_`) and writes its half sizes as the console's times
+tan(half the view) / tan(32.5 degrees), the view being `cg_fov` times the
+runtime's scale, each time the effect is played; a view of 65 or narrower
+leaves the console's sizes. The sizes are the effect's own data, so the hook
+keeps what it wrote beside the console's value and takes a value it did not
+write for one the title has loaded afresh. The dodges' view effects have no
+such sprite (two lights and smoke), and neither have the slam's or the
+jump's. Seen on Windows on Greenband: the rectangle at `MW2_FOV=110` and at
+`cg_fov 110` before, the edges of the whole picture blurred after, as at 65
+(the update's multiplayer); and on a Retroid Pocket Flip 2 in the disc's
+multiplayer at 110, the slides of two runs without a rectangle at 59.9
+frames a second. The dash forward in the air and the slam have the same
+sprite under other names (`dodge_forward_view` with
+`radialblur_sprite_screenedges_dodge`, `slam_view` with the slide's), and
+the hook sizes them alike: a tester's rectangle in a dash was that. The
+campaign's hook was reached once in play on Windows, in Induction's street,
+with `cg_fov` back at the scripts' 65; a slide at the app's 85 has not been
+seen there ([AW-BRINGUP.md](AW-BRINGUP.md)).
+
+The campaign's angle is left the title's. Its `CG_SetViewFov` writes the
+angle it is handed back into `cg_fov` and into the view a script's change
+over a time starts from, so a scaled angle was scaled again the next frame:
+the drop into Seoul, whose script walks the view, was drawn at the title's
+bound of 170 degrees. The hook scales the two tangents of half the view that
+the function has just kept instead, which is what the view and the weapon
+are drawn with; the sensitivity scale is then the console's untouched. The
+setting is not a script's to write, so a checkpoint, a death and the next
+level keep it. Seen on Windows in Induction at 65 and at 110
+(`private-captures\awfeedback4\pc-fov-campaign-seoul-65-vs-110.jpg`).
 
 Everything the title draws is scaled by the same factor, as its own
 `cg_fovScale` does: a sight zooms in less at a wider view, and a scripted zoom

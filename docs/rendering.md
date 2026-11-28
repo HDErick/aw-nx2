@@ -299,7 +299,17 @@ start:
   copied again where they are, page by page. In place because the slot's
   earlier frames are done before it begins another and no draw of this one
   has named the range yet; a window written later in the frame is copied by
-  its draw.
+  its draw. The written pages are watched again a run at a time, and the
+  watch refuses a run as a whole when one page of it waits its turn or is
+  written meanwhile. The run's other pages may be watched all the same, by
+  another slot's frame since: they are copied too, a page at a time. Left
+  as they were (until 27 November 2026) they read as current once a later
+  run's stamp was the range's, and the slot drew from what it had copied
+  laps before, one frame in three, for as long as the title left the page
+  alone. Counted with the copy compared against guest memory at every draw
+  (a build made for it): four to twenty-five windows a three-minute match of
+  Advanced Warfare on Windows with `MW2_NO_SHADOW=1`, four on the Flip 2,
+  and none in either after.
 - **Places are used again.** A range another took the place of, and one the
   slot lets go, leave their places to the ranges that come; neighbouring
   spare places join, and the lowest goes back to the frame's own.
@@ -1220,6 +1230,20 @@ drawn on only when half of it is there. A pipeline alone, as in play, is
 waited for and its draw made in its own frame, a frame late at worst. Of a
 first visit's hundreds the first is waited for and the rest are skipped as
 before, with a wait of 16 ms every sixteen frames or so.
+
+A known case the allowance does not cover: no wait is begun while more
+pipelines are awaited than there are workers, so a held weapon that needs
+more new pipelines at once than that still goes for a frame. On an AYN Thor
+with a fresh install (empty caches), Solar with the sun's shadows on, the
+weapon and arms were gone for one frame at 134.7 s but for a sight and a
+magazine: seven pipelines for them were found missing together (six
+workers), each 30 to 57 ms to build. The run at `c41a440` showed it once in
+three runs of that scenario. The run at `7c8a5f1` had the same path and as
+many skips, 68,660 draws against 80,045. It is kept as a labelled recording
+in the visual QA set (`runs/thor_aw-shadows_viewmodel.mp4`,
+[visualqa.md](visualqa.md#where-the-suite-stands)). Changing the rule
+(waiting for an object already on screen even in a crowd, say) needs a
+first visit's frame times measured in every title.
 
 The consumer builds none of the others itself. It did once a draw had been
 skipped for 20 frames, one pipeline a frame, behind a single worker

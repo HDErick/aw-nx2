@@ -254,4 +254,9 @@ PPC_FUNC(__imp__KeSetAffinityThread)
 PPC_FUNC(__imp__KeSetBasePriorityThread)  { ctx.r3.u64 = 0; }
 // What KeSetBasePriorityThread answers as the priority before: no thread here has another.
 PPC_FUNC(__imp__KeQueryBasePriorityThread) { ctx.r3.u64 = 0; }
+// NtYieldExecution(): the processor to whoever is ready for it. Black Ops
+// III's SwitchToThread (sub_826C72E0) tells its caller whether another thread
+// ran by the answer not being STATUS_NO_YIELD_PERFORMED; the host does not
+// say, so one did.
+PPC_FUNC(__imp__NtYieldExecution) { std::this_thread::yield(); ctx.r3.u64 = X_STATUS_SUCCESS; }
 PPC_FUNC(__imp__ExRegisterTitleTerminateNotification) { ctx.r3.u64 = 0; }

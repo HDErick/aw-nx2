@@ -8,7 +8,9 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.SystemClock
 import android.util.AttributeSet
+import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -47,6 +49,10 @@ class TouchOverlayView @JvmOverloads constructor(
     /** Told when a control was moved or resized, so the layout can be saved. */
     var onLayoutEdited: (() -> Unit)? = null
 
+    /** Which axes of a finger's look are turned round (Settings and the game's menu); read for each movement. */
+    @Volatile
+    var lookInvert: LookInvert = LookInvert.NONE
+
     var editing: Boolean = false
         set(value) {
             if (field == value) return
@@ -73,9 +79,60 @@ class TouchOverlayView @JvmOverloads constructor(
     private val dpadBits = HashMap<String, Int>()
     private val held = HashSet<String>()
     private val toggled = HashSet<String>()
-    private var lookPointer = -1
-    private var lookLastX = 0f
-    private var lookLastY = 0f
+
+    // The movement stick of Prefs.floatingStick sits where its finger first came down: id -> x, y in pixels.
+    private val floatOrigins = HashMap<String, FloatArray>()
+    private val pushScratch = FloatArray(2)
+
+    /**
+     * A finger that turns the view as it moves: one on the look area, or
+     * one that went down on a button beside it and has been dragged off its
+     * resting place -- the thumb on Fire goes on aiming without being
+     * lifted. [turning] is false for that one until it has moved further
+     * than a pressed thumb wobbles, so pressing a button does not jog the
+     * aim.
+     */
+    private class Look(var lastX: Float, var lastY: Float, val downMillis: Long, var turning: Boolean) {
+        val downX = lastX
+        val downY = lastY
+        var travelled = 0f
+    }
+    private val looks = HashMap<Int, Look>()
+
+    // A tap on the look area holds the trigger for a moment (Prefs.tapToFire).
+    private var tapFiring = false
+    private val endTapFire = Runnable {
+        tapFiring = false
+        pushState()
+    }
+
+    // Fire also aims (Prefs.aimWhenFiring): while a press of Fire is being
+    // managed (AimWhenFiring) the pad state has both triggers from it. And a
+    // movement stick held at its edge presses sprint when the time is up
+    // (Prefs.autoSprint, AutoSprint). Both are waited for: [recheckLater]
+    // sends the state again when the next of them is due.
+    private val aimFire = AimWhenFiring()
+    private val autoSprint = AutoSprint()
+    private val recheckLater = Runnable {
+        pushState()
+        invalidate()
+    }
+
+    private fun isFire(element: ControlElement) = element.kind == ControlKind.TRIGGER && element.value == 1
+
+    /** A debug build says when a trigger's finger came down and up, on the clock of the game's `trigger:` lines (tools/aim_fire.py). */
+    private fun traceTrigger(element: ControlElement, what: String, millis: Long) {
+        if (BuildConfig.DEBUG && element.kind == ControlKind.TRIGGER) Log.i("TouchTrigger", "${element.id} $what at $millis ms")
+    }
+
+    /** The stick that walks: the first left one. */
+    private fun isMovementStick(element: ControlElement) = element.kind == ControlKind.STICK && element.value == 0
+
+    /** Aim is held or toggled on: the sights are up or coming up on the player's say. */
+    private fun playerAiming(): Boolean = layout.elements.any {
+        it.visible && it.kind == ControlKind.TRIGGER && it.value == 0 &&
+            (held.contains(it.id) || toggled.contains(it.id))
+    }
 
     // ---- editing -----------------------------------------------------------
     private var dragPointer = -1
@@ -130,14 +187,20 @@ class TouchOverlayView @JvmOverloads constructor(
     private fun centreY(element: ControlElement) = element.yFrac * height
     private fun radius(element: ControlElement) = element.sizeDp * density * 0.5f
 
-    /** The look area is a rectangle; everything else is a circle. */
+    /**
+     * The look area is the half of the screen its centre is in, all of it:
+     * wherever a thumb lands beside the buttons, it turns the view.
+     * Everything else is a circle.
+     */
     private fun rectOf(element: ControlElement, into: RectF) {
-        val halfWidth = element.sizeDp * density * 0.5f
-        val halfHeight = halfWidth * 0.62f
-        into.set(
-            centreX(element) - halfWidth, centreY(element) - halfHeight,
-            centreX(element) + halfWidth, centreY(element) + halfHeight,
-        )
+        val left = if (element.xFrac >= 0.5f) width * 0.5f else 0f
+        into.set(left, 0f, left + width * 0.5f, height.toFloat())
+    }
+
+    /** Whether a control is on the look area's side of the screen. */
+    private fun besideLook(element: ControlElement): Boolean {
+        val look = layout.elements.firstOrNull { it.kind == ControlKind.LOOK && it.visible } ?: return false
+        return (element.xFrac >= 0.5f) == (look.xFrac >= 0.5f)
     }
 
     private fun hit(element: ControlElement, x: Float, y: Float): Boolean {
@@ -166,6 +229,8 @@ class TouchOverlayView @JvmOverloads constructor(
         for (element in layout.elements) {
             if (element.kind == ControlKind.LOOK) continue
             if (!element.visible && !includeHidden) continue
+            // A floating stick is not a place on the screen: the touch it takes is any that no button took.
+            if (!editing && prefs.floatingStick && isMovementStick(element)) continue
             if (!hit(element, x, y)) continue
             val reach = hypot(x - centreX(element), y - centreY(element)) / radius(element)
             if (reach < nearestReach) {
@@ -185,6 +250,8 @@ class TouchOverlayView @JvmOverloads constructor(
     // ---- the state the guest sees -------------------------------------------
 
     private fun pushState() {
+        val now = SystemClock.uptimeMillis()
+        val aimFiring = aimFire.managing(now)
         var buttons = 0
         var leftTrigger = 0
         var rightTrigger = 0
@@ -198,7 +265,7 @@ class TouchOverlayView @JvmOverloads constructor(
             val on = held.contains(element.id) || toggled.contains(element.id)
             when (element.kind) {
                 ControlKind.BUTTON -> if (on) buttons = buttons or element.value
-                ControlKind.TRIGGER -> if (on) {
+                ControlKind.TRIGGER -> if (on && !(aimFiring && isFire(element))) {
                     if (element.value == 0) leftTrigger = 255 else rightTrigger = 255
                 }
                 ControlKind.DPAD -> buttons = buttons or (dpadBits[element.id] ?: 0)
@@ -214,27 +281,47 @@ class TouchOverlayView @JvmOverloads constructor(
                         }
                     }
                 }
-                ControlKind.LOOK -> Unit   // sent as deltas, not as a stick
+                ControlKind.LOOK -> Unit   // sent as movement, not as a state
             }
+        }
+        if (tapFiring) rightTrigger = 255
+        if (aimFiring) {
+            leftTrigger = 255
+            if (aimFire.rightTrigger(now)) rightTrigger = 255
+        }
+        // Sprint is the left stick's click: pressed for the player while the stick is held at its edge.
+        if (prefs.autoSprint) {
+            if (autoSprint.update(MoveStick.magnitude(leftX, leftY), now)) buttons = buttons or NativeBridge.L3
+        } else {
+            autoSprint.cancel()
         }
         NativeBridge.nativeTouchState(
             buttons, leftTrigger, rightTrigger,
             leftX.coerceIn(-1f, 1f), leftY.coerceIn(-1f, 1f),
             rightX.coerceIn(-1f, 1f), rightY.coerceIn(-1f, 1f),
         )
+        removeCallbacks(recheckLater)
+        val next = minOf(aimFire.nextChangeAt(now), autoSprint.nextChangeAt(now))
+        if (next != AimWhenFiring.NOT_YET) postDelayed(recheckLater, max(0L, next - now))
     }
 
     /** Everything up: called when the pad is hidden, edited, or paused. */
     fun releaseEverything() {
         claims.clear()
         stickPositions.clear()
+        floatOrigins.clear()
         dpadBits.clear()
         held.clear()
         // Toggles survive a pause -- a player who was aiming down sights
         // before the phone rang is still aiming when they come back -- but
         // not the editor, which would otherwise leave a bit stuck down.
         if (editing) toggled.clear()
-        lookPointer = -1
+        looks.clear()
+        removeCallbacks(endTapFire)
+        removeCallbacks(recheckLater)
+        aimFire.cancel()
+        autoSprint.cancel()
+        tapFiring = false
         if (NativeBridge.isLoaded()) {
             NativeBridge.nativeLookEnd()
             pushState()
@@ -255,7 +342,7 @@ class TouchOverlayView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val index = event.actionIndex
-                changed = press(event.getPointerId(index), event.getX(index), event.getY(index))
+                changed = press(event.getPointerId(index), event.getX(index), event.getY(index), event.eventTime)
             }
 
             MotionEvent.ACTION_MOVE -> {
@@ -263,14 +350,17 @@ class TouchOverlayView @JvmOverloads constructor(
                     val id = event.getPointerId(index)
                     val x = event.getX(index)
                     val y = event.getY(index)
-                    if (id == lookPointer) {
-                        // Every sample between frames matters for a smooth
-                        // turn, so the batched history is used too.
+                    looks[id]?.let { look ->
+                        // Every sample between frames is sent, with its own
+                        // time: the view then turns by the whole of the
+                        // finger's path, not by its chord.
                         for (h in 0 until event.historySize) {
-                            sendLook(event.getHistoricalX(index, h), event.getHistoricalY(index, h))
+                            sendLook(
+                                look, event.getHistoricalX(index, h), event.getHistoricalY(index, h),
+                                event.getHistoricalEventTime(h),
+                            )
                         }
-                        sendLook(x, y)
-                        continue
+                        sendLook(look, x, y, event.eventTime)
                     }
                     val element = claims[id] ?: continue
                     when (element.kind) {
@@ -283,7 +373,7 @@ class TouchOverlayView @JvmOverloads constructor(
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val index = event.actionIndex
-                changed = release(event.getPointerId(index))
+                changed = release(event.getPointerId(index), event.getX(index), event.getY(index), event.eventTime)
             }
 
             MotionEvent.ACTION_CANCEL -> {
@@ -308,62 +398,127 @@ class TouchOverlayView @JvmOverloads constructor(
         } catch (_: Throwable) {}
     }
 
-    private fun press(pointerId: Int, x: Float, y: Float): Boolean {
-        val element = elementAt(x, y) ?: return false
+    private fun press(pointerId: Int, x: Float, y: Float, millis: Long): Boolean {
+        val element = elementAt(x, y) ?: return pressFloatingStick(pointerId, x, y, millis)
         if (element.kind == ControlKind.LOOK) {
-            lookPointer = pointerId
-            lookLastX = x
-            lookLastY = y
+            looks[pointerId] = Look(x, y, millis, turning = true)
             return false
         }
         triggerHaptic()
         claims[pointerId] = element
+        traceTrigger(element, "down", millis)
         when (element.kind) {
             ControlKind.STICK -> moveStick(element, x, y)
             ControlKind.DPAD -> moveDpad(element, x, y)
             ControlKind.BUTTON, ControlKind.TRIGGER -> {
                 if (element.toggle) {
-                    if (!toggled.remove(element.id)) toggled.add(element.id)
+                    val on = !toggled.remove(element.id)
+                    if (on) toggled.add(element.id)
+                    if (isFire(element) && prefs.aimWhenFiring) {
+                        aimFire.delayMillis = prefs.aimWhenFiringDelay.toLong()
+                        if (on) aimFire.press(millis, playerAiming()) else aimFire.release(millis)
+                    }
                 } else {
                     held.add(element.id)
+                    if (isFire(element) && prefs.aimWhenFiring) {
+                        aimFire.delayMillis = prefs.aimWhenFiringDelay.toLong()
+                        aimFire.press(millis, playerAiming())
+                    }
                 }
+                if (besideLook(element)) looks[pointerId] = Look(x, y, millis, turning = false)
             }
             ControlKind.LOOK -> Unit
         }
         return true
     }
 
-    private fun release(pointerId: Int): Boolean {
-        if (pointerId == lookPointer) {
-            lookPointer = -1
-            NativeBridge.nativeLookEnd()
-            return false
+    private fun release(pointerId: Int, x: Float, y: Float, millis: Long): Boolean {
+        var changed = false
+        val look = looks.remove(pointerId)
+        if (look != null) {
+            // Where the finger really came up. Measured with scripted
+            // swipes, a flick of 2 cm turned the view as if it had been
+            // 1.7 to 2.2 and ten swipes there and back left it up to four
+            // degrees aside, though the view turned by exactly the
+            // movements reported: the last of them need not be where the
+            // finger stopped (the system resamples a touch between
+            // frames). With this the turn is from where the finger went
+            // down to where it came up.
+            sendLook(look, x, y, millis)
+            if (looks.isEmpty()) NativeBridge.nativeLookEnd()
         }
-        val element = claims.remove(pointerId) ?: return false
-        when (element.kind) {
-            ControlKind.STICK -> stickPositions.remove(element.id)
-            ControlKind.DPAD -> dpadBits.remove(element.id)
-            else -> held.remove(element.id)
+        val element = claims.remove(pointerId)
+        if (element != null) {
+            traceTrigger(element, "up", millis)
+            when (element.kind) {
+                ControlKind.STICK -> {
+                    stickPositions.remove(element.id)
+                    floatOrigins.remove(element.id)
+                }
+                ControlKind.DPAD -> dpadBits.remove(element.id)
+                else -> {
+                    held.remove(element.id)
+                    if (isFire(element) && !element.toggle) aimFire.release(millis)
+                }
+            }
+            changed = true
+        } else if (look != null && prefs.tapToFire &&
+            TouchLook.isTap(look.downMillis, millis, look.travelled, TAP_SLOP_DP * density)
+        ) {
+            tapFiring = true
+            removeCallbacks(endTapFire)
+            postDelayed(endTapFire, TouchLook.TAP_FIRE_MILLIS)
+            changed = true
         }
+        return changed
+    }
+
+    private fun sendLook(look: Look, x: Float, y: Float, millis: Long) {
+        look.travelled = max(look.travelled, hypot(x - look.downX, y - look.downY))
+        if (!look.turning) {
+            if (look.travelled <= TAP_SLOP_DP * density) return
+            // From here on, not from where it went down: the wobble that
+            // was let pass is not made up in one jump.
+            look.turning = true
+            look.lastX = x
+            look.lastY = y
+            return
+        }
+        val dx = x - look.lastX
+        val dy = y - look.lastY
+        look.lastX = x
+        look.lastY = y
+        if (dx != 0f || dy != 0f) {
+            val invert = lookInvert
+            NativeBridge.nativeLookDelta(invert.right(dx), invert.down(dy), millis * NANOS_PER_MILLI)
+        }
+    }
+
+    /**
+     * The movement stick of Prefs.floatingStick: a finger that came down on
+     * the stick's side of the screen where no button is takes the stick, and
+     * the stick is centred where it came down. Its radius is the stick's
+     * own, and it goes where the finger goes within it.
+     */
+    private fun pressFloatingStick(pointerId: Int, x: Float, y: Float, millis: Long): Boolean {
+        if (!prefs.floatingStick) return false
+        val stick = layout.elements.firstOrNull { isMovementStick(it) && it.visible } ?: return false
+        if (!MoveStick.onMovementSide(x, width.toFloat(), stick.xFrac)) return false
+        if (claims.containsValue(stick)) return false
+        triggerHaptic()
+        claims[pointerId] = stick
+        floatOrigins[stick.id] = floatArrayOf(x, y)
+        if (BuildConfig.DEBUG) Log.i("TouchStick", "origin ${x.roundToInt()} ${y.roundToInt()} at $millis ms")
+        moveStick(stick, x, y)
         return true
     }
 
-    private fun sendLook(x: Float, y: Float) {
-        val dx = x - lookLastX
-        val dy = y - lookLastY
-        lookLastX = x
-        lookLastY = y
-        if (dx != 0f || dy != 0f) NativeBridge.nativeLookDelta(dx, dy)
-    }
-
     private fun moveStick(element: ControlElement, x: Float, y: Float) {
-        val r = radius(element)
-        var dx = (x - centreX(element)) / r
-        // The guest's Y points up; the screen's points down.
-        var dy = -(y - centreY(element)) / r
-        val length = hypot(dx, dy)
-        if (length > 1f) { dx /= length; dy /= length }
-        stickPositions[element.id] = floatArrayOf(dx, dy)
+        val origin = floatOrigins[element.id]
+        MoveStick.deflection(
+            x, y, origin?.get(0) ?: centreX(element), origin?.get(1) ?: centreY(element), radius(element), pushScratch,
+        )
+        stickPositions[element.id] = floatArrayOf(pushScratch[0], pushScratch[1])
     }
 
     private fun moveDpad(element: ControlElement, x: Float, y: Float) {
@@ -416,9 +571,10 @@ class TouchOverlayView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
-                // Two fingers on the selected control resize it.
+                // Two fingers on the selected control resize it. The look
+                // area has no size of its own: it is half the screen.
                 val element = dragElement ?: selected
-                if (element != null && event.pointerCount == 2) {
+                if (element != null && element.adjustable && event.pointerCount == 2) {
                     pinching = true
                     pinchStartDistance = max(1f, spread(event))
                     pinchStartSize = element.sizeDp
@@ -430,7 +586,7 @@ class TouchOverlayView @JvmOverloads constructor(
                 if (pinching && event.pointerCount >= 2) {
                     val scale = spread(event) / pinchStartDistance
                     element.sizeDp = (pinchStartSize * scale)
-                        .coerceIn(minimumSize(element), maximumSize(element))
+                        .coerceIn(ControlLayout.MIN_SIZE_DP, ControlLayout.MAX_SIZE_DP)
                     dragMoved = true
                     onSelectionChanged?.invoke(element)
                     invalidate()
@@ -469,12 +625,6 @@ class TouchOverlayView @JvmOverloads constructor(
         return true
     }
 
-    private fun minimumSize(element: ControlElement): Float =
-        if (element.kind == ControlKind.LOOK) 120f else 36f
-
-    private fun maximumSize(element: ControlElement): Float =
-        if (element.kind == ControlKind.LOOK) 900f else 200f
-
     private fun spread(event: MotionEvent): Float {
         if (event.pointerCount < 2) return 1f
         return hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
@@ -489,7 +639,10 @@ class TouchOverlayView @JvmOverloads constructor(
             val alpha = if (editing) max(0.28f, element.alpha) else element.alpha
             when (element.kind) {
                 ControlKind.LOOK -> drawLook(canvas, element, faded)
-                ControlKind.STICK -> drawStick(canvas, element, alpha, faded)
+                // A floating stick is drawn where the finger is, and not at all while none is down.
+                ControlKind.STICK -> if (editing || !prefs.floatingStick || !isMovementStick(element) ||
+                    floatOrigins.containsKey(element.id)
+                ) drawStick(canvas, element, alpha, faded)
                 ControlKind.DPAD -> drawDpad(canvas, element, alpha, faded)
                 ControlKind.BUTTON, ControlKind.TRIGGER -> drawButton(canvas, element, alpha, faded)
             }
@@ -504,9 +657,18 @@ class TouchOverlayView @JvmOverloads constructor(
     }
 
     private fun isOn(element: ControlElement): Boolean =
-        held.contains(element.id) || toggled.contains(element.id)
+        held.contains(element.id) || toggled.contains(element.id) || when {
+            // Aim lights up while Fire is holding it for the player, Run while the stick has pressed it.
+            element.kind == ControlKind.TRIGGER && element.value == 0 -> aimFire.leftTrigger(SystemClock.uptimeMillis())
+            element.kind == ControlKind.BUTTON && element.value == NativeBridge.L3 -> autoSprint.sprinting
+            else -> false
+        }
 
     companion object {
+        /** How far a pressed thumb wobbles without meaning to move. */
+        private const val TAP_SLOP_DP = 8f
+        private const val NANOS_PER_MILLI = 1_000_000L
+
         // Authentic Xbox 360 Color Palette
         private const val COLOR_A = 0xFF107C10.toInt()      // Emerald Green
         private const val COLOR_A_GLOW = 0xFF22C55E.toInt()
@@ -728,8 +890,9 @@ class TouchOverlayView @JvmOverloads constructor(
 
     private fun drawStick(canvas: Canvas, element: ControlElement, alpha: Float, faded: Boolean) {
         val r = radius(element)
-        val cx = centreX(element)
-        val cy = centreY(element)
+        val origin = floatOrigins[element.id]
+        val cx = origin?.get(0) ?: centreX(element)
+        val cy = origin?.get(1) ?: centreY(element)
         val fadeFactor = if (faded) 0.45f else 1f
         val position = stickPositions[element.id]
         val isDeflected = position != null

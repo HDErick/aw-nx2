@@ -37,7 +37,7 @@ uint64_t vk::textures::UploadData(const gpu::TextureData&, uint32_t, const char*
     if (error) *error = "built without Vulkan";
     return kNone;
 }
-uint64_t vk::textures::Adopt(uint64_t, void*, const gpu::TextureFetch&, uint32_t, uint32_t) { return kNone; }
+uint64_t vk::textures::Adopt(uint64_t, void*, const gpu::TextureFetch&, uint32_t, uint32_t, uint32_t) { return kNone; }
 void vk::textures::ForgetViews() {}
 uint32_t vk::textures::Handle(uint64_t, uint8_t, const float**) { return 0; }
 void* vk::textures::Set() { return nullptr; }
@@ -1989,17 +1989,42 @@ namespace
         if (!image || !image->image || image->borrowed ||
             (!image->sourceBytes && !image->mipBytes))
             return;
-        // A rewritten one is read again at the end of every segment that binds
-        // it, whatever happens here: the title can write it after this bind,
-        // and a segment only ever sees what was read at its own end.
-        //
+        // A texture the title rewrites is read where a frame first binds it and
+        // left alone until the next frame does. The commands are read here a
+        // frame behind the title, which by then writes the next frame's bytes
+        // into the same texture; read later, at the end of the segment, a
+        // texture was found half made or already the next frame's:
+        // - Black Ops III's model lighting table (a 512x256x4 volume, each
+        //   model a patch of it, as Modern Warfare 2's): a teleporter's door,
+        //   its pad, the held weapon or a zombie's arm lit as something else or
+        //   not at all for one frame, four or five times in 46 s of standing
+        //   still in The Giant on a Retroid Pocket Flip 2, and never in runs
+        //   with the table read once;
+        // - Advanced Warfare's drop pod in Induction: the screens over its
+        //   window gone and the window washed white for one frame, on Windows
+        //   twice in each of two 150 s runs at 60 frames a second and 14 times
+        //   in one at 250, in one run of `aw-campaign` in two on a Retroid
+        //   Pocket Flip 2, and in none of six runs read once (docs/textures.md).
+        // MW2_TEXTURES_AT_BIND=0 reads them again at the end of each segment
+        // that binds them, as before. The Switch's default: at the bind each
+        // is read and decoded alone on the renderer's thread, where at a
+        // segment's end they are read together by the reader threads; in
+        // Advanced Warfare's campaign opening that took the thread's share
+        // reading textures from 12 to 19% and the frame rate from 49.5 to
+        // 48.8, for a one-frame flash of the drop pod's screens.
+#ifdef MW2_SWITCH
+        constexpr bool kAtBind = false;
+#else
+        constexpr bool kAtBind = true;
+#endif
+        static const bool atBind = env::Text("MW2_TEXTURES_AT_BIND") ? env::Flag("MW2_TEXTURES_AT_BIND") : kAtBind;
         // Without a memory watch (Horizon) nothing says a texture is
         // unchanged, every one of those reads signs all of it, and a frame
-        // has dozens of segments: there it is read at the end of the first
-        // segment of a frame that binds it, and a rewrite the title makes in
-        // the middle of a frame shows from the next.
+        // has dozens of segments: there, with MW2_TEXTURES_AT_BIND=0, it is
+        // read at the end of only the first segment of a frame that binds it.
         const bool everySegment = gpu::watch::Enabled();
         const auto queueForSegment = [&] {
+            if (atBind) return;
             if (image->queuedSegment == g.segment || g.rewrittenThisSegment.size() >= 256) return;
             image->queuedSegment = g.segment;
             image->rereadFrame = g.frame;
@@ -2720,7 +2745,7 @@ uint64_t vk::textures::UploadData(const gpu::TextureData& data, uint32_t xenosFo
 }
 
 uint64_t vk::textures::Adopt(uint64_t key, void* view, const gpu::TextureFetch& fetch, uint32_t width,
-                             uint32_t height)
+                             uint32_t height, uint32_t depth)
 {
     if (!g.device && !Initialise()) return kNone;
     // A resolve's copy is one level, whatever the fetch constant says.
@@ -2738,6 +2763,9 @@ uint64_t vk::textures::Adopt(uint64_t key, void* view, const gpu::TextureFetch& 
     image.height = height;
     image.perTexel[0] = 1.0f / float(width);
     image.perTexel[1] = 1.0f / float(height);
+    image.volume = depth != 0;
+    image.layers = std::max(depth, 1u);
+    image.perTexel[2] = 1.0f / float(image.layers);
     // A copy's view changes only once the GPU is done with the old one
     // (ForgetViews), so nothing pending reads the entry being rewritten.
     if (image.written != image.view) WriteImage(ElementOf(id), image);

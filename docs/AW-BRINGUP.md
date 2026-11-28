@@ -1823,3 +1823,138 @@ change passed its one run there that afternoon, and other builds without
 the change failed it the same day (`local-flicker` at 160.8 s and at
 162.1 s). The change is in what a package is checked for and which are
 listed when the game starts; nothing it touches draws.
+
+## A tester's field of view, a blurred square and one gun (26 November 2026)
+
+A Retroid Pocket 5 (Adreno 650) on v0.1.2, two recordings
+(`private-captures\awfeedback4\video-*`). His settings, read off the game
+menu: display resolution 100%, sun shadows On, field of view 110, render
+multiplier 1x, FPS limit 60.
+
+- **The field of view was 65 again after every death.** The app sent
+  `cg_fov`, which the scripts put back at each spawn. It is `MW2_FOV` now in
+  both multiplayers; the campaign reads the switch too, but the app keeps
+  `cg_fov` there ([gameplay.md](gameplay.md#field-of-view)).
+  Seen on Windows in the update's multiplayer on Drift with ten bots: 110
+  before and after a death, where `cg_fov 110` was 65 after it
+  (`pc-fov-*`).
+- **One gun drawn as sheets across the screen: not reproduced; one cause
+  of that picture found and fixed.** Drift (Havoc), Team Deathmatch with
+  bots; the HUD names the weapon "ASM1 Custom" (his has iron sights and
+  another operator's arms than the first custom class). Every third frame
+  of the recording's sixty a second has large dark triangles over the lower
+  two thirds of the picture where the weapon is, for as long as he walks or
+  sprints, and the two frames between are right; while he aims it happens
+  once in some dozens of frames, and with the second weapon out not at all
+  (`video-154751-*`). A Retroid Pocket Flip 2 (the same Adreno 650) with his
+  settings does not draw it: eleven runs of some seventy seconds of play
+  each on Drift and Greenband with the first custom class's ASM1, with the
+  bundled Turnip and with the system's driver, the scene's share forced,
+  the arena at half its size. Nor does Windows.
+
+  What his frames say: a period of three is the renderer's three frame
+  slots, and triangles between unrelated points are one mesh's indices over
+  another's vertices. Only Turnip's path has vertex data a slot keeps to
+  itself ([rendering.md](rendering.md#vertex-data-kept-without-the-shadow));
+  Windows draws from the shadow of guest memory, which is why it showed
+  nothing, and `MW2_NO_SHADOW=1` puts it on the phone's path. A build that
+  compares every kept window with guest memory at its draw found windows
+  the watch passed as unwritten whose copy was laps old: a slot bringing a
+  range up to date skipped the pages of a run the watch refused, among them
+  pages another slot's frame had already had watched again, and a later
+  run's stamp then covered them. Such a page stays wrong in that one slot
+  until the title writes it again. Windows with `MW2_NO_SHADOW=1`: 2 to 25
+  such windows a match in ten runs of the build before, none in four
+  after; the Flip 2: 4 in one match before (36 frames a second with the
+  comparison), none after. Whether his fault is this one is not shown: it
+  was never on a screen here.
+- **A blurred square at a boost dodge: not reproduced, open.** Greenband,
+  Team Deathmatch with bots. For some forty frames after a dodge a
+  rectangle in the middle of the picture, about 530 by 220 of 1280 by 720,
+  shows the scene smeared along the dodge
+  (`video-160247-blurred-square-4.3s.jpg`). Dodges on the Flip 2 with his
+  settings and on Windows (the stick to one side, then the left stick's
+  click 0.3 s later; a click at once is a sidestep) are drawn without it, at
+  the console's scene, at 832x480 and with the scene at 70% and 58% of its
+  width. The executable has a view effect for each direction of a dodge
+  (`vfx/code/dodge_left_view` and the like), whose vertices are dynamic
+  geometry of the kind the fault above leaves stale, so the fix may be this
+  one's as well; that is a guess until he says.
+  **Found on 27 November: it is a slide, and the view's width.** A slide
+  plays `vfx/code/slide_view` on the view, one sprite of the material
+  `radialblur_sprite_screenedges_slide` that blurs the picture towards the
+  sprite's edges; it stands ten units ahead of the eye and is 9.6 by 5.4
+  either way, enough for 65 degrees and no more, so at 110 its edges are in
+  the picture: his rectangle, on Windows as on the phone, with `cg_fov 110`
+  (his v0.1.2) as with `MW2_FOV=110`, and at 65 the edges of the whole
+  picture blurred (`private-captures\awfeedback6\pc-slide-*`). The runs
+  above looked at the frames after dodges, whose effects are two lights and
+  smoke, and the stale vertices were not it. The sprite is now sized by the
+  view ([gameplay.md](gameplay.md#field-of-view)).
+- **On the Flip 2 with the change** (the update's multiplayer, sun shadows
+  On, 110 degrees, ten bots): Drift 60.0 frames a second over two minutes of
+  play, as before it (59.9 and 60.0), the view 110 degrees after every
+  death there and on Greenband (each from a start of its own: a second map
+  in one run was not played); the campaign's Induction 110 degrees after
+  two restarts from its checkpoint.
+
+## The bright frame in Induction's pod, and the tester's rectangle again (27 November 2026)
+
+- **One bright frame in the drop pod** (`aw-campaign`, 93 to 97 s: the
+  visual suite's `flicker` in one run of four on both phones, since before
+  Black Ops III was merged). It is not another view: for one frame the pod's
+  screens are gone, the holograms with them, and the window behind them is
+  seen bare (`private-captures\releaseready\thor-pod-bright-frames.jpg`,
+  `flip-pod-bright-frame.jpg`). It is on Windows too, on an RTX 5080, when
+  the title is paced by the display at 240 Hz (`MW2_FPS_LIMIT=240` there:
+  two and three such frames in two runs of three,
+  `pc-240hz-pod-bright-frames.jpg`), and in none of five runs kept frame by
+  frame at the console's pacing of 60 or with the title's limiter at 120. So
+  it is neither the phones' driver nor a surface read too early. In the
+  frames kept with their draws (the AYN Thor at 120 Hz, the Flip 2, Windows)
+  the bright frame has the draws of its neighbours, none refused, and the
+  same textures at the same versions; the float constants the title hands
+  the shaders are what differ. The luminance the title draws of its own
+  scene, before any exposure, is 1.7 to 9 times its neighbours' in that
+  frame (0.94 between 0.10 and 0.11; 1.73 between 1.00 and 1.08), and it was
+  written back one frame after it was drawn in every one of 18,545 frames:
+  the exposure's write-back is not it, and holding the write-back two frames
+  longer on purpose changed no frame. What the title does there is its own:
+  the screens come on with a flicker it draws itself (34 draws of one
+  material in a lit frame and none in the next, the picture stepping 30
+  times a second at any frame rate), and the bright frame is one frame of
+  that at a frame time the console's 60 a second never has. Which constant
+  it is was not found, and no Xbox 360 was at hand to compare; nothing is
+  changed, and the suite's `flicker` there is this.
+  **Found since:** it is the reading of the textures the title rewrites.
+  The command processor reads a frame's commands while the title already
+  writes the next frame, and a rewritten texture was read again at the end
+  of each segment that bound it, where the title may be writing the next
+  frame's bytes into it. Read where the frame first binds it instead (as
+  Black Ops III's lighting table already was), the frame is gone: on
+  Windows, counting the frames whose mean rises 40 levels above both
+  neighbours (a scratch counter in the flash recorder), 2 and 2 in 150 s
+  with the display at 60 Hz and 14 at 250 frames a second with the old
+  reads, 0 in three runs at each rate with the new; the soldiers lit
+  brightly for a frame later in the descent went with it. The old reads
+  stay behind `MW2_TEXTURES_AT_BIND=0` (docs/textures.md).
+- **The tester's recording of v0.1.4** (multiplayer, Greenband, 110
+  degrees): the rectangle is 644 by 362 of 1280 by 720, which is the sprite
+  of 9.6 by 5.4 ten units ahead at 110 degrees (645 by 363), and comes with
+  the slides, for as long as the weapon is held across; once it comes
+  without one, in a dash in the air, at the same size
+  (`tester-014-*.jpg`). That one is `vfx/code/dodge_forward_view`, whose
+  sprite's material is `radialblur_sprite_screenedges_dodge`; the hook
+  takes every material named `radialblur_sprite_`, and on Windows at 110
+  it wrote that sprite's size and the slam's (`slam_view`, the slide's
+  material) as the slide's, with the picture's edges blurred and no
+  rectangle in a slide, a forward dash in the air and a slam
+  (`pc-head-fov110-slide-dodge-slam-no-rectangle.jpg`). The dodges to the
+  side have no such sprite.
+- **The campaign's hook** was reached once in play on Windows (Induction's
+  street, after the pod's three prompts: X pressed fast, both triggers,
+  the right stick): `vfx/code/slide_view` came through it and its sprite was
+  found, sized by a `cg_fov` the level's scripts had put back to 65 by
+  then, so left at the console's size. A slide with `cg_fov` at 85 was not
+  got on screen in six more runs, and neither were the scope's overlay,
+  the reticle, the hit markers and the threat outlines looked at at 110.

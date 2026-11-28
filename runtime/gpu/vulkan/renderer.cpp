@@ -22,6 +22,11 @@ uint64_t vk::renderer::CompletedSubmission() { return 0; }
 void vk::renderer::BeforeStreamWrite(uint32_t, uint32_t) {}
 void vk::renderer::BeforeCompletion() {}
 void vk::renderer::Idle() {}
+void vk::renderer::PipelineWork(uint32_t& asked, uint32_t& built, uint64_t& longestBuildingMs)
+{
+    asked = built = 0;
+    longestBuildingMs = 0;
+}
 #else
 
 #include "renderer_state.h"
@@ -704,11 +709,13 @@ void vk::renderer::Shutdown()
             if (resolved.view) vkDestroyImageView(g.device, resolved.view, nullptr);
             if (resolved.gammaView) vkDestroyImageView(g.device, resolved.gammaView, nullptr);
             if (resolved.attachmentView) vkDestroyImageView(g.device, resolved.attachmentView, nullptr);
+            DestroyResolveVolume(resolved);
             if (resolved.image) vkDestroyImage(g.device, resolved.image, nullptr);
             if (resolved.memory) vkFreeMemory(g.device, resolved.memory, nullptr);
         }
     g.resolvedTo.clear();
     g.fetchedWidth.clear();
+    g.fetchedVolume.clear();
     g.resolveEpoch++;
     if (g.readBack) vkDestroyBuffer(g.device, g.readBack, nullptr);
     if (g.readBackMemory) vkFreeMemory(g.device, g.readBackMemory, nullptr);

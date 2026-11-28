@@ -38,6 +38,11 @@ namespace adaptive
         bool sceneWhole = true, sceneAtFloor = true;
     };
 
+    // What a window's frames waited for: nothing (they came at the rate the
+    // run is held to), the graphics chip, or the processor; unknown where
+    // they came late on a device whose chip keeps no time.
+    enum class Late { Nothing, Chip, Processor, Unknown };
+
     class Governor
     {
     public:
@@ -97,6 +102,17 @@ namespace adaptive
         bool RateFollows() const { return m_rate; }
         // Why the last change was made, for the log.
         const std::string& Why() const { return m_why; }
+        // The chip is what a late window's frames waited for: it took this
+        // share of the frame's period or more. A chip that keeps no time is
+        // taken to be late, which gives up the scene's pixels before the rate.
+        static constexpr double kChipLate = 0.85;
+        static bool ChipLate(const Measured& window, double periodMs)
+        {
+            return window.gpuMs < 0 || window.gpuMs >= kChipLate * periodMs;
+        }
+        // The same for the app's counter, of a window under `target` frames
+        // a second (0: no limit, and the window's own frame time is judged).
+        static Late WhatWasLate(const Measured& window, uint32_t target);
 
         // A window is a miss under this share of the target.
         static constexpr double kMiss = 0.90;
@@ -150,6 +166,41 @@ namespace adaptive
         std::string m_why;
     };
 
+    // A run's play summed up for a player who chose to send performance
+    // reports (docs/perf-reports.md): numbers of the play alone.
+    struct Session
+    {
+        // The play's seconds, its frames a second, and the frames a second
+        // of its slowest hundredth of frames (the "1% low").
+        double seconds = 0, fps = 0, low1 = 0;
+        // What the frames waited for in most of it: the graphics chip, where
+        // it took 85% of a frame's time by its own clock (as the rule above
+        // has it), or the processor; unknown where the chip keeps no clock.
+        enum Limit { kUnknown, kGpu, kCpu } limit = kUnknown;
+    };
+
+    // The sum itself, with no clock and no device in it, as the Governor.
+    class Tally
+    {
+    public:
+        // A frame of play took this long after the one before it.
+        void Frame(double ms);
+        // A window of play.
+        void Window(const Measured& window);
+        Session Result() const;
+
+    private:
+        // Frames by how long they took, a quarter of a millisecond to a
+        // bin; the last has all that took a quarter of a second or more.
+        static constexpr size_t kBins = 1000;
+        static constexpr double kBinMs = 0.25;
+        uint32_t m_bins[kBins]{};
+        uint64_t m_frames = 0;
+        // All the frames' time, and the last bin's.
+        double m_ms = 0, m_longestMs = 0;
+        double m_gpuSeconds = 0, m_cpuSeconds = 0, m_unknownSeconds = 0;
+    };
+
     // ---- the runtime's side -------------------------------------------------
 
     // The scene as the renderer draws it this frame (renderer_scene.cpp).
@@ -179,12 +230,29 @@ namespace adaptive
     uint32_t DisplayRate();
     // What the app's overlay shows: the rate the run is held to, the rate
     // the display is asked for, and the last window's frames a second, chip
-    // time and scene.
-    struct Now { uint32_t target = 0, display = 0; bool follows = false; double fps = 0, gpuMs = -1, rendererMs = -1; uint32_t scenePercent = 100; bool shadows = false; };
+    // time and scene; what that window's frames waited for and how many
+    // seconds ago it ended (negative before the first: a menu's frames are
+    // no window); and of the play so far its seconds, the chip's time a
+    // frame and the share of it under nine tenths of the rate, which the
+    // app's Best looking preset reads before it draws at twice the size.
+    struct Now
+    {
+        uint32_t target = 0, display = 0;
+        bool follows = false;
+        double fps = 0, gpuMs = -1, rendererMs = -1;
+        uint32_t scenePercent = 100;
+        bool shadows = false;
+        Late late = Late::Unknown;
+        double age = -1;
+        double playSeconds = 0, playGpuMs = -1, playMissed = 0;
+    };
     Now Current();
     // The performance report a player shares (android/jni.cpp): the device's
     // graphics, the settings in force and how the run went, a line each.
     std::string Report();
     // The same in the log, when the run ends.
     void Write();
+    // The run's play so far, for the app to keep as the run goes: a run a
+    // player ends is killed, and says nothing at its end. Any thread.
+    Session SessionSoFar();
 }

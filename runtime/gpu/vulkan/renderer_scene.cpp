@@ -68,7 +68,7 @@ namespace vk::renderer::detail
         {
             const double hz = frame_rate::DisplayHz();
             const double limit = double(frame_rate::Limit());
-            const double rate = limit > 0 && (hz <= 0 || limit < hz) ? limit : hz;
+            double rate = limit > 0 && (hz <= 0 || limit < hz) ? limit : hz;
             return 1e9 / (rate > 0 ? rate : double(frame_rate::kConsole));
         }
 

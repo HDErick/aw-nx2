@@ -145,15 +145,26 @@ object NativeBridge {
         rightY: Float,
     )
 
-    /** A flick of the look area, in pixels; the runtime turns it into a stick. */
-    external fun nativeLookDelta(dx: Float, dy: Float)
+    /**
+     * A finger's movement on the look area, in pixels, which the runtime
+     * turns the view by (runtime/android/input.cpp); [eventNanos] is when
+     * the screen reported it, in the system's uptime.
+     */
+    external fun nativeLookDelta(dx: Float, dy: Float, eventNanos: Long)
+
+    /** The gyroscope's turn of the view, in degrees to the right and downwards. */
+    external fun nativeGyroDelta(right: Float, down: Float, eventNanos: Long)
     external fun nativeLookEnd()
+
+    /**
+     * Degrees a pixel sideways and up and down, the share of them while
+     * aiming, and the gyroscope's setting (Prefs.GYRO_*). Taken at once.
+     */
     external fun nativeLookSettings(
-        sensitivityX: Float,
-        sensitivityY: Float,
-        smoothing: Float,
-        invertY: Boolean,
-        saturation: Float,
+        degreesX: Float,
+        degreesY: Float,
+        aimingFactor: Float,
+        gyroMode: Int,
     )
 
     external fun nativePadState(
@@ -232,7 +243,13 @@ object NativeBridge {
      * the rate the run is held to, the graphics chip's ms a frame (negative
      * when it does not say), the scene's share of its width in percent,
      * 1 when the rate follows the device, the rate the display is to be
-     * asked for a mode of }.
+     * asked for a mode of, what the last two seconds of play waited for (0
+     * nothing, 1 the graphics chip, 2 the processor, 3 not known) and the
+     * seconds since they ended (negative before any), and of the play so
+     * far its seconds, the chip's ms a frame and the share of it that came
+     * under nine tenths of the rate, and of the compile before the first
+     * frame (Compile shaders at boot) its pipelines, how many it has been
+     * through and 1 when what it builds is kept for the next run }.
      */
     external fun nativeStats(out: FloatArray)
 
@@ -241,6 +258,13 @@ object NativeBridge {
 
     /** The run's side of the performance report: driver, device, what it is held to, how it went. */
     external fun nativePerformance(): String
+
+    /**
+     * The run's play so far as a performance report has it (PerfReports.kt):
+     * a line each of name=value -- its seconds, frames a second and 1% low,
+     * what the frames waited for, the map, the graphics chip and its driver.
+     */
+    external fun nativeSession(): String
 
     /** Returns formatted "Device|RendererMode|TextureCompression" */
     external fun nativeRendererInfo(): String

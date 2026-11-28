@@ -66,9 +66,12 @@ published by any step but the last.
     python tools/release/release.py tag             push the next tags: the workflows draft the releases
     python tools/release/release.py withdraw        take the tags and drafts back (a later commit is to be released; never a published one)
     python tools/release/release.py gates --wait    gates 1 to 4 and 7 on the drafts
+    python tools/release/release.py published-apk   the previous published APK, from GitHub Releases, with its SHA-256 (gate 6's old app)
     python tools/release/release.py device-template > report.json
     python tools/release/release.py publish --device-report report.json
     python tools/release/release.py verify-public   (publish runs it too)
+    python tools/release/release.py announce --dry-run   the Discord message of each game's latest release, printed
+    python tools/release/release.py fixed-in --dry-run   the Discord cases this release's tags provably fixed, printed
 
 `RELEASE_WORK` holds the mirrors' clones (`public-hist`, `mw2-public`,
 `cod4-public`, `aw-public`, each with the remote `public`; cloned when
@@ -83,10 +86,10 @@ The gates. All of them pass or nothing is published:
 1. **CI.** Every workflow on the mirror's new main (`tests`, `MW3
    validation`) and the tag's release workflow ended well. Before the push,
    in each filtered mirror: `tools/check_no_game_files.py` passes, no blob in
-   the whole history is over 20 MB, no path that the filter drops, no game
-   file and no path of a game that is not released (`bo3`) is anywhere in
-   it, and the public main is an ancestor of the filtered branch, so the
-   push is a fast-forward. It is never forced.
+   the whole history is over 20 MB, no path that the filter drops and no
+   game file (`bo3/`, `ppc_bo3*` and the other games' folders among them)
+   is anywhere in it, and the public main is an ancestor of the filtered
+   branch, so the push is a fast-forward. It is never forced.
 2. **The APK.** `tools/check_runtime_apk.py`: no recompiled function body
    and no game file; signed with the release key
    (`RELEASE_CERTIFICATE_SHA256`); the package and the version code are the
@@ -109,9 +112,15 @@ The gates. All of them pass or nothing is published:
    ([visualqa.md](visualqa.md)), `game.log` names Turnip, and the frame rate
    is the device's (about 115 to 120 on the Thor, 60 on the Flip 2) and no
    lower than the published release's beyond noise.
-6. **The update**, on a device as well: the new app installed over the
-   published version keeps the saves and the settings, and the game code is
-   taken as it is or built again by itself.
+6. **The update**, on a device as well, **as a player has it**: the
+   previous *published* APK (downloaded from GitHub Releases) builds the game
+   code on the device, then the release-signed new APK is installed over it
+   through Android's package installer (`pm install -r` from a file on the
+   device, which is what a downloaded APK goes through), and the game code
+   built on the device is still accepted with no rebuild, or is built again
+   by itself when the notes say so. The saves and the settings are kept.
+   [The update as a player does it](#the-update-as-a-player-does-it) says
+   how and how long; the old fast check stays as its pre-check.
 7. **The notes.** Plain text, under 1,450 characters (the app shows 1,500),
    written for players, naming the tag, with a `Known issues` line.
 
@@ -128,7 +137,9 @@ and is not debuggable, so nothing can be scripted in it or written into its
 preferences. What is tried instead is the mirror's tagged commit built here
 three ways under a package suffix (`-PappSuffix=.rc`): the release variant
 signed with the release key (the workflow's own Gradle task and
-environment), for the start, the play by hand and the update; the debug
+environment), for the start and the play by hand (and for the update when
+the device has the owner's app: see [the update as a player does
+it](#the-update-as-a-player-does-it)); the debug
 variant signed again with the release key, installed first so that `run-as`
 can write the preferences of a set-up app, and replaced by the release
 variant, which keeps them; and the debug variant under `.vq` for the visual
@@ -142,7 +153,128 @@ then each game (notes from the file, marked latest), and ends with
 addresses the app and setup use (`releases/download/<tag>/` and
 `releases/latest/download/`), the APK's SHA-256 is the one the gates passed,
 each repository's latest release is the new tag, and the build tools'
-download has the SHA-256 named.
+download has the SHA-256 named. `publish --dry-run` stops after the gates:
+nothing is published and nothing is sent.
+
+After that it runs the Discord bot's `botctl fixed-in` for each game
+(`yassinsolim/projects-bot`, `docs/discord-bot.md` there), with the game's
+repository, the tag and the commit the tag is at in the mirror's clone. The
+bot tells nobody unless GitHub has that tag at that commit in a published
+full release (not a draft, not a pre-release). An open case of the bot's
+then gets "Fixed in MW3 v0.1.12; please update, and tell us here if it still
+happens." in its Discord threads only when its issue in that game's
+repository is closed as completed by a commit of that repository and that
+commit is in the tag's history: the fix's commit closes the issue (`Fixes
+#12` in its message, on the mirror's `main`). An issue closed by hand, or
+fixed after the tag was cut, is named in the output and not told; such a case
+is answered by hand (`botctl reply`) or by the release that has the fix.
+Each thread is told once and what was sent is kept per thread, so a rerun
+(`release.py fixed-in`) reaches only the threads a failure left out;
+`--dry-run` prints the cases and posts nothing. A PC without the bot skips
+this. The bot is stopped after five minutes a game, and a failure or a
+stopped bot is a warning: it does not fail the release, which is out by
+then.
+
+### The Discord announcement
+
+Publishing a release posts to the Releases channel of the project's Discord
+server: `.github/workflows/announce-release.yml` (in each public repository)
+runs `tools/release/announce.py` when a full release is published, and
+sends the game, the version, whether the game code is built again, the
+first five bullets of the notes' New section (never Known issues), the
+release's link and where to ask for help. A draft or a pre-release (the
+build tools, the camo packs) is not announced. The channel's webhook is the
+Actions secret `DISCORD_RELEASES_WEBHOOK` on the four public repositories
+and on `yassinsolim/mw3-android`; its address is never printed or committed.
+
+`release.py announce --dry-run` prints what the latest published release's
+message is, from the notes GitHub serves, and sends nothing; without
+`--dry-run` it sends (a resend, with the webhook in
+`DISCORD_RELEASES_WEBHOOK` or in a file named by `--webhook-file`). The
+workflow can also be run by hand, with `dry_run` on by default.
+
+## The update as a player does it
+
+Gate 6 used to be `adb install -r` of two locally built `.rc` copies
+over game code that came from a PC. That is not what a player does: the
+player's game code is built *on the phone* by the published app, and the next
+app arrives as a downloaded APK handed to Android's package installer. The
+tester's log (Advanced Warfare, v0.1.1 to v0.1.4) shows that path works, but
+a gate that never took it could not have shown otherwise. Gate 6 is now:
+
+1. **Pre-check, kept** (a few minutes): the old fast check. The new `.rc`
+   release build over the old one with `adb install -r`, on game code from a
+   PC (`setup\setup.cmd`): the statements are taken as they are, or the
+   build starts by itself when the notes say it must. It catches a broken
+   statement, a refused library or lost preferences before the long run.
+2. **The old app is the published one.** `release.py published-apk` downloads
+   `<game>-recomp-<published tag>.apk` from GitHub Releases, checks it as gate 2
+   does and prints its SHA-256; the report names that hash
+   (`update.from_apk_sha256`), and `publish` compares it with the file.
+   Install it with `adb install` (a first install, so the installer's path
+   does not matter yet), choose the disc image, and **build the game code on
+   the device** with it (every library the game has, and the title update's
+   when Add DLC has been done): wait for the notification to end. Or reuse a
+   device on which that build already stands. The report's **game code**
+   line then reads `was built on this device for <hash>, which this app
+   takes` for each library, the title update's too (`libawmp17game.so`).
+3. **The new app goes over it as a downloaded APK does.** The draft's APK is
+   copied to the device and installed from there, with the game closed or
+   running:
+
+       adb push aw-recomp-vX.Y.Z.apk /data/local/tmp/new.apk
+       adb shell pm install -r /data/local/tmp/new.apk
+
+   (`installed_with` in the report is `pm install -r`.) The draft's APK has
+   the published package name and key, so this takes the real package: only
+   on a device that does not have the owner's app of that game, or whose
+   owner agrees to it, since the draft's version cannot be taken back.
+   Where the owner's app is on the device, the same is done under the
+   package suffix: the previous version built from its commit (its own
+   version code, `-PappSuffix=.rc`, the release variant signed with the
+   release key) takes the place of the downloaded APK, builds the game code
+   on the device, and the new `.rc` release build is put over it with the
+   same `pm install -r` from a file; the report names it in `test_package`
+   and says in `equivalent` what stood for the published APK. Never
+   `adb uninstall`, `pm clear` or a reinstall on the way: the data must
+   survive the update, as it does for a player.
+4. **What has to be seen**: the launcher still says the game is ready, the
+   report's game-code line is the same as before the update (every library
+   built on this device for a statement this app takes) and no build ran
+   (`game_code_rebuilt: false`), or, when the notes' first lines say the game
+   code is built again, the build starts by itself and ends (`true`); the
+   saves and the settings are as they were; a campaign level starts and loads
+   `files/game-code/lib<name>game.so`. The report's `game_code` is that line,
+   and `publish` refuses it with MISSING in it, or with "a rebuild is due"
+   when the notes promise none.
+
+**How long it takes**, per game and device: the old app's build is the long
+part, and is [measured](ondevice-build.md#pausing-interruptions-memory-and-heat)
+at 2 to 4 minutes for Call of Duty 4 and 4 to 8 for Modern Warfare 3 on the
+Thor and the Flip 2, and 12 to 13 minutes for Advanced Warfare (plus 6 for
+the update's library after Add DLC) on the Flip 2. The install and the
+checks add about 5 minutes (an estimate, not yet timed), so 10 to 30 minutes
+a game and device, and for all four games on two phones, one after another
+through the devices' lock, a few hours. A build that already stands on a test
+package is reused for later releases that have the same previous version:
+only the install and the checks are left.
+
+**Tried on the AYN Thor** (27 November 2026, the release-signed `.ug` apps
+that `tools/release/update_test_apks.sh` builds at the two tagged commits,
+because the published APK cannot be renamed; the disc images from Downloads;
+`pm install -r` of the new APK from `/data/local/tmp` while the game ran):
+
+| Game | From, to | Build on the device (old app) | Install | After the update |
+|---|---|---|---|---|
+| Call of Duty 4 | v0.1.5, v0.1.6 | 2 min 14 s | 0.5 s | both libraries "built on this device", no build service, `game-build-report.txt` untouched, the game ran at 119 frames a second |
+| Modern Warfare 2 | v0.1.10, v0.1.11 | 3 min 2 s | 0.5 s | the same; `files/game-code/libmw2game.so` loaded |
+| Modern Warfare 3 | v0.1.10, v0.1.11 | 4 min 30 s | 0.5 s | the same; `libmw3game.so` loaded |
+| Advanced Warfare | v0.1.3, v0.1.4 | 6 min 48 s (campaign and multiplayer), then Add DLC (11 packages and the title update) built the update's library in 3 min 30 s | 0.5 s | `libawgame.so` and `libawmpgame.so` "built on this device", "11 packages and the title update" still there, `libawgame.so` loaded, no build service, `game-build-report.txt` (the `awmp17` build) untouched. The v0.1.3 app's log line does not list `libawmp17game.so` (the gap this change closes), so its acceptance is shown by no rebuild having started, not by a line |
+| Modern Warfare 3 | v0.1.12, v0.1.13 (`f39fd7b`, the release gate of `81cf718`) | 4 min 22 s | 0.4 s | both libraries "built on this device ... which this app takes", no build service, `game-build-report.txt` and `saves/` (`profile.bin`, `profiles.txt`) byte for byte as before, the profile read back (no first-start screens), `libmw3game.so` loaded, a new campaign game started; `driver:` the bundled Turnip, `cpu: cores 80 the fastest, 78 the title's, 07 the background's` |
+
+A test app of Modern Warfare 3 built without the workflow's
+`MW3_XEX_SHA256` refuses the player's disc ("not a disc this build was made
+from"): the script sets it.
 
 ## When the game code has to be rebuilt
 
@@ -270,6 +402,14 @@ and refused by `tools/check_no_game_files.py`), and the filter names them
 all the same:
 
     git filter-repo --invert-paths --path aw/ --path-glob 'ppc_aw*'
+
+Black Ops III's source, merged into `android` before its own release, is
+in every mirror as code too (the owner's decision, 27 November 2026, its
+repository `yassinsolim/bo3-recomp` being prepared); its game's own folders
+(`bo3/`, `ppc_bo3/`, `ppc_bo3_zm/`) are git-ignored, refused by
+`tools/check_no_game_files.py` and dropped by the filter:
+
+    git filter-repo --invert-paths --path bo3/ --path-glob 'ppc_bo3*'
 
 ## The camo packs release
 

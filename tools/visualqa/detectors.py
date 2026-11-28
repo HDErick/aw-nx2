@@ -65,7 +65,9 @@ class Thresholds:
     block_count: int = 8
     # The renderer's blocks are 32 pixels of a frame 1920 wide (30 to 36 as
     # measured, in all three recordings); Solar's honeycomb wall is a lattice
-    # of 40 to 46.
+    # of 40 to 46, and the holes of a perforated screen on Riot (16 to 18),
+    # Rust's wire fence (22) and Dome's window grilles (18) are smaller.
+    block_side_least: float = 26.0
     block_side_most: float = 38.0
     block_regular: float = 0.85
     block_frames: int = 3
@@ -73,6 +75,12 @@ class Thresholds:
     # for how long. A fade between scenes is black for under two seconds; the
     # world missing behind the HUD (Black Ops III) stays.
     black_share: float = 0.97
+    # A black picture has nothing in its black. The walls of an unlit doorway
+    # on Black Tuesday, seen up close at levels 3 to 8 (both phones, 149 to
+    # 161 s of a run with the apps built at f39fd7b), vary by 1.9 to 3.0
+    # levels among their pixels under 16, in the game's own frames and
+    # through the encoder; a frame drawn black varies by none.
+    black_flat: float = 1.0
     white_share: float = 0.60
     # A washed frame has nothing dark in it at all: the level 5% of it is under.
     washed_darkest: float = 150.0
@@ -249,7 +257,7 @@ def local_flicker(m, context, t, whole_rows=()):
 def blocks(m, context, t):
     """Frames with a lattice of blocks left out or drawn alone."""
     rows = [int(row) for row in np.flatnonzero((m.blocks >= t.block_count) & (m.blocks_regular >= t.block_regular)
-                                             & (m.blocks_side <= t.block_side_most))
+                                             & (m.blocks_side >= t.block_side_least) & (m.blocks_side <= t.block_side_most))
             if context.in_play(m.seconds[row])]
     severity = FAIL if len(rows) >= t.block_frames else WARN
     findings = []
@@ -267,7 +275,7 @@ def blank(m, context, t):
     findings = []
     play = np.array([context.in_play(seconds) for seconds in m.seconds])
     kinds = (
-        ("black", m.black >= t.black_share, "the picture is black"),
+        ("black", (m.black >= t.black_share) & (m.dark_spread < t.black_flat), "the picture is black"),
         ("white", (m.white >= t.white_share) | (m.darkest >= t.washed_darkest), "the picture is washed white"),
         ("uniform", (m.spread <= t.uniform_spread) & (m.black < t.black_share), "the picture is one flat colour"),
     )
@@ -307,8 +315,20 @@ def missing_geometry(m, context, t):
             alike = np.abs(before[beside] - now[at_down, at_across]).max(axis=2) <= t.flat_slid_levels
             if (alike & was_flat[beside]).any():
                 grid[at_down, at_across] = 0
-        count, _, boxes, _ = cv2.connectedComponentsWithStats(grid, connectivity=4)
-        largest = int(boxes[1:, cv2.CC_STAT_AREA].max()) if count > 1 else 0
+        count, labels, boxes, _ = cv2.connectedComponentsWithStats(grid, connectivity=4)
+        largest = 0
+        for label in range(1, count):
+            area = int(boxes[label, cv2.CC_STAT_AREA])
+            # A post or a pillar close by, strafed past, fills a column of
+            # regions with its own one colour as the edge that was in them
+            # slides out (Solar on the Thor, two columns of five and six
+            # regions, 0 to 4 levels apart): geometry that goes missing
+            # leaves more than one column's width, and not one colour down it.
+            if boxes[label, cv2.CC_STAT_WIDTH] == 1:
+                cells = now[labels == label]
+                if (cells.max(axis=0) - cells.min(axis=0)).max() <= t.flat_slid_levels:
+                    continue
+            largest = max(largest, area)
         # A view turning towards a dark wall or the sky goes flat there too,
         # with the rest of the picture moving; where geometry goes missing
         # the rest stands.

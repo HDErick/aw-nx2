@@ -119,10 +119,10 @@ with what they were measured against.
 | check | fails when | measured |
 |---|---|---|
 | `flicker` | the whole frame's brightness steps 5 levels or more away from both neighbours for one frame, every region with it (the tenth that stepped least by 0.4 of the middle one's step) | Advanced Warfare's gamma fault: 13.4 levels on each of 33 flashes, the least region 0.56 to 0.79 of the middle; with Brightness four steps down 0.4 levels; the largest clean step 2.4; a weapon's flash, sparks and explosions step 6 to 40 levels with the least region at 0.00 to 0.25 |
-| `local-flicker` | where the scenario is calm, a patch at least 20 screen pixels thick and 0.4% of the frame (more in a turn: +12% of the share of the picture that is moving, measured between the two neighbours and against the frame before, whichever is larger) differs from both neighbours for one frame and is in neither of them at another place; once in a run | the sun shadow's wedge 3 to 29% of the frame; lit patches through a doorway 0.8 to 0.9%; Dome's shadow lost for a frame in a turn 8.0% with 43% moving; Rust with half its draws missing for a frame 7.5%; clean play standing still at most 0.14%; a beam crossing a dark shed in a jump at 120 Hz 2.6% with 20% moving |
-| `blocks` | eight or more squares of one size (16 to 38 px a side, as wide as high to within 3 px) stand in rows and columns on one lattice, in three frames | the lattices of Call of Duty 4's Bog, Modern Warfare 3's Dome and Modern Warfare 2's S.S.D.D. on the phone's own driver: 9 to 59 blocks, regularity 0.94 to 1.00; clean play at most 5 alike and not in rows; Solar's honeycomb wall and a grille's slots stand in rows and are 46 by 42 and 26 by 18 |
+| `local-flicker` | where the scenario is calm, a patch at least 20 screen pixels thick and 0.4% of the frame (more in a turn: +12% of the share of the picture that is moving, measured between the two neighbours and against the frame before, whichever is larger) differs from both neighbours for one frame and is in neither of them at another place, and is not an upright band (at most 0.25 of the width, from the top of what is seen down 0.7 of the height or more, with 0.2 of the picture moving: a post passed too close to be in a neighbouring frame); once in a run | the sun shadow's wedge 3 to 29% of the frame; lit patches through a doorway 0.8 to 0.9%; Dome's shadow lost for a frame in a turn 8.0% with 43% moving; Rust with half its draws missing for a frame 7.5%; clean play standing still at most 0.14%; a beam crossing a dark shed in a jump at 120 Hz 2.6% with 20% moving |
+| `blocks` | eight or more squares of one size (26 to 38 px a side, as wide as high to within 3 px, the middle one filling 0.86 of the box round it) stand in rows and columns on one lattice, in three frames | the lattices of Call of Duty 4's Bog, Modern Warfare 3's Dome and Modern Warfare 2's S.S.D.D. on the phone's own driver: 9 to 59 blocks 30 to 36 px a side, regularity 0.94 to 1.00, filling 0.87 to 1.00 of their boxes (Dome's 0.86 or more in 436 of 477 frames); clean play at most 5 alike and not in rows; Solar's honeycomb wall and a grille's slots stand in rows and are 46 by 42 and 26 by 18, and the honeycomb from further off and a rack of pipes are a block's size and round, filling 0.81 to 0.85; a perforated screen on Riot, Rust's wire fence and Dome's window grilles are square and in rows, 16 to 22 px |
 | `black`, `white`, `uniform` | in play, 97% of the frame is black, or 60% white or nothing in it darker than level 150, or its spread is under 3 levels, for five seconds | a level's own fades are under five seconds (Black Tuesday's: four) |
-| `missing` | where the scenario is calm, four or more neighbouring regions (of 16 by 9) go from textured to one flat colour between two frames while no more than a fifth of the rest of the picture changes and no region beside them was that colour without texture the frame before, twice in a run | the wedge does, with a tenth of the rest changing; a walk up to a dark wall goes flat with 0.45 to 0.58 of the rest changing; a bare wall sliding in as an edge slides out in a turn is the colour of the region beside it to 1 to 4 levels |
+| `missing` | where the scenario is calm, four or more neighbouring regions (of 16 by 9) go from textured to one flat colour between two frames while no more than a fifth of the rest of the picture changes and no region beside them was that colour without texture the frame before, twice in a run; a single column of them all one colour (to 8 levels) does not count | the wedge does, with a tenth of the rest changing; a walk up to a dark wall goes flat with 0.45 to 0.58 of the rest changing; a bare wall sliding in as an edge slides out in a turn is the colour of the region beside it to 1 to 4 levels; a pillar strafed past close by fills one column of five or six regions with its one colour, 0 to 4 levels apart |
 | `frozen` | in play, the picture does not change for two seconds while the log says frames were made | |
 | `stall` | the log has a `STALL` (a second or more without a world frame) in play | Call of Duty 4's first visit to The Bog: 9.9 s |
 | `unfinished` | the log has no closing report: the game stopped or was killed | |
@@ -220,10 +220,167 @@ The check's own mistakes found on the way are mended and in the labelled
 set or the tests: posts, a shadow's band and a ribbed wall passing in fast
 turns, a view reversing its turn, a beam crossing a dark shed in a jump and
 a pillar passing behind the minimap (`local-flicker`); Survival's results
-screen (`frozen`); Solar's honeycomb wall and grille (`blocks`) and its
-bare walls sliding past (`missing`). The two in the table are not mended
-yet: a run that fails is looked at in its pictures before it is called a
-fault.
+screen (`frozen`); Solar's honeycomb wall, its grille and its round pipes
+(`blocks`) and its bare walls sliding past (`missing`). A run that fails is
+looked at in its pictures before it is called a fault.
+
+Solar's `blocks` on the Thor was the last of them (27 November 2026). Four
+runs of `aw-shadows` there, two on `fff0519` and two on the release's
+`8b7d1a6`, counted the honeycomb wall or the pipes as a lattice in 0 and 5
+frames and in 1 and 1 (three frames fail a run), and a run before them in
+23: the same wall on both builds, so the check's mistake and nothing the
+merge of Black Ops III changed. None of the four had a single-frame patch
+over 0.45 of what `local-flicker` asks; the patches at the picture's edge
+that three earlier runs were failed for (a post or a wall's edge in a fast
+turn) did not come again, and no recording of them was kept to measure.
+
+On 27 November 2026, with the apps built at `fff0519` and the checks as
+they are here (`94045b8`, merged since, is not in these runs):
+
+| scenario | AYN Thor (120 Hz) | Retroid Pocket Flip 2 (60 Hz) |
+|---|---|---|
+| `mw2-campaign` | PASS, 118.5, 44 ms (run again: the first run's recording was not pulled, its folder gone from the PC) | FAIL, 60.1, 58 ms: `local-flicker` at 103.8 s, a rifle's flash at the firing range behind the squad, which the scenario calls calm |
+| `mw2-bots` | FAIL, 118.6, 52 ms: `local-flicker` at 89.5 s, the check's mistake (the ribbed wall of a dark shed in a turn) | PASS, 60.2, 58 ms |
+| `mw3-campaign` | PASS, 117.0, 97 ms | PASS, 59.9, 85 ms |
+| `mw3-bots` | PASS, 117.2, 77 ms | PASS, 59.7, 73 ms |
+| `mw3-survival` | PASS, 118.2, 41 ms | PASS, 60.0, 77 ms |
+| `cod4-campaign` | PASS, 117.5, 58 ms | PASS, 59.9, 75 ms |
+| `cod4-bots` | PASS, 118.6, 62 ms | PASS, 60.1, 133 ms |
+| `aw-campaign` | PASS, 118.3, 52 ms | PASS, 60.4, 56 ms |
+| `aw-match` | PASS, 118.4, 61 ms | FAIL, 60.1, 274 ms: `local-flicker` at 183.4 s, the check's mistake (pillars at the picture's right edge in a fast turn) |
+| `aw-shadows` | FAIL, 118.3, 102 ms: `local-flicker` at 131.9 s, the glow under a strip light brighter for single frames six times in a third of a second, the view standing; it looks like the lamp's own flicker and is not proven to be | PASS, 60.2, 168 ms |
+
+Sixteen of the twenty pass. Three of the four that fail are looked at in
+their pictures and are not the game's; Solar's strip light is open. The pillars at the picture's edge are the
+mistake three earlier runs of `aw-shadows` were failed for, and this time
+its recording is kept (`private-captures\releaseready`), for the check to
+be mended against.
+
+On 27 November 2026, with the apps built at `1d97933` (every texture the
+title rewrites read where a frame first binds it) and the checks as they
+are here:
+
+| scenario | AYN Thor (120 Hz) | Retroid Pocket Flip 2 (60 Hz) |
+|---|---|---|
+| `mw2-campaign` | PASS, 115.3, 47 ms | PASS, 60.0, 68 ms |
+| `mw2-bots` | PASS, 118.8, 43 ms | PASS, 60.1, 64 ms |
+| `mw3-campaign` | PASS, 115.0, 71 ms | PASS, 59.8, 83 ms |
+| `mw3-bots` | PASS, 116.9, 77 ms | PASS, 59.8, 77 ms |
+| `mw3-survival` | PASS, 117.7, 73 ms | PASS, 59.9, 70 ms |
+| `cod4-campaign` | PASS, 118.0, 70 ms | PASS, 59.6, 84 ms |
+| `cod4-bots` | PASS, 118.8, 54 ms | PASS, 60.0, 83 ms |
+| `aw-campaign` | PASS, 118.4, 61 ms | PASS, 60.4, 50 ms |
+| `aw-match` | PASS, 117.8, 84 ms (run again: the first run, 117.6, failed `blocks` at 165.5 s on a perforated screen, the check's mistake, mended and labelled) | PASS, 60.2, 92 ms |
+| `aw-shadows` | PASS, 118.2, 96 ms | PASS, 60.2, 149 ms |
+
+All twenty pass. The single-frame patches the fights of Modern Warfare 2,
+Modern Warfare 3 and Call of Duty 4 have (not judged there) were looked at:
+muzzle flashes, sparks and explosions, no lighting or texture of one frame.
+Induction's drop pod, counted as frames 40 levels or more brighter than
+both neighbours in the whole recording: none in three runs on the Thor (117
+frames a second recorded) and none in one on the Flip 2, where a run before
+`7ef5f79` had three, one of them the pod's 202 levels against 23.
+
+On 27 November 2026, with the apps built at `c41a440` (graphics presets,
+performance reports, looking by touch) and the checks as they are here:
+
+| scenario | AYN Thor (120 Hz) | Retroid Pocket Flip 2 (60 Hz) |
+|---|---|---|
+| `mw2-campaign` | PASS, 117.1, 43 ms | PASS, 60.0, 69 ms |
+| `mw2-bots` | PASS, 118.9, 45 ms | PASS, 60.2, 57 ms |
+| `mw3-campaign` | PASS, 116.2, 97 ms | PASS, 59.8, 88 ms |
+| `mw3-bots` | PASS, 117.4, 70 ms | PASS, 59.8, 67 ms |
+| `mw3-survival` | PASS, 117.9, 42 ms | PASS, 59.9, 71 ms |
+| `cod4-campaign` | PASS, 118.0, 57 ms | PASS, 59.6, 76 ms |
+| `cod4-bots` | PASS, 119.0, 49 ms | PASS, 60.0, 76 ms |
+| `aw-campaign` | PASS, 118.3, 52 ms | PASS, 60.4, 50 ms |
+| `aw-match` | PASS, 117.7, 76 ms | PASS, 60.2, 301 ms (a first visit's hitch at 198.3 s: 71 shaders and 160 textures new) |
+| `aw-shadows` | PASS, 117.9, 98 ms (third run; the first, 118.2, failed `local-flicker` at 134.7 s, a real fault, and the second, 118.2, failed `missing` at 152.4 and 153.8 s, the check's mistake, mended) | PASS, 60.2, 168 ms |
+
+No frame rate fell from the `7c8a5f1` runs by more than 0.3 a second;
+the Thor's S.S.D.D. and Black Tuesday, 115.3 and 115.0 then, are 117.1 and
+116.2. The fights' single-frame patches are muzzle flashes, explosions and,
+on Crash, chips of a wall shot at close range.
+
+The fault: in the first Thor run of `aw-shadows` the held weapon and arms
+are gone for one frame but for a sight and a magazine. Seven pipelines for
+them were new at once on the fresh install's first visit, more than the six
+workers, so their draws were skipped. That rule and its skip counts are
+the same at `7c8a5f1`. It is a known fault of a first visit, written up in
+[rendering.md](rendering.md#pipelines), and its recording is in the
+labelled set. The second run's `missing` was a dark pillar, strafed past
+close by, filling one column of regions with its own colour. The check
+now lets a single column of one colour pass.
+
+On 27 November 2026, with the apps built at `f39fd7b` (translations,
+invert switches, driver fixes, aim when firing, floating stick, the pad's
+slot, CPU clusters by capacity) and the checks as they are here:
+
+| scenario | AYN Thor (120 Hz) | Retroid Pocket Flip 2 (60 Hz) |
+|---|---|---|
+| `mw2-campaign` | PASS, 114.8, 48 ms | PASS, 60.0, 64 ms |
+| `mw2-bots` | PASS, 118.1, 48 ms | PASS, 60.1, 58 ms |
+| `mw3-campaign` | PASS, 114.9, 53 ms (failed `black` at 150 s, the check's mistake, mended) | PASS, 59.9, 84 ms (the same at 151 s) |
+| `mw3-bots` | PASS, 116.1, 53 ms | PASS, 59.9, 62 ms |
+| `mw3-survival` | PASS, 117.3, 52 ms | PASS, 60.0, 68 ms |
+| `cod4-campaign` | PASS, 116.4, 69 ms | PASS, 59.7, 77 ms |
+| `cod4-bots` | PASS, 118.5, 56 ms | PASS, 60.0, 77 ms |
+| `aw-campaign` | PASS, 117.3, 227 ms | PASS, 60.3, 55 ms |
+| `aw-match` | PASS, 117.7, 70 ms | PASS, 60.3, 95 ms |
+| `aw-shadows` | PASS, 118.2, 103 ms (second run; the first ended at 57 s, the debug build's `STALL` stack dump faulting in the unwinder, as in BO3-BRINGUP.md) | PASS, 60.2, 163 ms (second run; the first failed `local-flicker` at 209 s, a fault) |
+
+Black Tuesday's walk on this build ends, on both phones alike, in an unlit
+doorway at 149 to 161 s: walls at levels 3 to 8, textured (they vary by 1.9
+to 3.0 levels among the pixels under 16). `black` now wants the black to be
+flat as well (`black_flat`); a frame drawn black varies by none. The Flip's
+first `aw-shadows` run went into a dark room on Solar and a flat pale blue
+band swept the view near 206 s and from 208.5 to 209.1 s while the room
+stood still: taken for the known sun-shadow flicker (AW-BRINGUP.md, the
+cause open, with the sun's shadows on), not compared at that spot on
+`c41a440`'s apps, whose rerun did not walk there; its recording is in the
+labelled set as a fault. The Thor ran 0.5 to 2.3 frames a second below the
+`c41a440` tables in every scenario, with the same CPU clusters (`cpu:
+cores 80 the fastest, 78 the title's, 07 the background's` on the Thor,
+`80, 70, 0F` on the Flip 2, by capacity: as by clock before) and the same
+graphics chip and renderer times a frame. Run back to back on the Thor
+that evening, S.S.D.D. made 114.8 with `c41a440`'s apps and 114.4 with
+these: the phone's state that day, not the code.
+
+The rest of that release's gate, the same evening, on the same apps
+(`81cf718` changes no app code):
+
+- **The update** (Thor, as a player has it, docs/android-releases.md):
+  the v0.1.12 (`27754dc`) release-signed `.ru` app built Modern Warfare 3's
+  game code on the phone in 262 s; the v0.1.13 (`f39fd7b`) app went over it
+  by `pm install -r` from `/data/local/tmp`. No rebuild, the build report and
+  `saves/` byte for byte the same, the profile read back, both libraries
+  "built on this device ... which this app takes", a campaign game started.
+- **Controller save** (Thor, MW3, the built-in pad): slot 0 (player 1), the
+  save written, and after a restart Resume Game, Yes loaded
+  `sp_ny_manhattan`. The Flip 2 had shown it in CoD4.
+- **Aim when firing** (`tools/aim_fire.py`): Thor in MW3, LT 6 to 24 ms
+  after the finger and RT 199 to 200 ms after LT, the sights up in the
+  picture; Flip 2 in MW2, RT 200 to 205 ms after LT. A tap still shoots, Aim
+  held makes Fire a plain RT, and with the setting off Fire is RT alone, on
+  both. No sight timing was read: MW3 writes no `look: yaw` lines (it turns
+  by the stick) and MW2's opening player holds no weapon yet (zoom stays 1).
+- **Floating stick and auto-sprint** (`tools/move_stick.py`): Thor in MW3,
+  Flip 2 in MW2: the stick under the finger to the pixel, sprint 299 to
+  300 ms after the edge and let go on the way back, nothing with both off.
+- **Invert horizontal and vertical** (Thor, MW3, `tools/invert_look.py`):
+  the turns the app hands the game (`look: turn`) were +26.04 right and
+  +12.98 down with neither, -26.04 and +12.98 with horizontal, +26.04 and
+  -12.98 with vertical. The script itself reports `WRONG` (0.00) because it
+  reads the view's angles from `look: yaw` lines, which only titles whose
+  touch look goes into the view directly write; MW3's campaign turns by the
+  stick (`android/input.cpp`, `Turn`).
+- **Another language**: the app set to German by its own language
+  (`cmd locale set-app-locales`, the system left at en-US): the start hint
+  and the in-game menu in German.
+- **The blue band** on Solar: two more Flip 2 runs of `aw-shadows` passed
+  with no `local-flicker`; at 206 to 209 s one was elsewhere on the map, the
+  other in a dark interior with no band. Not seen again, so not compared
+  with `c41a440`.
 
 ## Calibration
 
@@ -234,22 +391,25 @@ and prints the precision and recall. Change a number in `Thresholds` only
 with that run beside it, and add a recording of every new fault a player
 finds.
 
-On 26 November 2026, with the numbers in `Thresholds`:
+On 27 November 2026, with the numbers in `Thresholds` and `frames.py`:
 
 | labelled | recordings | result |
 |---|---|---|
 | whole-frame flicker (Advanced Warfare's gamma fault: the owner's recording, three reproductions in the lobby, one in a match) | 5 | 5 caught |
 | local flicker (a tester's three recordings of the sun shadow on Solar and through a doorway) | 3 | 3 caught |
-| single frames of a run that were wrong, in an empty match (Rust with half its draws missing, Dome's sun shadow lost) | 2 | 2 caught |
+| single frames of a run that were wrong, in an empty match (Rust with half its draws missing, Dome's sun shadow lost, Solar's held weapon gone while its pipelines compiled) | 3 | 3 caught |
 | block lattices on the phone's own driver (two recordings, two single frames) | 4 | 4 caught |
 | clean menus and first screens of the four titles, before and after the gamma fix where it changed nothing | 11 | 11 passed |
 | a clean match with the player turning fast | 1 | passed |
 | fresh runs on the bundled Turnip (S.S.D.D. twice, Rust with bots, Black Tuesday, Survival, The Bog) | 6 | 6 passed |
 | empty matches whose posts, ribbed walls and jumps the check once took for flashes (Rust at 120 Hz, Dome at 60 and 120 Hz) | 3 | 3 passed |
-| Solar with the sun's shadows on, whose honeycomb wall, grille and bare walls two checks once took for blocks and missing ground | 1 | passed |
+| Solar with the sun's shadows on, whose honeycomb wall, grille, pipes and bare walls two checks once took for blocks and missing ground | 2 | 2 passed |
 | Riot on the Flip 2, where a pillar passing behind the minimap in a turn was taken for a flash | 1 | passed |
+| a post or a pillar passed too close to be in either neighbouring frame (Riot strafed past on the Flip 2 twice, Solar on the Thor) | 3 | 3 passed |
+| Riot on the Thor, whose perforated screen of square holes 16 to 18 px a side the block check took for a lattice | 1 | passed |
+| Solar on the Thor, where a pillar strafed past close by filled a column of regions with its colour and the missing check took it for ground gone | 1 | passed |
 
-14 of 14 faulty recordings caught and 23 of 23 clean ones passed: recall
+16 of 16 faulty recordings caught (the Flip 2's blue band on Solar, `f39fd7b`, added) and 29 of 29 clean ones passed: recall
 1.00, precision 1.00, by recording. The set is small, and nothing in it is
 a black world, a washed frame, a frozen picture or missing ground in a
 recording of a real run: those checks are tested on drawn pictures alone

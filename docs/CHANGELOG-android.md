@@ -4,7 +4,197 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
 
 ## [Unreleased]
 
+### Added
+- **Compile all shaders at boot shows how far it is.** The compile before
+  the first frame was minutes of a black screen with nothing on it (1,064
+  pipelines one at a time on a Galaxy A35's Mali-G68, mw2 #4), which looked
+  like a freeze. A card over the screen now counts them with a bar, and says
+  whether it is a one-time wait or one that comes back at every start; the
+  "no picture yet" message waits while it goes on (`BootCompile.kt`,
+  tested in `BootCompileTest`).
+- **A Mali keeps its pipeline cache between runs from driver r38 on.** It
+  was used within a run only on every Mali, so every start compiled every
+  shader again. The reason given in October ("known driver deadlocks") came
+  from a change that also removed the lock every creation waited on, and no
+  log has shown a reloaded cache failing on a Mali; drivers older than r38
+  still keep it within the run unless Settings → Keep pipeline cache between
+  runs is on, and `MW2_PERSIST_PIPELINE_CACHE=0` refuses it under any. A
+  cache read back now reaches the driver only when the driver's own
+  `VkPipelineCacheHeaderVersionOne` names this device and its
+  pipelineCacheUUID, besides the runtime's header
+  (`runtime/gpu/vulkan/pipeline_cache_rules.h`, tested in
+  `tests/pipeline_cache_test.cpp`). A Mali is still given one pipeline
+  creation at a time under every driver.
+- **Aim when firing (touch)** (off to begin with; Settings → Controls and the
+  game's menu, Touch look and gyroscope; asked for by a player who plays with
+  touch only and has no third thumb for Aim). The on-screen Fire button also
+  aims: pressing it holds the left trigger at once and the right trigger
+  after a delay that lets the sights come up (**Aim before the shot**, 200 ms
+  to begin with, 0 to 500 ms); letting go of Fire lets go of both. A tap on
+  Fire shorter than the delay still shoots (the right trigger is held for at
+  least 70 ms, then both go up). Aim already held or toggled on when Fire goes
+  down: Fire is what it was, the sights are the player's. Dragging the thumb
+  on Fire to look keeps working; a controller, and the tap on the look area,
+  are untouched, and the Aim button lights while Fire holds it. The rules are
+  in `AimWhenFiring.kt` (`AimWhenFiringTest`), measured on a Retroid Pocket
+  Flip 2 in Call of Duty 4's campaign by `tools/aim_fire.py` (Aim at 14 to 24
+  ms after the finger, the first shot at 214 to 224 ms, both let go with the
+  finger; the sights there take about 240 ms to come up,
+  [docs/android.md](docs/android.md#aim-when-firing-touch)); `MW2_TRACE_LOOK=1`
+  now also logs `trigger:` lines (what the game's poll saw of the triggers)
+  and the time of each `look:` line.
+- **Floating movement stick and auto-sprint for touch** (both off to begin
+  with; Settings → Controls and the game's menu, Touch look and gyroscope;
+  asked for in an issue on the Advanced Warfare repository and by the same
+  player as Aim when firing). **Floating movement stick**: the movement stick
+  is put down wherever the left thumb first touches the left side of the
+  screen where no button is, and the push is measured from there, as
+  Call of Duty: Mobile's is (the right half is the look area already, so it is
+  the left stick that floats); the base is drawn under the thumb and not at
+  all while nothing touches it. **Auto-sprint**: the stick held at 90% of its
+  radius or more for 300 ms presses the game's sprint, the left stick's click,
+  for the player, and pulling it back below 70% or lifting the thumb lets go;
+  the Run button lights while the stick holds it. The rules are in
+  `MoveStick.kt` (`MoveStickTest`); `tools/move_stick.py` checks them on a
+  phone, and `MW2_TRACE_LOOK=1` now also logs `stick:` lines (the left
+  stick's push and its click as the game's poll saw them).
+- **Invert looking left and right, and up and down, for touch and the
+  gyroscope.** The one switch ("Invert looking up and down", touch only)
+  is two: **Invert looking left and right** and **Invert looking up and
+  down**, each applied to a finger on the look area and to the gyroscope,
+  under Settings → Controls and in the game's menu. Whoever had the old
+  switch on has Invert up and down on (their touch look is as it was; the
+  gyroscope follows it now). A third switch, **Controller: invert the right
+  stick left and right** (off to begin with), is for a physical controller:
+  Modern Warfare 2 and 3, Call of Duty 4, Advanced Warfare and Black Ops III
+  each have their own invert option for up and down and none for left and
+  right, so up and down is left to the game's own option, and the setting
+  says so. The signs are in `LookInvert.kt`, tested in `LookInvertTest`.
+- **The app in thirteen more languages.** All five apps follow the phone's
+  language: Spanish, Portuguese (Brazil), French, German, Italian, Russian,
+  Polish, Turkish, Arabic (right to left), Simplified Chinese, Japanese,
+  Korean and Indonesian, besides English (`values-<locale>/` in main and in
+  each game's flavour). The performance card, the console command dialog,
+  the TU6 download and a few install and driver messages, which were written
+  in code, are string resources now. `LocaleResourcesTest` checks that every
+  translation keeps its English's format placeholders and formats with its
+  arguments. The setup screen's buttons grow with a longer label.
+- **Black Ops III in the phone's language.** Its disc, title update 5 and
+  Compatibility Packs hold nine languages; the runtime now tells the title
+  the dashboard language and locale it is given (`MW2_LANGUAGE`,
+  `MW2_LOCALE`), and the BO3 app gives the phone's: German, French, Italian,
+  Spanish (Spain, or the Americas'), Portuguese (Brazil), Polish and Russian.
+  The other four games' discs hold one language, English
+  ([docs/languages.md](docs/languages.md)).
+- **Our Discord server.** Help, news and requests have a place now:
+  [yassin.app/discord](https://yassin.app/discord). Each of the four
+  READMEs has a Discord badge at the top and a line under Official
+  downloads (bugs still go to GitHub, with the log attached: LOG -> SHARE),
+  the issue forms have an "Ask on Discord" link beside the FAQs, and the app
+  has **JOIN OUR DISCORD** under Help and settings (all four games), which
+  opens the server's link.
+- **Releases are announced on Discord.** When a release is published, a
+  short message goes to the server's Releases channel: the game, the
+  version, whether the game code is built again, the headline changes from
+  the notes and the link
+  (`.github/workflows/announce-release.yml`, `tools/release/announce.py`).
+  `release.py announce --dry-run` prints the message and sends nothing
+  ([docs/android-releases.md](docs/android-releases.md#the-discord-announcement)).
+- **Anonymous performance reports, if you say yes (all four games on
+  Android).** So the settings can be tuned for chips nobody on the project
+  owns, the app can send a short report after each session: the phone model,
+  chip, graphics chip and driver, Android, app and game version, the game,
+  mode and map, the minutes played, the average FPS and 1% low, whether the
+  graphics chip or the processor held it back, the graphics settings in use,
+  how hot the phone got, and a random number that changes every month.
+  Nothing else, and nothing at all unless you turn it on: the app asks once,
+  after your first session, on one screen that lists every field and shows an
+  example, and only once the server is there to take reports. **Settings,
+  Network, Performance reports** has the switch and **Reports sent**, every
+  report that left the phone. The server keeps no IP address, deletes
+  reports after 12 months, and publishes medians for groups of at least five
+  phones at `mw3.yassin.app/perf` ([PRIVACY.md](PRIVACY.md),
+  [docs/perf-reports.md](docs/perf-reports.md)).
+- **The relay can take those reports** (`--perf-port`, `--perf-db`;
+  `relay/src/perf.rs`): `POST /perf`, `GET /perf/summary`, a page at `/perf`,
+  SQLite beside it, a rate limit for each address held in memory only, a
+  2,048-byte cap. `relay/perf-setup.sh` puts Caddy in front of it and takes
+  it away again.
+
+- **Players are told they can remove the build tools.** The setup's
+  Ready to play screen, the build-finished message and the four READMEs
+  say that **CoD recompilation build tools** can be uninstalled once the
+  game is built, only when no port is building (all four share it), and that
+  a later update needing a rebuild downloads it again and has Android ask
+  to install it.
+
 ### Changed
+- **A black screen says why in the log.** Ten seconds without a new frame
+  on screen (then 20, 40, 80...) writes a `stall:` line naming where the
+  frame is held: the title not swapping, the ring consumer stuck in one
+  batch, a pipeline the driver is still compiling, or the window thread
+  waiting on the driver. Asked by a Retroid Pocket 4 Pro (Mali-G77) whose
+  campaign never showed a frame.
+- **Phones whose little cores are clocked near their big ones keep the game
+  on the big ones.** The cores were sorted by clock, and a Dimensity 1100's
+  2.0 GHz Cortex-A55s, 77% of its A78s' 2.6, counted as performance cores:
+  the game's threads ran on the four little cores alone. They are sorted by
+  the kernel's capacity now, and the log's `cpu:` line says which went where.
+- **The public mirrors take Black Ops III's source.** `release.py sync`
+  refused every mirror once `bo3` was merged into `android`, for any path
+  naming the game. The owner decided Black Ops III goes public, so its code,
+  configuration and docs are now mirrored like Advanced Warfare's were
+  before its first release; its game folders (`bo3/`, `ppc_bo3*`) are
+  dropped by the filter and refused by `tools/check_no_game_files.py` and
+  the history check
+  ([docs/android-releases.md](docs/android-releases.md#what-must-not-reach-the-public-repositories)).
+- **Looking by touch turns the view by your finger, not by a stick (all
+  four games on Android).** A player without a controller wrote that "the
+  screen sensitivity is bad" and that he did not like "relying on a
+  joystick touch control". The look area sent the finger's speed as the
+  right stick, smoothed, and the game then treated it as a stick: measured
+  in Call of Duty 4, a swipe of 2 cm turned the view between nothing and
+  3.4 degrees by how fast it was made, and a slow one not at all. Now the
+  whole right half of the screen, beside the buttons, turns the view by
+  how far the finger moves: 13 degrees for a centimetre to begin with
+  (about half a turn across the screen), the same slow or as a flick and
+  at 30 or 60 frames a second, 26.0 degrees for 2 cm on an AYN Thor and a
+  Retroid Pocket Flip 2 in every one of the four games, with no dead zone
+  and no smoothing. The game takes it as an angle, the way the PC builds
+  take the mouse; a sight's zoom slows it as it slows a controller.
+  - **Settings**, on the app's start screen (**Settings → Controls**) and
+    in a game (**Menu → Touch look and gyroscope**), each felt on the next
+    swipe: the sensitivity in degrees a centimetre, up and down as a share
+    of sideways, a share while Aim is held, inverting up and down.
+  - **Firing while you look**: keep your thumb on **Fire** and drag it; it
+    turns the view as the look area does. So do the other buttons on that
+    side. **Tap the look area to fire** is an option.
+  - **Gyroscope aiming**, off unless you turn it on: turning the phone
+    turns the view, always or only while you aim, with its own
+    sensitivity. Not yet played with a phone in hand.
+  - The right stick that stood in the middle of the look area is hidden
+    (**Edit controls** brings it back; the rest of a layout you arranged
+    is kept), and the buttons on that side no longer lie over one another
+    or run off a 16:9 screen. The look area is the half of the screen it
+    is on; drag it across the middle in **Edit controls** for the left.
+  - The old "Look sensitivity" sliders and "Look smoothing" are gone:
+    they set the stick. Controllers are unchanged. No game code is built
+    again. `MW2_TRACE_LOOK=1` logs the view as it turns and
+    `tools/touch_look.py` measures it on a phone
+    ([docs/android.md](docs/android.md#looking-by-touch)).
+- **A bug report's game-code line lists every library, and what each was
+  built for.** It named only the disc's campaign and multiplayer, so a log
+  could not show whether Advanced Warfare's title-update multiplayer
+  (`libawmp17game.so`) was built. It now lists it too (built on this device,
+  `MISSING`, or `not needed (no title update added)`), and for every library
+  the first twelve digits of the statement it was built for, with whether
+  this app takes it or a rebuild is due.
+- **The release's update gate is the player's.** The previous published APK
+  builds the game code on the device and the release-signed new APK goes
+  over it with `pm install -r` from a file on the device; the old
+  `adb install -r` check stays as its pre-check
+  ([docs/android-releases.md](docs/android-releases.md#the-update-as-a-player-does-it),
+  `release.py published-apk`).
 - **Setting the game up is one button (all four games on Android).** A new
   player asked which came first, "Build the game code" or "Install the game
   files", and whether the multiplayer was installed by itself: the launcher
@@ -49,10 +239,136 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   device filled in.
 
 ### Docs
+- **tools/visualqa: Solar's honeycomb is not a lattice of blocks.** The
+  block check counted the wall's round holes and a rack of pipes, a block's
+  size from further off, in up to 23 frames of a run of `aw-shadows` on the
+  AYN Thor, on `8b7d1a6` as on `fff0519`. A frame's rectangles now have to
+  fill 0.86 of their boxes in the middle one (a round hole fills 0.81 to
+  0.85, the recorded lattices 0.87 to 1.00); the labelled set is 14 of 14
+  caught and 24 of 24 passed with a run of that wall added
+  ([visualqa.md](docs/visualqa.md)).
+- **docs/AW-BRINGUP.md: the bright frame in Induction's pod** is the title's
+  own screens gone for a frame, seen on Windows too when the display paces
+  the title at 240 Hz and never at the console's 60; the constant behind it
+  is not found. A tester's rectangle in a dash in the air is the slide's
+  sprite under another name, which the hook already sizes.
 - Issues on the four public repositories are now filed with a form: a bug report (game, app version, device, what happened, steps, the log, an optional screenshot or video) and a performance report (device, game, map or mode, the FPS seen, settings, the log). The log is required, and the form says how to get it (LOG, then SHARE, in the app; after a crash, open the app again first, the last run's log is kept). Blank issues are off, and the issue page links each game's README FAQ. The old text that sent players to the PC launcher's REPORT A BUG is gone (`.github/ISSUE_TEMPLATE/`).
 - The four READMEs now have an "Official downloads" section: the only official APKs are on each project's GitHub releases page, re-uploaded APKs and game downloads are not ours, and the game is always built from your own disc.
 
 ### Fixed
+- **Snapdragon 8 Elite (Adreno 830) and the other Adreno 8xx get the
+  project's own Turnip.** Qualcomm's driver V@0800.71 crashed in its shader
+  compiler (`libllvm-qgl.so`) building one of Advanced Warfare's pipelines
+  soon after start-up; the translated shaders are valid and match ones
+  the same driver compiles, so nothing in them was changed. The bundled
+  driver on an Adreno 8xx is now Mesa `483aff363be` built by
+  `android/build_turnip.sh` (it has the a8xx fixes the community R2 lacks)
+  in place of R2, chosen by `DriverStore.bundledAssetFor`
+  (`DriverStoreTest`). Not yet run on an Adreno 8xx
+  ([android.md](docs/android.md#snapdragon-8-elite-adreno-830-and-other-adreno-8xx)).
+- **A controller on a phone is player 1, and its progress is saved.** With
+  one controller, Modern Warfare 2 and 3, Call of Duty 4 and Advanced
+  Warfare could treat it as a second player: "You are not signed in to a
+  profile. You will not be able to save your progress", YES did nothing, and
+  nothing was saved (six reports). The app gave pad slots to every device
+  with gamepad bits in the order Android listed them, and to any device id
+  that sent a pad event, and never noticed a device leaving: a Bluetooth pad
+  that slept came back under a new id as the second controller. Now
+  (`PadSlots.kt`, tested in `PadSlotsTest`) the touch controls, a built-in
+  pad and the first physical pad pressed are all player 1; a slot goes only
+  to a real pad (an A button or a stick, not virtual) on its first press; the
+  app listens for devices added, removed and changed, and a pad back under a
+  new id gets its old slot again. Each pad's name, id and slot is a `pad:`
+  line in the log. A second pad that the title asks to sign in now is signed
+  in on YES (Android draws no sign-in screen: the controller signs in as the
+  first free profile, or "Player 2"), so its progress is saved too; the
+  Android input path now tells the sign-in code which controller pressed.
+- **Setup builds Modern Warfare 2's Windows game.** `setup\setup.cmd -Game mw2`
+  refused `-Build pc`, and the configure it would have run could not have
+  built it: the disc's version (`tu0`) was set only in the environment, which
+  CMake does not read, so the desktop default `tu6` refused the disc's tree
+  ("not a TU6 multiplayer tree"), and `-DMW3_LINK_PROBE=ON`, which CMake
+  refuses for Modern Warfare 2, was passed for every game. The configure now
+  gets `-DMW2_VERSION=tu0` for Modern Warfare 2, and `MW3_RECOMP_ONLY` and
+  `MW3_LINK_PROBE` for the other three games only. Modern Warfare 2's Windows
+  game is built into `out\pc-mw2` (`mw2.exe`, `mw2mp.exe`, `Campaign.cmd`,
+  `Multiplayer.cmd`, its log `mw2.log`), apart from Modern Warfare 3's
+  `out\pc`, since two discs in one game folder would mix. `-Dlc` with
+  `-Game mw2` no longer always stops (it compared an undefined `$Version`).
+  The last lines say how split screen is started, and the phone's step only
+  for an Android build. Checked from a fresh clone with
+  `setup\setup.cmd -Game <game> -Iso <disc> -Build pc -Yes`: each game's
+  Campaign.cmd and Multiplayer.cmd reach their menus, and split screen with
+  a second controller reaches a Team Deathmatch in two views.
+- **Imported drivers no longer crash at start on Android 11.** Every app's
+  library exported libadrenotools' function pointers under the names of the
+  linker's own functions (`android_get_exported_namespace` and three more),
+  and on a Realme 5 Pro (Adreno 616) a system library called our variable
+  and crashed in `vkCreateInstance` with any driver imported. Those
+  archives are now linked with `--exclude-libs` into every title's library
+  and into `libhook_impl.so` (`cmake/android.cmake`); `readelf` finds none
+  of the names exported any more.
+- **Snapdragons on Android 10 and 11 get the bundled Turnip.** The app knew
+  a Snapdragon only by `Build.SOC_MANUFACTURER`, which Android 12 added;
+  below it `QualcommSoc` reads `Build.HARDWARE`, `Build.BOARD` and the
+  OpenGL ES renderer (`QualcommSocTest`, with real phones' values). Android
+  10 is given a Turnip of its own, Mesa `483aff363be` built for API 29 by
+  `android/build_turnip.sh` (every community build needs Android 11's
+  libc); Android 11 and later keep v27.0.0-R2. A player who had already
+  chosen a driver finds the bundled one in the list, and the black screen's
+  message offers it in place of an imported driver that failed. Untested
+  on an Android 10 or 11 phone (docs/android.md, "Older Snapdragons").
+- **Advanced Warfare: the drop pod's screens no longer vanish for a frame.**
+  In Induction's pod the screens over the window went and the window showed
+  washed white for one frame, a few times a descent (14 times in 150 s at
+  250 frames a second on Windows, twice at 60, and on the phones). The
+  command processor reads a frame's commands while the title already writes
+  the next frame into the textures it rewrites, and such a texture was read
+  again at the end of each segment that binds it, by then half the next
+  frame's. Every rewritten texture, in every title, is now read where a
+  frame first binds it, as Black Ops III's model lighting table already was
+  (`MW2_TEXTURES_AT_BIND=0` for the old reads; `MW2_TABLE_AT_BIND` is gone):
+  none in six runs on Windows at 60 and 250 frames a second
+  (`runtime/gpu/vulkan/texture_cache.cpp`, docs/textures.md).
+- **Android (Turnip): a frame slot no longer draws from vertex data it
+  copied laps ago.** Where there is no shadow of guest memory each of the
+  three frame slots keeps its own copy of the vertex data the title has not
+  written, and brings it up to date from the pages the watch says were
+  written. The watch refuses a run of such pages as a whole when one of
+  them is written too often, and the slot then left the whole run as it
+  was, the pages another slot's frame had already had watched again with
+  it; the next run's stamp passed them as current. One frame in three then
+  drew a model's indices over another's vertices until the title wrote the
+  page again. Those pages are now copied (`Refresh`,
+  `runtime/gpu/vulkan/renderer_arena.cpp`). With every kept window compared
+  against guest memory at its draw: 2 to 25 stale windows a match of
+  Advanced Warfare before (Windows with `MW2_NO_SHADOW=1`; 4 on a Retroid
+  Pocket Flip 2), none after; 60.0 frames a second on the Flip 2 as before.
+  A tester's Advanced Warfare weapon drawn as dark triangles every third
+  frame is what this looks like; his fault itself was not reproduced
+  (docs/AW-BRINGUP.md).
+- **Advanced Warfare: a slide's blur covers the picture at any field of
+  view.** A tester at 110 degrees had a blurred rectangle in the middle of
+  the screen after a slide, and guessed the blur had not stretched with the
+  view. So it is: the title blurs the picture's edges in a slide with a
+  sprite ten units ahead of the eye that is sized for its 65 degrees, and at
+  110 the sprite's own edges were inside the picture, some 530 by 300 of
+  1280 by 720. The runtime now makes that sprite as much larger as the view
+  is wider whenever its effect is played (`T_FX_PlayOnTag`,
+  `runtime/field_of_view.cpp`), in both multiplayers (seen on Windows and a
+  Retroid Pocket Flip 2) and in the campaign (not yet seen in play), so the
+  edges of the whole picture are blurred as on the console
+  ([gameplay.md](docs/gameplay.md#field-of-view)). The earlier runs that
+  did not find it looked at dodges, whose effects have no such sprite.
+- **Advanced Warfare: the field of view lasts through a death.** A tester set
+  110 in the game menu and had 65 again after every respawn: the app sent
+  the title's `cg_fov`, which its scripts put back at each spawn. The
+  setting is now the runtime's (`MW2_FOV`, `runtime/field_of_view.cpp`), as
+  in Modern Warfare 3's multiplayer, in both builds of the multiplayer
+  (the campaign reads the switch as well, and the app keeps `cg_fov`
+  there); turning from the hip keeps the console's speed at any view.
+  The campaign scales the view's tangents rather than its angle, which that
+  executable writes back into its own settings (docs/gameplay.md).
 - **The PC launcher's REPORT A BUG opens the right repository.** It sent
   every game's report to `PaulCombal/mw2-recompiled`, the upstream project's
   tracker. It now opens the bug report form of the game's own repository
@@ -161,6 +477,35 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   how it was found.
 
 ### Added
+- **Graphics presets, an Advanced page and a performance counter (all four
+  games on Android).** **Settings → Graphics** starts with five presets, each
+  with one line saying what it does: **Automatic** (the default: the game
+  measures the device and settles the frame rate, the 3D scene and the sun
+  shadows itself, as before), **Battery saver** (30 FPS, the 3D scene at 70%
+  of its width, no sun shadows), **Balanced** (60 FPS, the scene drawn
+  smaller only under load, shadows where the frames have room), **Best
+  looking** (the screen's rate where the device keeps it, the whole scene at
+  the screen's full resolution, shadows on, and twice the size only in a
+  game where a minute of play has shown the graphics chip has the time) and
+  **Custom**. **Advanced…** has each setting by itself with a line under
+  it: resolution scale, frame-rate limit (Auto, 30, 60, and 90 and 120 where
+  the screen is that fast), sun shadows (Auto, On, Off), render multiplier,
+  dynamic resolution (On, Off, Always smaller) and the graphics driver (the
+  app's or the phone's), and **Reset to automatic**. Changing one makes the
+  preset Custom, and what was set by hand comes back when Custom is chosen
+  again. A preset is only values of the switches the runtime already had,
+  and a choice is still never overruled by what is measured. The game's own
+  **Menu → Graphics** has the preset and the same settings; the three that
+  need the game restarted (render multiplier, dynamic resolution, driver)
+  are marked there and say so in Settings. **The performance counter**
+  replaces the long statistics line: `118 FPS · 8.5 ms · held by the
+  graphics chip`, small, in the top left corner, with what holds the frame
+  rate where it is (the limit, the graphics chip or the processor) from the
+  runtime's own measurements; a tap still opens the card with the rest. The
+  log names the preset and the settings at the start of every run, and its
+  line a minute says what the late frames waited for. A frame-rate limit of
+  45 is no longer offered; one that was saved stays
+  ([docs/android.md](docs/android.md#graphics-settings-the-presets-the-advanced-page-and-the-counter-graphicspresetskt-prefskt)).
 - **The app measures what a device keeps instead of going by its chip's
   name (all four games on Android).** The defaults were the ones the two
   devices the project owns were measured to want, an Adreno 740 and an
@@ -192,6 +537,43 @@ All notable changes to the Modern Warfare 2 Android native recompilation project
   without a picture and without a word. And the game's menu has **Share
   performance report**: frame rate, the chip's time a frame, device and
   settings as text.
+- **Black Ops III (Xbox 360), started: Windows, and a first boot on
+  Android; not for players yet** ([docs/BO3-BRINGUP.md](docs/BO3-BRINGUP.md)).
+  - Android, with no PC: Install & Play from the disc image, Add DLC for
+    title update 5 and Compatibility Packs 1 and 2 (the multiplayer asks for
+    both), and the game code built on the device from the disc and the
+    update, started by Add DLC: 8 min 49 s on an AYN Thor and 14 min 2 s on
+    a Retroid Pocket Flip 2, the libraries stating what a PC's do. A match
+    on Combine: 52 frames a second on the Thor, 32 to 42 on the Flip, the
+    graphics chip the limit on both.
+  - Both phones on 26 November, the bundled Turnip, every run recorded:
+    Shadows of Evil and The Giant at 58 frames a second and a match on
+    Combine at 56 on the Thor and the Flip alike, the Thor's from the app's
+    own Install & Play and Add DLC. The far end of Shadows of Evil's street
+    was flat rectangles for a second on the Flip as the zombies arrived
+    (100 frames of 4,271): the image pool's chequerboard moves were taken
+    for plain ones and made a frame late, over the neighbouring block
+    (`runtime/image_move.cpp`); none in two runs since. Open: a thin streak
+    from a zombie's head for a single frame, a few times a match.
+  - A thread of this title has the 8,568 bytes of its own the image says,
+    not 512 (`runtime/kernel/kernel.cpp`): the rest lay in another thread's
+    memory, the engine's lock counts among it.
+  - Windows: its multiplayer and zombies executables, as title update 5
+    makes them, reach their menus; a multiplayer match against bots and one
+    between two PCs through Find LAN Game; the zombies' Shadows of Evil into
+    its second round, and The Giant from a player's own pack, read where it
+    lies.
+  - Android (`com.bo3.recomp`, built from source only): on an AYN Thor the
+    menus at 57 to 60 frames a second, a multiplayer match at 43 and Shadows
+    of Evil at 56. The game code is one set, made from the disc and title
+    update 5; Compatibility Pack 1 and the map packs are only read from the
+    `dlc` folder, so no pack ever needs a build. Its game code was built on
+    a PC for these runs: the build on the device is written and has not been
+    run, and the app's installer does not copy this disc yet.
+  - A run under the Vulkan validation layer found a texture slot one shader
+    reads both as a volume and along two axes; it is a volume now. The
+    shader translator gains `getWeights`, so every game's shaders are
+    compiled again once.
 - **Modern Warfare 3: your own map packs, Survival maps and Special Ops
   missions.** Copy `Content\0000000000000000\415608CB\00000002` off your
   Xbox 360's hard disk and pick it with **Add DLC → Choose a folder**:

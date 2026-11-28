@@ -38,6 +38,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -90,6 +91,17 @@ class GameActivity : AppCompatActivity(), NativeListener {
     private val isMw3Multiplayer: Boolean
         get() = isMultiplayer && Title.isMw3
 
+    /**
+     * The titles whose field of view is the runtime's own (MW2_FOV): the
+     * multiplayers of Modern Warfare 3 and Advanced Warfare, whose scripts
+     * put cg_fov back at every spawn. Advanced Warfare's campaign keeps
+     * cg_fov: with the runtime's at the app's 85 degrees Induction's drop
+     * failed at the squad mate's prompt on both phones, run after run, where
+     * it passes with cg_fov (tools/visualqa, aw-campaign).
+     */
+    private val fovIsRuntimes: Boolean
+        get() = isMw3Multiplayer || (Title.isAw && isMultiplayer)
+
     /** What the other title left for this run (RunRequest), as hexadecimal. */
     private var launchData = ""
 
@@ -116,14 +128,22 @@ class GameActivity : AppCompatActivity(), NativeListener {
     private lateinit var hudExpandedText: TextView
     private var hudIsExpanded = false
     private lateinit var menuButton: Button
+    // Over the black screen while Compile shaders at boot runs (BootCompile).
+    private lateinit var bootCard: LinearLayout
+    private lateinit var bootText: TextView
+    private lateinit var bootNote: TextView
+    private lateinit var bootBar: ProgressBar
     private var editPanel: EditPanel? = null
 
     private val pads = GamepadInput()
+    private val gyro: GyroInput by lazy { GyroInput(this) }
+    // Between onResume and onPause: the gyroscope is read only then.
+    private var inFront = false
     private val handler = Handler(Looper.getMainLooper())
     private var vibrator: Vibrator? = null
     private var lastRumble = 0
 
-    private val statsValues = FloatArray(14)
+    private val statsValues = FloatArray(BootCompile.STATS_VALUES)
     private var started = false
 
     /**
@@ -141,6 +161,8 @@ class GameActivity : AppCompatActivity(), NativeListener {
      */
     private var heldTo = 0
     private var displayAsked = 0
+    /** The session as a performance report has it, for a player who chose to send them (PerfReports.kt). */
+    private var perfSession: PerfSession? = null
 
     // The system changes the display's mode under a running game: it grants
     // the rate asked for a moment after the surface is made, and takes it
@@ -310,7 +332,10 @@ class GameActivity : AppCompatActivity(), NativeListener {
             if (NativeBridge.isLoaded()) {
                 NativeBridge.nativeStats(statsValues)
                 watchForBlackScreen()
+                showBootCompile()
                 followHeldRate()
+                measureBestLooking()
+                perfSession?.tick()
             }
             if (prefs.showStats && NativeBridge.isLoaded()) {
                 if (cachedRendererInfo.isEmpty()) {
@@ -328,99 +353,158 @@ class GameActivity : AppCompatActivity(), NativeListener {
                 val frameTimeMs = if (statsValues[4] > 0.01f) statsValues[4] else if (fps > 0) 1000f / fps else 0f
                 val framesPresented = statsValues[5].toLong()
 
-                val temp = getDeviceTemp()
-                val (appMb, totalMb) = getMemoryStats()
-                val (battTemp, isCharging, battPct) = getBatteryStats()
-                val cpuStr = if (cpuUsagePercent >= 0f) String.format(Locale.US, "%.0f%%", cpuUsagePercent) else "N/A"
-
                 val warmupQueued = if (statsValues.size >= 7) statsValues[6].toInt() else 0
                 val warmupCompleted = if (statsValues.size >= 8) statsValues[7].toInt() else 0
                 val warmupLastMs = if (statsValues.size >= 9) statsValues[8].toInt() else 0
 
-                val tempPart = if (temp > 0f) String.format(Locale.US, " · %.0f°C", temp) else ""
-                val ramPart = if (appMb > 0) String.format(Locale.US, " · RAM %dM", appMb) else ""
-                val ftPart = if (frameTimeMs > 0f) String.format(Locale.US, " · %.1fms", frameTimeMs) else ""
-                val warmupPart = if (warmupQueued > 0 && warmupCompleted < warmupQueued) {
-                    val pct = (warmupCompleted * 100) / warmupQueued
-                    String.format(Locale.US, "  •  ⚡ Shaders %d%% (%d/%d)", pct, warmupCompleted, warmupQueued)
-                } else ""
-
                 // Other copies heard on the network (multiplayer only). Zero
                 // with a friend hosting beside this phone means discovery is
                 // not arriving -- same WiFi, firewall, hotspot; see the guide.
-                // The TU badge matters: TU0 plays only with TU0, TU6 with TU6.
-                val isMpHud = isMultiplayer
-                val tuHud = BuildConfig.MW2_TU.uppercase()
-                val lanPeers = if (isMpHud) {
+                val lanPeers = if (isMultiplayer) {
                     try {
                         NativeBridge.nativeLanPeers()
                     } catch (_: Throwable) {
                         0
                     }
                 } else 0
-                val lanPart = if (isMpHud) {
-                    String.format(Locale.US, "  •  LAN: %d · %s", lanPeers, tuHud)
-                } else {
-                    String.format(Locale.US, "  •  %s", tuHud)
+
+                // The counter: small, and only what says how the game runs
+                // -- the frames a second, a frame's time and what holds the
+                // rate where it is. Shaders still compiling explain a low
+                // number while they last. The rest is in the card a tap opens.
+                statsText.text = buildString {
+                    append(fps).append(" FPS")
+                    if (frameTimeMs > 0f) append(String.format(Locale.US, " · %.1f ms", frameTimeMs))
+                    val limit = limitText()
+                    if (limit.isNotEmpty()) append(" · ").append(limit)
+                    if (warmupQueued > 0 && warmupCompleted < warmupQueued) {
+                        append(" · ").append(getString(R.string.counter_shaders, (warmupCompleted * 100) / warmupQueued))
+                    }
+                    if (isMultiplayer) append(" · LAN: ").append(lanPeers)
+                    append(" ▾")
                 }
 
-                statsText.text = String.format(
-                    Locale.US,
-                    "%d FPS%s  •  CPU %s%s%s  •  Tex %dMB%s%s  [▼ HUD]",
-                    fps, ftPart, cpuStr, tempPart, ramPart, texMb, warmupPart, lanPart
-                )
-
                 if (hudIsExpanded) {
+                    val temp = getDeviceTemp()
+                    val (appMb, totalMb) = getMemoryStats()
+                    val (battTemp, isCharging, battPct) = getBatteryStats()
+                    val notKnown = getString(R.string.hud_not_known)
+                    val cpuStr = if (cpuUsagePercent >= 0f) String.format(Locale.US, "%.0f%%", cpuUsagePercent) else notKnown
                     val parts = cachedRendererInfo.split("|")
                     val devName = if (parts.isNotEmpty() && parts[0].isNotEmpty()) parts[0] else "Vulkan Device"
                     val renderMode = if (parts.size > 1) parts[1] else "Vulkan 1.1 Legacy RenderPass"
                     val tcMode = if (parts.size > 2) parts[2] else "CPU Decompress Fallback"
 
                     val battStr = if (battTemp > 0f) {
-                        val chg = if (isCharging) " (Chg $battPct%)" else if (battPct >= 0) " ($battPct%)" else ""
+                        val chg = if (isCharging) getString(R.string.hud_battery_charging, battPct)
+                        else if (battPct >= 0) " ($battPct%)" else ""
                         String.format(Locale.US, "%.1f°C%s", battTemp, chg)
-                    } else "N/A"
+                    } else notKnown
 
-                    val ramStr = if (totalMb > 0) String.format(Locale.US, "%d MB (App) / %d MB (Total)", appMb, totalMb)
-                                 else if (appMb > 0) "$appMb MB" else "N/A"
-                    val cpuTempStr = if (temp > 0f) String.format(Locale.US, "%.0f°C", temp) else "N/A"
+                    val ramStr = if (totalMb > 0) getString(R.string.hud_ram_value, appMb, totalMb)
+                                 else if (appMb > 0) "$appMb MB" else notKnown
+                    val cpuTempStr = if (temp > 0f) String.format(Locale.US, "%.0f°C", temp) else notKnown
 
                     hudExpandedText.text = buildString {
-                        append("FPS / FRAME TIME\n")
+                        fun line(text: String) = append("  ").append(text).append('\n')
+                        append(getString(R.string.hud_section_fps)).append('\n')
                         append(String.format(Locale.US, "  ▶ %d FPS   (%.1f ms)\n", fps, frameTimeMs))
-                        append(String.format(Locale.US, "  Presented: %,d frames\n\n", framesPresented))
+                        // TU0 plays only with TU0, TU6 with TU6.
+                        line(getString(R.string.hud_presented, String.format("%,d", framesPresented), BuildConfig.MW2_TU.uppercase()))
+                        append('\n')
 
-                        append("CPU & SYSTEM\n")
-                        append("  Utilization: $cpuStr (${Runtime.getRuntime().availableProcessors()} Cores)\n")
-                        append("  SoC/Thermal: $cpuTempStr  ·  Battery: $battStr\n\n")
+                        append(getString(R.string.hud_section_cpu)).append('\n')
+                        line(getString(R.string.hud_cpu, cpuStr, Runtime.getRuntime().availableProcessors()))
+                        line(getString(R.string.hud_thermal, cpuTempStr, battStr))
+                        append('\n')
 
-                        append("GPU & VULKAN\n")
-                        append("  Device: $devName\n")
-                        append("  Backend: $renderMode\n")
-                        append("  Textures: $texMb MB  ·  $tcMode\n")
+                        append(getString(R.string.hud_section_gpu)).append('\n')
+                        line(getString(R.string.hud_device, devName))
+                        line(getString(R.string.hud_backend, renderMode))
+                        line(getString(R.string.hud_textures, texMb, tcMode))
                         if (warmupQueued > 0) {
                             val pct = (warmupCompleted * 100) / warmupQueued
-                            append("  Prewarm: $warmupCompleted / $warmupQueued ($pct%)  ·  Last: ${warmupLastMs}ms\n\n")
-                        } else {
-                            append("\n")
+                            line(getString(R.string.hud_prewarm, warmupCompleted, warmupQueued, pct, warmupLastMs))
                         }
+                        append('\n')
 
-                        append("MEMORY & VIEWPORT\n")
-                        append("  App / System Total RAM: $ramStr\n")
-                        append("  Internal Render: ${resW}×${resH}  •  Refresh: ${refreshHz().roundToInt()} Hz\n")
+                        append(getString(R.string.hud_section_memory)).append('\n')
+                        line(getString(R.string.hud_ram, ramStr))
+                        line(getString(R.string.hud_render, resW, resH, refreshHz().roundToInt()))
                         val gpuMs = statsValues[10]
-                        append("  Held to: ${statsValues[9].roundToInt()} FPS")
-                        if (statsValues[12] > 0f) append(" (auto)")
-                        if (gpuMs >= 0f) append(String.format(Locale.US, "  •  GPU: %.1f ms", gpuMs))
-                        append("  •  Scene: ${statsValues[11].roundToInt()}%\n")
+                        append("  ").append(getString(R.string.hud_held, statsValues[9].roundToInt()))
+                        if (statsValues[12] > 0f) append(getString(R.string.hud_held_auto))
+                        if (gpuMs >= 0f) append("  •  ").append(getString(R.string.hud_gpu, String.format(Locale.US, "%.1f", gpuMs)))
+                        append("  •  ").append(getString(R.string.hud_scene, statsValues[11].roundToInt())).append('\n')
+                        val limit = limitText()
+                        if (limit.isNotEmpty()) line(getString(R.string.hud_limit, limit))
                         if (isMultiplayer) {
-                            append("\nNETWORK\n")
-                            append("  Players heard on LAN: $lanPeers\n")
+                            append('\n').append(getString(R.string.hud_section_network)).append('\n')
+                            line(getString(R.string.hud_lan, lanPeers))
                         }
                     }
                 }
             }
             handler.postDelayed(this, 500)
+        }
+    }
+
+    /**
+     * The counter's last word: what the frames of the last two seconds of
+     * play waited for, as the runtime measured them (adaptive::Late) --
+     * nothing, where they came at the rate the run is held to, the graphics
+     * chip or the processor. Empty with no play in the last five seconds: a
+     * menu, a film and a loading screen say nothing of the device, nor does
+     * a chip that keeps no time.
+     */
+    private fun limitText(): String {
+        val age = statsValues[15]
+        if (age < 0f || age > 5f) return ""
+        return when (statsValues[14].roundToInt()) {
+            0 -> getString(R.string.counter_at_limit)
+            1 -> getString(R.string.counter_chip)
+            2 -> getString(R.string.counter_processor)
+            else -> ""
+        }
+    }
+
+    /** What this run was started with, which Best looking's measure is read against (applyOptions). */
+    private var runStartedBest = false
+    private var runRenderScale = 1
+    private var runStartedAt = 0
+    private var measuredAtPlay = 0f
+
+    /**
+     * Best looking draws at twice the size only where it was measured to
+     * hold (Prefs.settleBestLooking), and this is the measuring: once a
+     * minute of play is behind a run started under that preset, and every
+     * half minute after, a run at 1x leaves the graphics chip's time a
+     * frame for the next start to judge, and a run at 2x that came late or
+     * was held to a slower rate says so, which makes the next start 1x.
+     */
+    private fun measureBestLooking() {
+        if (!runStartedBest) return
+        val play = statsValues[16]
+        if (play < GraphicsPresets.MEASURED_AFTER || play - measuredAtPlay < 30f) return
+        measuredAtPlay = play
+        val name = title.name
+        if (runRenderScale == 1) {
+            val chipMs = statsValues[17]
+            if (chipMs >= 0f) {
+                prefs.noteChipTime(name, chipMs)
+                NativeBridge.nativeLog(false, String.format(
+                    Locale.US, "graphics: best looking measured the graphics chip at %.1f ms a frame in %.0f s of play at 1x",
+                    chipMs, play,
+                ))
+            }
+        } else if (GraphicsPresets.twiceFailed(statsValues[18], statsValues[9].roundToInt(), runStartedAt)) {
+            prefs.noteTwiceFailed(name)
+            runStartedBest = false
+            NativeBridge.nativeLog(false, String.format(
+                Locale.US, "graphics: best looking at %dx did not hold (%.0f%% of %.0f s of play came late, held to %d of %d):" +
+                    " 1x from the next start",
+                runRenderScale, statsValues[18] * 100f, play, statsValues[9].roundToInt(), runStartedAt,
+            ))
         }
     }
 
@@ -444,6 +528,12 @@ class GameActivity : AppCompatActivity(), NativeListener {
             frameSeen = true
             return
         }
+        // Compiling shaders the player asked for and saying how far it is
+        // (showBootCompile): not a black screen while it goes on.
+        if (BootCompile.from(statsValues)?.running == true) {
+            watchingSince = SystemClock.elapsedRealtime()
+            return
+        }
         // Compiling every shader before the first frame is minutes of a
         // black screen the player asked for.
         val patience = if (prefs.prewarmAllShaders) NO_FRAME_PREWARM_MS else NO_FRAME_MS
@@ -452,6 +542,24 @@ class GameActivity : AppCompatActivity(), NativeListener {
             NativeBridge.nativeLog(true, line)
             showRendererFailure(getString(R.string.no_frame, (patience / 1000).toInt()), mayWait = true)
         }
+    }
+
+    /**
+     * The card over the black screen while Compile shaders at boot runs: how
+     * many of how many, and whether the next start waits as long
+     * (BootCompile). Gone with the first frame of the game's.
+     */
+    private fun showBootCompile() {
+        val boot = BootCompile.from(statsValues)
+        if (boot == null || !boot.running || statsValues[5] >= 2f || failureShown) {
+            bootCard.visibility = View.GONE
+            return
+        }
+        bootText.text = getString(R.string.boot_compile_progress, boot.done, boot.total, boot.percent)
+        bootNote.setText(boot.note)
+        bootBar.max = boot.total
+        bootBar.progress = boot.done
+        bootCard.visibility = View.VISIBLE
     }
 
     /**
@@ -465,12 +573,18 @@ class GameActivity : AppCompatActivity(), NativeListener {
         val bundled = prefs.bundledDriverDirectory.takeIf { it.isNotEmpty() }
             ?.let { path -> DriverStore(this).list().firstOrNull { it.directory.absolutePath == path } }
         val onSystem = prefs.driverDirectory.isEmpty()
+        // A driver the player imported failed: the one the app carries is
+        // the likelier to work than the phone's own, which on the Snapdragons
+        // that need an imported one (Adreno 610-619 on Android 10-11) is
+        // refused for want of descriptor indexing.
+        val onOtherImported = !onSystem && bundled != null && prefs.driverDirectory != bundled.directory.absolutePath
         val driver = try {
             NativeBridge.nativeDriverDescription()
         } catch (_: Throwable) {
             ""
         }
         val advice = when {
+            onOtherImported -> getString(R.string.renderer_try_bundled_instead)
             !onSystem -> getString(R.string.renderer_try_system)
             bundled != null -> getString(R.string.renderer_try_bundled)
             else -> getString(R.string.renderer_try_import)
@@ -484,7 +598,9 @@ class GameActivity : AppCompatActivity(), NativeListener {
             .setMessage(message)
             .setCancelable(false)
             .setNeutralButton(R.string.share_log, null)
-        if (!onSystem) {
+        if (onOtherImported) {
+            builder.setPositiveButton(R.string.renderer_use_bundled) { _, _ -> restartWithDriver(bundled) }
+        } else if (!onSystem) {
             builder.setPositiveButton(R.string.renderer_use_system) { _, _ -> restartWithDriver(null) }
         } else if (bundled != null) {
             builder.setPositiveButton(R.string.renderer_use_bundled) { _, _ -> restartWithDriver(bundled) }
@@ -606,6 +722,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
             fail(getString(R.string.error_library, NativeBridge.loadError() ?: "?"))
             return
         }
+        perfSession = PerfSession(this, request.title, prefs)
 
         buildUi()
         goFullscreen()
@@ -613,7 +730,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         // Sustained performance mode locks CPU/GPU governors to steady frequencies
         // to prevent erratic thermal throttling mid-gameplay.
         window.setSustainedPerformanceMode(true)
-        if (prefs.fpsLimit in Prefs.FPS_LIMITS) DisplayRate.request(window, shownDisplay(), prefs.fpsLimit)
+        DisplayRate.request(window, shownDisplay(), prefs.fpsLimit)
         logDisplayMode()
         getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, handler)
         handler.postDelayed({ sayDisplayHeld() }, 5000)
@@ -703,13 +820,15 @@ class GameActivity : AppCompatActivity(), NativeListener {
         GameService.start(this)
         Trail.clear(this)
         pads.setEnabled(prefs.gamepadEnabled)
+        pads.listen(this)
         pads.refreshDevices()
+        applyLook()
         startHardwareMonitor()
         watchingSince = SystemClock.elapsedRealtime()
         handler.post(statsTick)
-        // Modern Warfare 3's multiplayer takes the field of view as MW2_FOV
-        // (applyOptions): its scripts put cg_fov back at every spawn.
-        if (!isMw3Multiplayer) handler.postDelayed({ if (started) applyFov() }, 2500)
+        // A title with the runtime's field of view has it from the start
+        // (applyOptions).
+        if (!fovIsRuntimes) handler.postDelayed({ if (started) applyFov() }, 2500)
     }
 
     // ---- the screen ---------------------------------------------------------
@@ -814,13 +933,13 @@ class GameActivity : AppCompatActivity(), NativeListener {
             gravity = Gravity.CENTER_VERTICAL
         }
         val hudTitle = TextView(this).apply {
-            text = "MW2 ANDROID · PERFORMANCE"
+            text = getString(R.string.hud_title)
             setTextColor(Color.argb(255, 255, 122, 26))
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
         }
         val hudCollapseBtn = TextView(this).apply {
-            text = "  [▲ Close]"
+            text = "  " + getString(R.string.hud_close)
             setTextColor(Color.argb(200, 148, 163, 184))
             textSize = 10f
             typeface = Typeface.MONOSPACE
@@ -831,7 +950,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
             }
         }
         val hudConsoleBtn = TextView(this).apply {
-            text = " [⚡ CMD]"
+            text = " " + getString(R.string.hud_console)
             setTextColor(Color.argb(230, 245, 158, 11))
             textSize = 10f
             typeface = Typeface.MONOSPACE
@@ -873,6 +992,41 @@ class GameActivity : AppCompatActivity(), NativeListener {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.END,
             ).apply { topMargin = pad(6); marginEnd = pad(6) }
+        )
+
+        bootCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable().apply {
+                setColor(Color.argb(235, 20, 20, 23))
+                cornerRadius = pad(12).toFloat()
+                setStroke(pad(1), Color.argb(200, 255, 122, 26))
+            }
+            setPadding(pad(18), pad(14), pad(18), pad(14))
+            visibility = View.GONE
+        }
+        bootText = TextView(this).apply {
+            setTextColor(Color.argb(255, 255, 236, 214))
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        }
+        bootCard.addView(bootText)
+        bootBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        bootCard.addView(
+            bootBar,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = pad(10); bottomMargin = pad(10) },
+        )
+        bootNote = TextView(this).apply {
+            setTextColor(Color.argb(230, 226, 232, 240))
+            textSize = 12f
+            gravity = Gravity.CENTER
+        }
+        bootCard.addView(bootNote)
+        root.addView(
+            bootCard,
+            FrameLayout.LayoutParams(pad(360), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
         )
 
         setContentView(root)
@@ -917,7 +1071,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         }
 
         val input = EditText(this).apply {
-            hint = "e.g. god, give all, cg_fov 85, cg_drawFPS 1..."
+            hint = getString(R.string.console_hint)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
             setPadding(pad(12), pad(10), pad(12), pad(10))
@@ -933,14 +1087,14 @@ class GameActivity : AppCompatActivity(), NativeListener {
         }
 
         val presets = listOf(
-            "cg_fov 85" to "Ultrawide (85°)",
-            "cg_fov 65" to "Default (65°)",
-            "cg_drawFPS 1" to "Show FPS",
-            "god" to "God Mode",
-            "give all" to "All Weapons",
-            "ufo" to "UFO / Fly",
-            "r_fullbright 1" to "Full Bright",
-            "cg_drawGun 0" to "Hide Gun",
+            "cg_fov 85" to getString(R.string.console_fov_wide),
+            "cg_fov 65" to getString(R.string.console_fov_default),
+            "cg_drawFPS 1" to getString(R.string.console_show_fps),
+            "god" to getString(R.string.console_god),
+            "give all" to getString(R.string.console_all_weapons),
+            "ufo" to getString(R.string.console_ufo),
+            "r_fullbright 1" to getString(R.string.console_full_bright),
+            "cg_drawGun 0" to getString(R.string.console_hide_gun),
         )
 
         for ((cmd, label) in presets) {
@@ -964,9 +1118,9 @@ class GameActivity : AppCompatActivity(), NativeListener {
         container.addView(scroll)
 
         AlertDialog.Builder(this)
-            .setTitle("IW4 Console Command")
+            .setTitle(R.string.console_title)
             .setView(container)
-            .setPositiveButton("Run") { _, _ ->
+            .setPositiveButton(R.string.console_run) { _, _ ->
                 val cmd = input.text.toString().trim()
                 if (cmd.isNotEmpty()) {
                     NativeBridge.nativeRunConsoleCommand(cmd)
@@ -1040,6 +1194,10 @@ class GameActivity : AppCompatActivity(), NativeListener {
         // Everything here is one of the runtime's own switches
         // (docs/switches.md); the app just fills them in.
         NativeBridge.nativeSetOption("MW2_FULLSCREEN", "1")
+        // The game in the phone's language where its disc has it (Black Ops III).
+        val (language, locale) = GameLanguage.forThisGame() ?: (null to null)
+        NativeBridge.nativeSetOption("MW2_LANGUAGE", language?.toString().orEmpty())
+        NativeBridge.nativeSetOption("MW2_LOCALE", locale?.toString().orEmpty())
         // MP refuses to start matches without a link; runtime defaults to up
         // for MP and down for SP (kernel/net.cpp), but be explicit so a
         // misbuilt lib still reports a link in the MP app.
@@ -1048,8 +1206,24 @@ class GameActivity : AppCompatActivity(), NativeListener {
         }
         NativeBridge.nativeSetOption("MW2_NO_AUDIO", if (prefs.audioEnabled) "" else "1")
         NativeBridge.nativeSetOption("MW2_NO_MSAA", if (prefs.multisampling) "" else "1")
-        if (prefs.renderScale in 1..3) {
-            NativeBridge.nativeSetOption("MW2_SCALE", prefs.renderScale.toString())
+        // Best looking draws at twice the size in a title measured to hold
+        // it, which is settled now; what the run starts with is kept for
+        // the measuring (measureBestLooking).
+        prefs.settleBestLooking(title.name)
+        runStartedBest = prefs.graphicsPreset == GraphicsPresets.BEST
+        runRenderScale = prefs.renderScale
+        runStartedAt = prefs.fpsLimit
+        prefs.graphicsSummary().take(3).forEach { NativeBridge.nativeLog(false, "graphics: $it") }
+        NativeBridge.nativeSetOption("MW2_SCALE", prefs.renderScale.toString())
+        // The 3D scene: left to the runtime it follows the load; whole, it
+        // is the console's on every chip; smaller, one fixed share of it.
+        when (prefs.scene) {
+            GraphicsPresets.SCENE_WHOLE -> {
+                NativeBridge.nativeSetOption("MW2_SCENE_DYNAMIC", "0")
+                NativeBridge.nativeSetOption("MW2_SCENE", "console")
+            }
+            GraphicsPresets.SCENE_SMALLER ->
+                NativeBridge.nativeSetOption("MW2_SCENE_SHARE", GraphicsPresets.SMALLER_PERCENT.toString())
         }
         // Modern Warfare 2 alone has the hook (runtime/model_detail.cpp).
         if (!Title.isMw3) NativeBridge.nativeSetOption("MW2_LOD_BIAS", prefs.detailBias.toString())
@@ -1080,21 +1254,21 @@ class GameActivity : AppCompatActivity(), NativeListener {
         if (isMw3Multiplayer || (isMultiplayer && Title.isAw)) {
             NativeBridge.nativeSetOption("MW2_UNLOCK_ALL", if (prefs.unlockAllItems) "1" else "")
         }
-        // Modern Warfare 3's multiplayer: the host's match options, the field
-        // of view and voice chat (the other titles read none of them here).
+        if (fovIsRuntimes) NativeBridge.nativeSetOption("MW2_FOV", prefs.fov.coerceAtLeast(65).toString())
+        // Modern Warfare 3's multiplayer: the host's match options and voice
+        // chat (the other titles read none of them here).
         if (isMw3Multiplayer) {
             NativeBridge.nativeSetOption("MW2_MATCH_GRAVITY", prefs.matchGravity.toString())
             NativeBridge.nativeSetOption("MW2_MATCH_SPEED", prefs.matchSpeed.toString())
             NativeBridge.nativeSetOption("MW2_MATCH_JUMP", prefs.matchJump.toString())
             NativeBridge.nativeSetOption("MW2_MATCH_SPRINT", if (prefs.matchUnlimitedSprint) "1" else "")
             NativeBridge.nativeSetOption("MW2_MATCH_FALL_DAMAGE", if (prefs.matchFallDamage) "1" else "0")
-            NativeBridge.nativeSetOption("MW2_FOV", prefs.fov.coerceAtLeast(65).toString())
             NativeBridge.nativeSetOption("MW2_MAP_VOTE", if (prefs.mapVote) "1" else "")
             NativeBridge.nativeSetOption("MW2_VOICE", if (voiceChat) "1" else "")
             NativeBridge.nativeSetOption("MW2_VOICE_PTT", if (prefs.voicePushToTalk) "1" else "0")
         }
-        // Mali drivers have had trouble reloading persisted Vulkan pipeline blobs.
-        // Respect the user's setting; the safe default is off on this device class.
+        // Empty leaves it to the runtime: a Mali's cache is kept from driver
+        // r38 on (pipeline_cache_rules.h); on keeps it under older ones too.
         NativeBridge.nativeSetOption(
             "MW2_PERSIST_PIPELINE_CACHE",
             if (prefs.persistPipelineCache) "1" else "",
@@ -1171,10 +1345,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
                 }
             }
         }
-        NativeBridge.nativeLookSettings(
-            prefs.lookSensitivityX, prefs.lookSensitivityY,
-            prefs.lookSmoothing, prefs.invertLook, prefs.lookSaturation,
-        )
+        applyLook()
         NativeBridge.nativePadEnabled(prefs.gamepadEnabled)
     }
 
@@ -1260,6 +1431,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
             GameMenu.Entry(getString(R.string.menu_graphics)) { menu.push(graphicsPage()) },
             GameMenu.Choice(getString(R.string.touch_controls), onOff(), if (prefs.touchControls) 1 else 0) { setTouchControls(it == 1) },
             GameMenu.Entry(getString(R.string.edit_controls)) { menu.close(); beginEditing() },
+            GameMenu.Entry(getString(R.string.menu_look)) { menu.push(lookPage()) },
             GameMenu.Choice(getString(R.string.menu_gamepad), onOff(), if (prefs.gamepadEnabled) 1 else 0) { setGamepad(it == 1) },
         )
         // The Live lobby's invitations: MW2's and Call of Duty 4's, and
@@ -1289,20 +1461,29 @@ class GameActivity : AppCompatActivity(), NativeListener {
     }
 
     /**
-     * What Settings' Graphics page has, with the same Prefs behind it. All
-     * but the last two are taken by the running game; those two are sizes the
-     * renderer makes its targets at once, and are marked.
+     * What Settings' Graphics page and its Advanced page have, with the same
+     * Prefs behind them: the preset first, and under it each setting by
+     * itself. Those the running game cannot take are marked, and wait for
+     * the next start: sizes the renderer makes its targets at once, and the
+     * driver, which a process opens once.
      */
     private fun graphicsPage(): GameMenu.Page {
         val rows = mutableListOf<GameMenu.Row>()
+
+        val preset = prefs.graphicsPreset
+        rows.add(GameMenu.Choice(
+            getString(R.string.menu_preset), resources.getStringArray(R.array.preset_names).toList(), preset,
+        ) { chooseGraphicsPreset(it) })
 
         val percents = (35..100 step 5).toList()
         rows.add(GameMenu.Choice(
             getString(R.string.menu_resolution), percents.map { getString(R.string.menu_percent, it) },
             nearest(percents, (prefs.resolutionScale * 100f).roundToInt()),
         ) {
-            prefs.resolutionScale = percents[it] / 100f
-            resizeSurface()
+            advanced {
+                prefs.resolutionScale = percents[it] / 100f
+                resizeSurface()
+            }
         })
 
         // Sharpened, the picture is shown at the screen's full size
@@ -1320,17 +1501,25 @@ class GameActivity : AppCompatActivity(), NativeListener {
         })
 
         // Auto first: the screen's rate, and under it what the device keeps.
+        val limits = prefs.fpsLimits
         rows.add(GameMenu.Choice(
-            getString(R.string.menu_fps_limit), listOf(getString(R.string.menu_auto)) + Prefs.FPS_LIMITS.map { it.toString() },
-            if (prefs.fpsFollowsDevice) 0 else Prefs.FPS_LIMITS.indexOf(prefs.fpsLimit) + 1,
-        ) { if (it == 0) followDeviceFps() else setFpsLimit(Prefs.FPS_LIMITS[it - 1]) })
+            getString(R.string.menu_fps_limit), listOf(getString(R.string.menu_auto)) + limits.map { it.toString() },
+            if (prefs.fpsFollowsDevice) 0 else limits.indexOf(prefs.fpsLimit) + 1,
+        ) {
+            advanced {
+                if (it == 0) prefs.followDeviceFps() else prefs.fpsLimit = limits[it - 1]
+                applyFpsLimit()
+            }
+        })
 
         rows.add(GameMenu.Choice(
             getString(R.string.menu_sun_shadows), resources.getStringArray(R.array.menu_sun_shadows_choices).toList(),
             prefs.sunShadows,
         ) {
-            prefs.sunShadows = it
-            NativeBridge.nativeApplyOption("MW2_SHADOWS", when (it) { 1 -> "1"; 2 -> "0"; else -> "" })
+            advanced {
+                prefs.sunShadows = it
+                applySunShadows()
+            }
         })
 
         val views = (65..110 step 5).toList()
@@ -1372,12 +1561,66 @@ class GameActivity : AppCompatActivity(), NativeListener {
         rows.add(GameMenu.Choice(
             getString(R.string.menu_render_scale), (1..3).map { getString(R.string.menu_times, it) },
             prefs.renderScale - 1, afterRestart = true,
-        ) { prefs.renderScale = it + 1 })
+        ) { advanced { prefs.renderScale = it + 1 } })
+        rows.add(GameMenu.Choice(
+            getString(R.string.menu_scene), resources.getStringArray(R.array.menu_scene_choices).toList(),
+            prefs.scene, afterRestart = true,
+        ) { advanced { prefs.scene = it } })
+        driverRow()?.let { rows.add(it) }
         rows.add(GameMenu.Choice(
             getString(R.string.msaa), onOff(), if (prefs.multisampling) 1 else 0, afterRestart = true,
         ) { prefs.multisampling = it == 1 })
 
-        return GameMenu.Page(getString(R.string.menu_graphics), rows, getString(R.string.menu_after_restart))
+        return GameMenu.Page(
+            getString(R.string.menu_graphics), rows,
+            resources.getStringArray(R.array.preset_lines)[preset] + "\n" + getString(R.string.menu_after_restart),
+        )
+    }
+
+    /**
+     * A preset chosen in the menu: the frame rate, the sun's shadows and the
+     * resolution are the running game's at once, the rest at the next
+     * start, and the page is shown again with the preset's values in it.
+     */
+    private fun chooseGraphicsPreset(preset: Int) {
+        prefs.choosePreset(preset)
+        applyFpsLimit()
+        applySunShadows()
+        resizeSurface()
+        menu.replace(graphicsPage())
+    }
+
+    /**
+     * A setting of the Advanced page changed by itself, which makes the
+     * preset Custom (Prefs): the page is shown again when that is news, for
+     * its first row and the line under it.
+     */
+    private fun advanced(change: () -> Unit) {
+        val before = prefs.graphicsPreset
+        change()
+        if (before != GraphicsPresets.CUSTOM) menu.replace(graphicsPage())
+    }
+
+    /**
+     * The driver, where the build carries one: the phone's own, the app's,
+     * and a third the player imported while that is the one in use (the
+     * rest are in Settings). For the next start; null where there is only
+     * the phone's.
+     */
+    private fun driverRow(): GameMenu.Row? {
+        val bundled = DriverStore(this).bundled(prefs) ?: return null
+        val bundledDirectory = bundled.directory.absolutePath
+        val importedDirectory = prefs.driverDirectory
+        val importedLibrary = prefs.driverLibrary
+        val imported = importedDirectory.isNotEmpty() && importedDirectory != bundledDirectory
+        val names = mutableListOf(getString(R.string.menu_driver_phone), getString(R.string.menu_driver_bundled))
+        if (imported) names.add(getString(R.string.menu_driver_imported))
+        val now = if (importedDirectory.isEmpty()) 0 else if (imported) 2 else 1
+        return GameMenu.Choice(getString(R.string.graphics_driver), names, now, afterRestart = true) {
+            prefs.driverChoiceMade = true
+            prefs.driverDirectory = when (it) { 0 -> ""; 1 -> bundledDirectory; else -> importedDirectory }
+            prefs.driverLibrary = when (it) { 0 -> ""; 1 -> bundled.library; else -> importedLibrary }
+        }
     }
 
     /** The place of the value nearest [wanted]: a setting saved between two of the menu's steps. */
@@ -1394,29 +1637,136 @@ class GameActivity : AppCompatActivity(), NativeListener {
     )
 
     /**
-     * The cap, changed under the running title: the runtime paces by it from
-     * the next frame (frame_rate.h), and says which rate the display is to
-     * be asked for (followHeldRate).
+     * The cap as Prefs has it, given to the running title: the runtime paces
+     * by it from the next frame (frame_rate.h), and says which rate the
+     * display is to be asked for (followHeldRate). With none chosen it is
+     * the runtime's again, from the screen's rate, as a fresh install starts.
      */
-    private fun setFpsLimit(limit: Int) {
-        prefs.fpsLimit = limit
-        NativeBridge.nativeApplyOption("MW2_FPS_LIMIT", limit.toString())
+    private fun applyFpsLimit() {
+        if (prefs.fpsFollowsDevice) NativeBridge.nativeApplyOption("MW2_FPS_AUTO", "1")
+        else NativeBridge.nativeApplyOption("MW2_FPS_LIMIT", prefs.fpsLimit.toString())
     }
 
-    /** The cap left to the runtime again: from the screen's rate, as a fresh install starts. */
-    private fun followDeviceFps() {
-        prefs.followDeviceFps()
-        NativeBridge.nativeApplyOption("MW2_FPS_AUTO", "1")
+    /** The sun's shadows as Prefs has them, given to the running title. */
+    private fun applySunShadows() {
+        NativeBridge.nativeApplyOption("MW2_SHADOWS", when (prefs.sunShadows) { 1 -> "1"; 2 -> "0"; else -> "" })
     }
 
     /**
-     * The field of view as each title takes it. Modern Warfare 3's
-     * multiplayer has the runtime's own (MW2_FOV), since its scripts put
-     * cg_fov back at every spawn; the others are given cg_fov.
+     * The field of view as each title takes it: the runtime's own (MW2_FOV)
+     * where the title's scripts would put cg_fov back, and cg_fov elsewhere.
      */
     private fun applyFov() {
-        if (isMw3Multiplayer) NativeBridge.nativeApplyOption("MW2_FOV", prefs.fov.coerceAtLeast(65).toString())
+        if (fovIsRuntimes) NativeBridge.nativeApplyOption("MW2_FOV", prefs.fov.coerceAtLeast(65).toString())
         else NativeBridge.nativeRunConsoleCommand("cg_fov ${prefs.fov}")
+    }
+
+    /**
+     * How a finger and the gyroscope turn the view, as the runtime takes
+     * it: at the start of a run and whenever the menu changes one, so a
+     * setting is felt on the next swipe. The sensitivity is the player's
+     * degrees a centimetre, made degrees a pixel of this screen.
+     */
+    private fun applyLook() {
+        val sideways = TouchLook.degreesPerPixel(prefs.touchLookSensitivity, resources.displayMetrics.densityDpi)
+        NativeBridge.nativeLookSettings(
+            sideways, sideways * prefs.touchLookVertical, prefs.touchLookAiming, prefs.gyroMode,
+        )
+        // Which way each axis turns, for a finger and the gyroscope, and for
+        // a controller's right stick (LookInvert).
+        val invert = prefs.lookInvert
+        overlay.lookInvert = invert
+        gyro.invert = invert
+        pads.invertRightX = prefs.invertPadHorizontal
+        gyro.sensitivity = prefs.gyroSensitivity
+        gyro.listen(started && inFront && prefs.gyroMode != Prefs.GYRO_OFF)
+    }
+
+    /** The menu's page for looking by touch and by the gyroscope; each row is taken as it is changed. */
+    private fun lookPage(): GameMenu.Page {
+        val rows = mutableListOf<GameMenu.Row>()
+
+        val speeds = (TouchLook.MIN_DEGREES_PER_CM.toInt()..20).toList() +
+            (22..TouchLook.MAX_DEGREES_PER_CM.toInt() step 2).toList()
+        rows.add(GameMenu.Choice(
+            getString(R.string.menu_look_sensitivity), speeds.map { getString(R.string.menu_degrees_per_cm, it) },
+            nearest(speeds, prefs.touchLookSensitivity.roundToInt()),
+        ) {
+            prefs.touchLookSensitivity = speeds[it].toFloat()
+            applyLook()
+        })
+
+        val shares = (25..200 step 5).toList()
+        rows.add(GameMenu.Choice(
+            getString(R.string.menu_look_vertical), shares.map { getString(R.string.menu_percent, it) },
+            nearest(shares, (prefs.touchLookVertical * 100f).roundToInt()),
+        ) {
+            prefs.touchLookVertical = shares[it] / 100f
+            applyLook()
+        })
+        rows.add(GameMenu.Choice(
+            getString(R.string.menu_look_aiming), shares.map { getString(R.string.menu_percent, it) },
+            nearest(shares, (prefs.touchLookAiming * 100f).roundToInt()),
+        ) {
+            prefs.touchLookAiming = shares[it] / 100f
+            applyLook()
+        })
+        rows.add(GameMenu.Choice(getString(R.string.invert_horizontal), onOff(), if (prefs.invertLookHorizontal) 1 else 0) {
+            prefs.invertLookHorizontal = it == 1
+            applyLook()
+        })
+        rows.add(GameMenu.Choice(getString(R.string.invert_vertical), onOff(), if (prefs.invertLookVertical) 1 else 0) {
+            prefs.invertLookVertical = it == 1
+            applyLook()
+        })
+        // A controller's right stick: the title's own Invert option is for up and down.
+        rows.add(GameMenu.Choice(getString(R.string.invert_pad_horizontal), onOff(), if (prefs.invertPadHorizontal) 1 else 0) {
+            prefs.invertPadHorizontal = it == 1
+            applyLook()
+        })
+        // Read by the on-screen pad as each touch comes up.
+        rows.add(GameMenu.Choice(getString(R.string.tap_to_fire), onOff(), if (prefs.tapToFire) 1 else 0) {
+            prefs.tapToFire = it == 1
+        })
+        // Read by the on-screen pad as Fire goes down (AimWhenFiring).
+        rows.add(GameMenu.Choice(getString(R.string.aim_when_firing), onOff(), if (prefs.aimWhenFiring) 1 else 0) {
+            prefs.aimWhenFiring = it == 1
+        })
+        val aimDelays = (0..AimWhenFiring.MAX_DELAY_MILLIS.toInt() step AimWhenFiring.DELAY_STEP_MILLIS.toInt()).toList()
+        rows.add(GameMenu.Choice(
+            getString(R.string.menu_aim_when_firing_delay), aimDelays.map { "$it ms" },
+            nearest(aimDelays, prefs.aimWhenFiringDelay),
+        ) {
+            prefs.aimWhenFiringDelay = aimDelays[it]
+        })
+        // Read by the on-screen pad as a finger comes down on the left side, and as the stick is pushed (MoveStick).
+        rows.add(GameMenu.Choice(getString(R.string.floating_stick), onOff(), if (prefs.floatingStick) 1 else 0) {
+            prefs.floatingStick = it == 1
+        })
+        rows.add(GameMenu.Choice(getString(R.string.auto_sprint), onOff(), if (prefs.autoSprint) 1 else 0) {
+            prefs.autoSprint = it == 1
+        })
+
+        if (gyro.available) {
+            rows.add(GameMenu.Choice(
+                getString(R.string.gyro_aiming), resources.getStringArray(R.array.gyro_choices).toList(), prefs.gyroMode,
+            ) {
+                prefs.gyroMode = it
+                applyLook()
+            })
+            val quarters = (1..16).toList()
+            rows.add(GameMenu.Choice(
+                getString(R.string.menu_gyro_sensitivity), quarters.map { getString(R.string.menu_factor, it / 4f) },
+                nearest(quarters, (prefs.gyroSensitivity * 4f).roundToInt()),
+            ) {
+                prefs.gyroSensitivity = quarters[it] / 4f
+                applyLook()
+            })
+        }
+        return GameMenu.Page(
+            getString(R.string.menu_look), rows,
+            getString(R.string.menu_look_note) + "\n\n" + getString(R.string.invert_pad_hint),
+        )
     }
 
     /**
@@ -1624,6 +1974,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
     private inner class EditPanel {
         private val view: View = layoutInflater.inflate(R.layout.edit_panel, root, false)
         private val title: TextView = view.findViewById(R.id.edit_title)
+        private val sizeRow: View = view.findViewById(R.id.edit_size_row)
         private val size: SeekBar = view.findViewById(R.id.edit_size)
         private val opacity: SeekBar = view.findViewById(R.id.edit_opacity)
         private val visible: SwitchCompat = view.findViewById(R.id.edit_visible)
@@ -1639,9 +1990,8 @@ class GameActivity : AppCompatActivity(), NativeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
                     if (!fromUser) return
                     val element = current ?: return
-                    val smallest = if (element.kind == ControlKind.LOOK) 120f else 36f
-                    val largest = if (element.kind == ControlKind.LOOK) 900f else 200f
-                    element.sizeDp = smallest + (largest - smallest) * (value / 100f)
+                    element.sizeDp = ControlLayout.MIN_SIZE_DP +
+                        (ControlLayout.MAX_SIZE_DP - ControlLayout.MIN_SIZE_DP) * (value / 100f)
                     overlay.refresh()
                 }
 
@@ -1721,21 +2071,26 @@ class GameActivity : AppCompatActivity(), NativeListener {
             current = element
             if (element == null) {
                 title.setText(R.string.edit_pick_one)
+                sizeRow.visibility = View.VISIBLE
                 size.isEnabled = false
                 opacity.isEnabled = false
                 visible.isEnabled = false
                 toggle.isEnabled = false
                 return
             }
-            title.text = getString(R.string.edit_selected, element.label)
-            size.isEnabled = true
-            opacity.isEnabled = true
+            // The look area has no size or opacity: it can be moved to the
+            // other half, or switched off.
+            val drawn = element.adjustable
+            title.text = getString(if (drawn) R.string.edit_selected else R.string.edit_selected_fixed, element.label)
+            sizeRow.visibility = if (drawn) View.VISIBLE else View.GONE
+            size.isEnabled = drawn
+            opacity.isEnabled = drawn
             visible.isEnabled = true
             toggle.isEnabled = element.kind == ControlKind.BUTTON || element.kind == ControlKind.TRIGGER
-            val smallest = if (element.kind == ControlKind.LOOK) 120f else 36f
-            val largest = if (element.kind == ControlKind.LOOK) 900f else 200f
-            size.progress = (((element.sizeDp - smallest) / (largest - smallest)) * 100f)
-                .roundToInt().coerceIn(0, 100)
+            size.progress = (
+                (element.sizeDp - ControlLayout.MIN_SIZE_DP) /
+                    (ControlLayout.MAX_SIZE_DP - ControlLayout.MIN_SIZE_DP) * 100f
+                ).roundToInt().coerceIn(0, 100)
             opacity.progress = (element.alpha * 100f).roundToInt().coerceIn(0, 100)
             visible.isChecked = element.visible
             toggle.isChecked = element.toggle
@@ -1800,6 +2155,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
         goFullscreen()
         if (!started) return
         NativeBridge.nativeSetPaused(false)
@@ -1809,6 +2165,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         NativeBridge.nativeRestoreMemory()
         pads.setEnabled(prefs.gamepadEnabled)
         pads.refreshDevices()
+        applyLook()
         // Time away is not time without a frame.
         watchingSince = SystemClock.elapsedRealtime()
         // onCreate posted it too, before the first onResume: one chain.
@@ -1818,12 +2175,14 @@ class GameActivity : AppCompatActivity(), NativeListener {
 
     override fun onPause() {
         super.onPause()
+        inFront = false
         if (!started) return
         // Nothing is presented while the activity is away, the mixer is
         // muted, and the touch pad lets go of whatever was held -- a trigger
         // stuck down through a phone call would empty a magazine into a wall.
         NativeBridge.nativeSetPaused(true)
         overlay.releaseEverything()
+        gyro.listen(false)
         handler.removeCallbacks(statsTick)
         overlay.layout.save(this)
         // A game left in the background may be killed without another word.
@@ -1861,6 +2220,7 @@ class GameActivity : AppCompatActivity(), NativeListener {
         monitorThread = null
         handler.removeCallbacksAndMessages(null)
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
+        pads.stopListening()
         NativeBridge.listener = null
         if (started && !isChangingConfigurations) {
             // The activity is going for good: the run goes with it.

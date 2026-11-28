@@ -228,6 +228,25 @@ int main()
     }
     assert(Create("D:\\", GENERIC_READ, FILE_OPEN).status == X_STATUS_OBJECT_NAME_NOT_FOUND);
 
+    // ---- the level asked for: the name its loading screen goes by ------------
+    assert(kernel::LevelAsked().empty());
+    for (const auto& [name, level] : std::initializer_list<std::pair<const char*, const char*>>{
+             { "D:\\mp_dome_load.ff", "mp_dome" },
+             { "D:\\common.ff", "mp_dome" },
+             { "D:\\video\\Trainer_load.bik", "trainer" },
+             { "D:\\bog_a_load.ff", "bog_a" },
+             { "D:\\mp_solar_load.ff", "mp_solar" },
+             { "update:\\patch_mp_solar_load.ff", "mp_solar" },
+             { "D:\\english\\eng_patch_mp_solar_load.ff", "mp_solar" },
+             { "D:\\english\\eng_seoul_load.ff", "seoul" },
+             { "D:\\_load.ff", "seoul" },
+             { "D:\\seoul_load.txt", "seoul" },
+             { "D:\\load.ff", "seoul" } })
+    {
+        Open(name);
+        assert(kernel::LevelAsked() == level);
+    }
+
     // An OBJECT_ATTRIBUTES with no name in it is a different bug, and also not a file.
     PutName("D:\\zone\\sub\\data.bin");
     *GuestPtr<be32>(kAttributes + 4) = 0;
@@ -468,6 +487,14 @@ int main()
         assert(volume->Header().titleId == 0x41560817 && volume->Header().contentType == 2);
         assert(volume->Header().licenceBits == 1 && volume->Header().displayName == u"Test Pack");
         assert(volume->RootFiles().size() == 3);
+        // What each folder holds, by the names the package has: the root's
+        // files and its folder, the folder's one file, and nothing for a
+        // folder that is not there.
+        const auto* children = volume->Children("");
+        assert(children && *children == (std::vector<std::string>{ "mappack1.id", "Maps", "odd.bin", "even.bin" }));
+        children = volume->Children("MAPS\\");
+        assert(children && *children == std::vector<std::string>{ "Big.ff" });
+        assert(!volume->Children("sound"));
         MountVolume("mappack1", volume);
 
         Opened o = Create("mappack1:\\mappack1.id", GENERIC_READ, FILE_OPEN);

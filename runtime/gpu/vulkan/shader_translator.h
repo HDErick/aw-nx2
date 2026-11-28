@@ -33,11 +33,21 @@ namespace shader
         kLoadVertexData, kLoadOther, kLoadKinds
     };
 
+    // How a program's control flow becomes SPIR-V (Translator::Analyze): in
+    // a line, forward jumps as selections, crossing forward jumps as flags,
+    // backward jumps as loops, or the dispatcher's loop around a switch.
+    enum ControlFlowForm : uint8_t
+    {
+        kFlowLinear, kFlowForward, kFlowCrossing, kFlowLoops, kFlowDispatcher, kFlowForms
+    };
+
     struct Translation
     {
         bool ok = false;
         std::string error;                  // why not, when not
         std::vector<uint32_t> spirv;
+        // How the program's control flow was emitted (ControlFlowForm).
+        uint8_t controlFlow = 0;
 
         // What the pipeline has to bind for this shader to run.
         uint32_t interpolatorMask = 0;      // interpolators read or written

@@ -41,6 +41,9 @@ namespace vk::pipeline
     void SetCachePath(const char* path);
     // Whether Initialise found a cache there the driver took.
     bool CacheLoaded();
+    // Whether this run's cache is written back to that file for the next
+    // (pipeline_cache_rules.h: not under a Mali driver older than r38).
+    bool CacheKept();
 
     // A device's VkPhysicalDeviceIDProperties::deviceUUID, in hex: which of
     // the machine's devices it is. `physical` is a VkPhysicalDevice.
@@ -68,6 +71,11 @@ namespace vk::pipeline
     void LogShaderStats(void* pipeline, uint64_t vertexHash, uint64_t pixelHash);
 
     const char* DeviceName();
+    // The driver's name ("turnip Mesa driver") and what it says of its
+    // version ("Mesa 25.3.0"; the version's number where it says nothing),
+    // for a performance report (docs/perf-reports.md); empty before the device.
+    std::string DriverName();
+    std::string DriverVersion();
     // Opaque, so this header stays free of the Vulkan headers: a VkInstance,
     // VkDevice, VkPhysicalDevice and VkQueue, and the queue's family index.
     void*    Instance();

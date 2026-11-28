@@ -58,10 +58,11 @@ namespace vk::renderer::detail
             // each over the frames since the one before.
             unsigned every = 0;
             std::chrono::steady_clock::time_point printed;
-            // MW2_TIME_PASSES_ORDER=1: each instance on a target apart, by
-            // its place among the frame's on that target ("1040x600 #2").
-            bool order = false;
-            std::map<std::string, uint32_t> opened;
+            // MW2_TIME_PASSES_EACH (or MW2_TIME_PASSES_ORDER): a target's
+            // passes are told apart by their place among its passes in the
+            // frame; how many of each target's this frame has opened so far.
+            bool each = false;
+            std::map<uint16_t, uint32_t> openedThisFrame;
         } t;
 
         uint16_t LabelFor(const std::string& name)
@@ -153,7 +154,7 @@ namespace vk::renderer::detail
         t.table.push_back(Label{ "between passes: copies, resolves, clears, uploads" });
         t.from = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
         t.every = unsigned(diag::Number("MW2_TIME_PASSES_EVERY"));
-        t.order = diag::Number("MW2_TIME_PASSES_ORDER") != 0;
+        t.each = diag::Flag("MW2_TIME_PASSES_EACH") || diag::Number("MW2_TIME_PASSES_ORDER") != 0;
         t.on = true;
         LOGI("renderer: timing the GPU's passes from %llu s into the run (MW2_TIME_PASSES)",
              (unsigned long long)seconds);
@@ -179,7 +180,7 @@ namespace vk::renderer::detail
         }
         t.slot = slot;
         t.open = kBetween;
-        t.opened.clear();
+        t.openedThisFrame.clear();
         const VkQueryPool pool = t.pool;
         Record([=](VkCommandBuffer command) { vkCmdResetQueryPool(command, pool, slot * kMarks, kMarks); });
         Mark(kBetween);
@@ -192,13 +193,15 @@ namespace vk::renderer::detail
         char name[96];
         std::snprintf(name, sizeof name, "%ux%u %ux %s", colour.width * colour.scale, colour.height * colour.scale,
                       samples, gpu::ColorTargetFormatName(colour.guestFormat) ?: "?");
-        if (t.order)
-        {
-            const uint32_t place = ++t.opened[name];
-            const size_t length = std::strlen(name);
-            std::snprintf(name + length, sizeof name - length, " #%u", place);
-        }
         t.open = LabelFor(name);
+        if (t.each)
+        {
+            // One expensive pass among a target's several (a post effect
+            // among the HUD's) is lost in their sum.
+            const uint32_t place = ++t.openedThisFrame[t.open];
+            std::snprintf(name + std::strlen(name), sizeof name - std::strlen(name), ", its pass %u of the frame", place);
+            t.open = LabelFor(name);
+        }
     }
 
     void PassTimesClose()

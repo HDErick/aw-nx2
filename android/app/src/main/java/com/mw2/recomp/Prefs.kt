@@ -66,7 +66,7 @@ class Prefs(context: Context) {
      */
     var resolutionScale: Float
         get() = store.getFloat(KEY_RESOLUTION, 0f).let { if (it <= 0f) 0.7f else it }
-        set(value) = store.edit().putFloat(KEY_RESOLUTION, value.coerceIn(0.35f, 1.0f)).apply()
+        set(value) = custom().putFloat(KEY_RESOLUTION, value.coerceIn(0.35f, 1.0f)).apply()
 
     /**
      * Internal Vulkan render scale multiplier (MW2_SCALE):
@@ -74,7 +74,21 @@ class Prefs(context: Context) {
      */
     var renderScale: Int
         get() = store.getInt(KEY_RENDER_SCALE, 1).coerceIn(1, 3)
-        set(value) = store.edit().putInt(KEY_RENDER_SCALE, value.coerceIn(1, 3)).apply()
+        set(value) = custom().putInt(KEY_RENDER_SCALE, value.coerceIn(1, 3)).apply()
+
+    /**
+     * The 3D scene the title draws under its frame, which the HUD and the
+     * menus are no part of: GraphicsPresets.SCENE_FOLLOWS, the default, has
+     * it drawn smaller while the graphics chip is late (MW2_SCENE_DYNAMIC,
+     * renderer_scene.cpp); SCENE_WHOLE never, and at the console's size on a
+     * chip that is given a smaller one by its name (MW2_SCENE); SCENE_SMALLER
+     * always at GraphicsPresets.SMALLER_PERCENT of its width
+     * (MW2_SCENE_SHARE). Read at the start of a run.
+     */
+    var scene: Int
+        get() = store.getInt(KEY_SCENE, GraphicsPresets.SCENE_FOLLOWS)
+            .coerceIn(GraphicsPresets.SCENE_FOLLOWS, GraphicsPresets.SCENE_SMALLER)
+        set(value) = custom().putInt(KEY_SCENE, value).apply()
 
     /**
      * How strongly the frame is sharpened on its way to the screen, in
@@ -148,19 +162,31 @@ class Prefs(context: Context) {
     }
 
     /**
-     * Frame-rate cap, one of FPS_LIMITS (MW2_FPS_LIMIT). Until the player
+     * The frame-rate limits this screen is offered, slowest first: those of
+     * FPS_LIMITS it has a mode for, and the one saved where that is none of
+     * them (45, which an older version offered, or a limit kept from
+     * another screen): the player's choice is shown as it is and stays.
+     */
+    val fpsLimits: List<Int>
+        get() = (FPS_LIMITS.filter { it <= displayLimit } + listOf(savedLimit).filter { it > 0 }).distinct().sorted()
+
+    /** The limit the player chose, or 0 for none. */
+    private val savedLimit: Int
+        get() {
+            forgetOldDefault()
+            return store.getInt(KEY_FPS_LIMIT, 0).let { if (it >= FPS_LIMITS.first()) it else 0 }
+        }
+
+    /**
+     * Frame-rate cap (MW2_FPS_LIMIT), one of [fpsLimits]. Until the player
      * chooses, the screen's own fastest rate (displayLimit), and the run may
      * go under it by itself ([fpsFollowsDevice]).
      */
     var fpsLimit: Int
-        get() {
-            forgetOldDefault()
-            val saved = store.getInt(KEY_FPS_LIMIT, 0)
-            return if (saved in FPS_LIMITS) saved else displayLimit
-        }
+        get() = savedLimit.let { if (it > 0) it else displayLimit }
         set(value) {
-            val v = if (value in FPS_LIMITS) value else 60
-            store.edit().putInt(KEY_FPS_LIMIT, v).putBoolean(KEY_CAP_FOLLOWS_SCREEN, true).apply()
+            custom().putInt(KEY_FPS_LIMIT, value.coerceAtLeast(FPS_LIMITS.first()))
+                .putBoolean(KEY_CAP_FOLLOWS_SCREEN, true).apply()
         }
 
     /**
@@ -171,14 +197,11 @@ class Prefs(context: Context) {
      * under a cap of 120 shows them at uneven steps, and 60 evenly.
      */
     val fpsFollowsDevice: Boolean
-        get() {
-            forgetOldDefault()
-            return store.getInt(KEY_FPS_LIMIT, 0) !in FPS_LIMITS
-        }
+        get() = savedLimit == 0
 
     /** The cap is the runtime's again: the player chose Auto. */
     fun followDeviceFps() {
-        store.edit().remove(KEY_FPS_LIMIT).putBoolean(KEY_CAP_FOLLOWS_SCREEN, true).apply()
+        custom().remove(KEY_FPS_LIMIT).putBoolean(KEY_CAP_FOLLOWS_SCREEN, true).apply()
     }
 
     /**
@@ -204,8 +227,113 @@ class Prefs(context: Context) {
      */
     var sunShadows: Int
         get() = store.getInt(KEY_SUN_SHADOWS, 0).coerceIn(0, 2)
-        set(value) = store.edit().putInt(KEY_SUN_SHADOWS, value.coerceIn(0, 2)).apply()
-  
+        set(value) = custom().putInt(KEY_SUN_SHADOWS, value.coerceIn(0, 2)).apply()
+
+    // ---- the presets --------------------------------------------------------
+
+    /**
+     * The preset the graphics settings are (GraphicsPresets): the one the
+     * player chose, Custom once a setting of the Advanced page was changed
+     * by itself, and in an install older than the presets the one its
+     * settings are, which is Automatic where nobody changed them.
+     */
+    val graphicsPreset: Int
+        get() {
+            val saved = store.getInt(KEY_PRESET, -1)
+            if (saved in GraphicsPresets.AUTOMATIC..GraphicsPresets.CUSTOM) return saved
+            return GraphicsPresets.matching(advancedValues())
+        }
+
+    /** The preset in English, for the log and the reports. */
+    val graphicsPresetName: String
+        get() = GraphicsPresets.name(graphicsPreset)
+
+    /**
+     * The player chose a preset: every setting of the Advanced page but the
+     * driver has its value from then on, in one write, so the page and the
+     * game's menu show what the preset is. What the player had set by hand
+     * is kept when Custom is left and put back when Custom is chosen again:
+     * trying a preset costs nobody their own settings.
+     */
+    fun choosePreset(preset: Int) {
+        val was = graphicsPreset
+        if (was == preset && preset == GraphicsPresets.CUSTOM) return
+        val edit = store.edit().putInt(KEY_PRESET, preset)
+        if (was == GraphicsPresets.CUSTOM) {
+            val own = advancedValues()
+            edit.putString(
+                KEY_CUSTOM,
+                listOf(own.resolution, own.fpsLimit, own.sunShadows, own.renderScale, own.scene).joinToString(","),
+            )
+        }
+        (if (preset == GraphicsPresets.CUSTOM) keptCustom() else GraphicsPresets.values(preset))?.let { put(edit, it) }
+        edit.apply()
+    }
+
+    /** The Advanced page's settings as they are now. */
+    private fun advancedValues() = GraphicsPresets.Values(
+        Math.round(resolutionScale * 100f), if (fpsFollowsDevice) 0 else fpsLimit, sunShadows, renderScale, scene,
+    )
+
+    /** What the player had set by hand when Custom was last left; null when it never was. */
+    private fun keptCustom(): GraphicsPresets.Values? {
+        val kept = store.getString(KEY_CUSTOM, "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+        return if (kept.size == 5) GraphicsPresets.Values(kept[0], kept[1], kept[2], kept[3], kept[4]) else null
+    }
+
+    private fun put(edit: SharedPreferences.Editor, values: GraphicsPresets.Values) {
+        edit.putFloat(KEY_RESOLUTION, values.resolution / 100f)
+            .putInt(KEY_SUN_SHADOWS, values.sunShadows)
+            .putInt(KEY_RENDER_SCALE, values.renderScale)
+            .putInt(KEY_SCENE, values.scene)
+            .putBoolean(KEY_CAP_FOLLOWS_SCREEN, true)
+        if (values.fpsLimit == 0) edit.remove(KEY_FPS_LIMIT) else edit.putInt(KEY_FPS_LIMIT, values.fpsLimit)
+    }
+
+    /** An edit that also makes the preset Custom: a setting of the Advanced page is being changed by itself. */
+    private fun custom(): SharedPreferences.Editor = store.edit().putInt(KEY_PRESET, GraphicsPresets.CUSTOM)
+
+    /**
+     * Best looking, as a title starts: the render multiplier is 2x where a
+     * minute and more of this title's play at 1x has shown the graphics chip
+     * has the time for it (GraphicsPresets.twiceHolds), and 1x until then
+     * and once a run at 2x did not hold. The campaign and the multiplayer
+     * are measured apart, by the title's name. Written before it returns:
+     * the run reads it next.
+     */
+    fun settleBestLooking(title: String) {
+        if (graphicsPreset != GraphicsPresets.BEST) return
+        val twice = !store.getBoolean(KEY_TWICE_FAILED + title, false) &&
+            GraphicsPresets.twiceHolds(store.getFloat(KEY_CHIP_MS + title, -1f), displayLimit)
+        store.edit().putInt(KEY_RENDER_SCALE, if (twice) 2 else 1).commit()
+    }
+
+    /** The graphics chip's time a frame in this title's play under Best looking at 1x, in milliseconds. */
+    fun noteChipTime(title: String, milliseconds: Float) {
+        store.edit().putFloat(KEY_CHIP_MS + title, milliseconds).apply()
+    }
+
+    /** A run of this title at 2x under Best looking did not hold: it is 1x from the next start. */
+    fun noteTwiceFailed(title: String) {
+        store.edit().putBoolean(KEY_TWICE_FAILED + title, true).apply()
+    }
+
+    /**
+     * The Advanced page's Reset to automatic: its settings as a fresh
+     * install has them, the driver the app would choose by itself included,
+     * and what Best looking has measured forgotten.
+     */
+    fun resetGraphics() {
+        val edit = store.edit().putInt(KEY_PRESET, GraphicsPresets.AUTOMATIC).remove(KEY_CUSTOM)
+        GraphicsPresets.values(GraphicsPresets.AUTOMATIC)?.let { put(edit, it) }
+        for (title in Title.entries) edit.remove(KEY_CHIP_MS + title.name).remove(KEY_TWICE_FAILED + title.name)
+        edit.putBoolean(KEY_DRIVER_CHOICE_MADE, false).putString(KEY_DRIVER_DIR, "").putString(KEY_DRIVER_LIB, "")
+        edit.commit()
+        // The driver the build carries is the default on the chips it is
+        // for, and the phone's own elsewhere.
+        DriverStore(app).installBundledDefault(this)
+    }
+
     /**
      * Field of View (cg_fov). Modern phones are 20:9 ultrawide,
      * so 85 FOV gives a natural, wide cinematic view without gun distortion,
@@ -221,7 +349,10 @@ class Prefs(context: Context) {
      * app (GameActivity.sharePerformance).
      */
     fun graphicsSummary(): List<String> = listOf(
-        "resolution ${(resolutionScale * 100).toInt()}%, internal multiplier ${renderScale}x, sharpening $sharpening%" +
+        "preset $graphicsPresetName",
+        "resolution ${(resolutionScale * 100).toInt()}%, internal multiplier ${renderScale}x, 3D scene " +
+            arrayOf("follows the load", "whole (chosen)", "at ${GraphicsPresets.SMALLER_PERCENT}% (chosen)")[scene] +
+            ", sharpening $sharpening%" +
             ", multisampling ${if (multisampling) "on" else "off"}, fill ${if (fillScreen) "on" else "off"}",
         "FPS limit " + (if (fpsFollowsDevice) "auto (starts at $fpsLimit, may go to one of ${fpsSteps.joinToString("/")})"
         else "$fpsLimit (chosen)") +
@@ -262,27 +393,93 @@ class Prefs(context: Context) {
         get() = store.getBoolean(KEY_VIBRATION, true)
         set(value) = store.edit().putBoolean(KEY_VIBRATION, value).apply()
 
-    var lookSensitivityX: Float
-        get() = store.getFloat(KEY_LOOK_X, 1.0f)
-        set(value) = store.edit().putFloat(KEY_LOOK_X, value.coerceIn(0.2f, 4.0f)).apply()
+    /**
+     * How far a finger on the look area turns the view: degrees for a
+     * centimetre of glass, sideways (TouchLook.kt). The old settings (a
+     * multiple of a stick's speed, sideways and up and down, and a
+     * smoothing) meant something else and are not read.
+     */
+    var touchLookSensitivity: Float
+        get() = store.getFloat(KEY_TOUCH_LOOK, TouchLook.DEFAULT_DEGREES_PER_CM)
+        set(value) = store.edit().putFloat(
+            KEY_TOUCH_LOOK, value.coerceIn(TouchLook.MIN_DEGREES_PER_CM, TouchLook.MAX_DEGREES_PER_CM),
+        ).apply()
 
-    var lookSensitivityY: Float
-        get() = store.getFloat(KEY_LOOK_Y, 1.0f)
-        set(value) = store.edit().putFloat(KEY_LOOK_Y, value.coerceIn(0.2f, 4.0f)).apply()
+    /** Up and down, as a share of sideways: 1 turns the view the same both ways. */
+    var touchLookVertical: Float
+        get() = store.getFloat(KEY_TOUCH_LOOK_VERTICAL, 1.0f)
+        set(value) = store.edit().putFloat(KEY_TOUCH_LOOK_VERTICAL, value.coerceIn(0.25f, 2.0f)).apply()
 
-    /** 0 is raw, 1 is very smooth. A little hides the touchscreen's jitter. */
-    var lookSmoothing: Float
-        get() = store.getFloat(KEY_LOOK_SMOOTH, 0.35f)
-        set(value) = store.edit().putFloat(KEY_LOOK_SMOOTH, value.coerceIn(0f, 0.9f)).apply()
+    /**
+     * The share of the sensitivity a finger has while the Aim button (the
+     * left trigger) is held. The sight's own zoom slows the turn besides,
+     * as it does the stick's.
+     */
+    var touchLookAiming: Float
+        get() = store.getFloat(KEY_TOUCH_LOOK_AIMING, 1.0f)
+        set(value) = store.edit().putFloat(KEY_TOUCH_LOOK_AIMING, value.coerceIn(0.25f, 2.0f)).apply()
 
-    var invertLook: Boolean
-        get() = store.getBoolean(KEY_LOOK_INVERT, false)
-        set(value) = store.edit().putBoolean(KEY_LOOK_INVERT, value).apply()
+    /**
+     * Looking left and right turned round, for a finger on the look area and
+     * for the gyroscope (LookInvert). Up and down is the next one; a
+     * controller's stick is [invertPadHorizontal] and the title's own option.
+     */
+    var invertLookHorizontal: Boolean
+        get() = store.getBoolean(LookInvert.KEY_HORIZONTAL, false)
+        set(value) = store.edit().putBoolean(LookInvert.KEY_HORIZONTAL, value).apply()
 
-    /** How far a fast flick pushes the stick: 1.0 reaches the edge readily. */
-    var lookSaturation: Float
-        get() = store.getFloat(KEY_LOOK_SATURATION, 1.0f)
-        set(value) = store.edit().putFloat(KEY_LOOK_SATURATION, value.coerceIn(0.3f, 3.0f)).apply()
+    /** Up and down, the same two. It starts from what the one switch of older versions was set to. */
+    var invertLookVertical: Boolean
+        get() = LookInvert.verticalIn(store)
+        set(value) = store.edit().putBoolean(LookInvert.KEY_VERTICAL, value).apply()
+
+    val lookInvert: LookInvert
+        get() = store.let { LookInvert(it.getBoolean(LookInvert.KEY_HORIZONTAL, false), LookInvert.verticalIn(it)) }
+
+    /**
+     * A physical controller's right stick, left and right turned round. The
+     * titles have an Invert option of their own for up and down and none for
+     * left and right, so only this one is here.
+     */
+    var invertPadHorizontal: Boolean
+        get() = store.getBoolean(LookInvert.KEY_PAD_HORIZONTAL, false)
+        set(value) = store.edit().putBoolean(LookInvert.KEY_PAD_HORIZONTAL, value).apply()
+
+    /** A tap on the look area fires a shot. */
+    var tapToFire: Boolean
+        get() = store.getBoolean(KEY_TAP_TO_FIRE, false)
+        set(value) = store.edit().putBoolean(KEY_TAP_TO_FIRE, value).apply()
+
+    /** The on-screen Fire button also aims: the left trigger at once, the right one when the sights are up (AimWhenFiring). */
+    var aimWhenFiring: Boolean
+        get() = store.getBoolean(KEY_AIM_WHEN_FIRING, false)
+        set(value) = store.edit().putBoolean(KEY_AIM_WHEN_FIRING, value).apply()
+
+    /** Milliseconds from Fire down to the right trigger when [aimWhenFiring] holds the left one first. */
+    var aimWhenFiringDelay: Int
+        get() = store.getInt(KEY_AIM_WHEN_FIRING_DELAY, AimWhenFiring.DEFAULT_DELAY_MILLIS.toInt())
+            .coerceIn(0, AimWhenFiring.MAX_DELAY_MILLIS.toInt())
+        set(value) = store.edit().putInt(KEY_AIM_WHEN_FIRING_DELAY, value.coerceIn(0, AimWhenFiring.MAX_DELAY_MILLIS.toInt())).apply()
+
+    /** The movement stick appears where the left thumb first touches the left side of the screen (MoveStick). */
+    var floatingStick: Boolean
+        get() = store.getBoolean(KEY_FLOATING_STICK, false)
+        set(value) = store.edit().putBoolean(KEY_FLOATING_STICK, value).apply()
+
+    /** The movement stick pushed to its edge for a moment presses the game's sprint, the left stick's click (AutoSprint). */
+    var autoSprint: Boolean
+        get() = store.getBoolean(KEY_AUTO_SPRINT, false)
+        set(value) = store.edit().putBoolean(KEY_AUTO_SPRINT, value).apply()
+
+    /** The gyroscope turning the view: [GYRO_OFF], [GYRO_ALWAYS] or [GYRO_AIMING]. */
+    var gyroMode: Int
+        get() = store.getInt(KEY_GYRO_MODE, GYRO_OFF).coerceIn(GYRO_OFF, GYRO_AIMING)
+        set(value) = store.edit().putInt(KEY_GYRO_MODE, value.coerceIn(GYRO_OFF, GYRO_AIMING)).apply()
+
+    /** Degrees the view turns for a degree the phone is turned. */
+    var gyroSensitivity: Float
+        get() = store.getFloat(KEY_GYRO_SENSITIVITY, 1.0f)
+        set(value) = store.edit().putFloat(KEY_GYRO_SENSITIVITY, value.coerceIn(0.25f, 4.0f)).apply()
 
     // ---- the graphics driver ------------------------------------------------
 
@@ -518,8 +715,10 @@ class Prefs(context: Context) {
         set(value) = store.edit().putBoolean(KEY_MAP_VOTE, value).apply()
 
     /**
-     * Keep the driver's pipeline blob on disk between runs on Mali
-     * (MW2_PERSIST_PIPELINE_CACHE). Off by default: it may be unstable.
+     * Keep the driver's pipeline blob on disk between runs under any Mali
+     * driver (MW2_PERSIST_PIPELINE_CACHE=1). Off leaves it to the runtime,
+     * which keeps it from driver r38 on and not under older ones
+     * (runtime/gpu/vulkan/pipeline_cache_rules.h).
      */
     var persistPipelineCache: Boolean
         get() = store.getBoolean(KEY_PERSIST_PIPELINE, false)
@@ -649,9 +848,17 @@ class Prefs(context: Context) {
         private const val KEY_LIVE_SIGN_IN = "liveSignIn"
         private const val KEY_FPS_LIMIT = "fpsLimit"
         private const val KEY_SUN_SHADOWS = "sunShadows"
-        val FPS_LIMITS = listOf(30, 45, 60, 120)
+        /** The frame-rate limits a player is offered, where the screen has a mode that fast (fpsLimits). */
+        val FPS_LIMITS = listOf(30, 60, 90, 120)
         private const val KEY_RESOLUTION = "resolutionScale"
         private const val KEY_RENDER_SCALE = "renderScale"
+        private const val KEY_SCENE = "scene"
+        private const val KEY_PRESET = "graphicsPreset"
+        /** The Advanced page's five settings as the player last set them by hand (choosePreset). */
+        private const val KEY_CUSTOM = "graphicsCustom"
+        /** With a title's name after it: what Best looking has measured of that title (settleBestLooking). */
+        private const val KEY_CHIP_MS = "bestLookingChipMs."
+        private const val KEY_TWICE_FAILED = "bestLookingTwiceFailed."
         private const val KEY_SHARPENING = "sharpening"
         private const val KEY_MSAA = "multisampling"
         private const val KEY_DETAIL_BIAS = "detailBias"
@@ -667,11 +874,20 @@ class Prefs(context: Context) {
         private const val KEY_TOUCH = "touchControls"
         private const val KEY_GAMEPAD = "gamepad"
         private const val KEY_VIBRATION = "vibration"
-        private const val KEY_LOOK_X = "lookX"
-        private const val KEY_LOOK_Y = "lookY"
-        private const val KEY_LOOK_SMOOTH = "lookSmoothing"
-        private const val KEY_LOOK_INVERT = "lookInvert"
-        private const val KEY_LOOK_SATURATION = "lookSaturation"
+        private const val KEY_TOUCH_LOOK = "touchLookDegreesPerCm"
+        private const val KEY_TOUCH_LOOK_VERTICAL = "touchLookVertical"
+        private const val KEY_TOUCH_LOOK_AIMING = "touchLookAiming"
+        private const val KEY_TAP_TO_FIRE = "tapToFire"
+        private const val KEY_AIM_WHEN_FIRING = "aimWhenFiring"
+        private const val KEY_AIM_WHEN_FIRING_DELAY = "aimWhenFiringDelay"
+        private const val KEY_FLOATING_STICK = "floatingStick"
+        private const val KEY_AUTO_SPRINT = "autoSprint"
+        private const val KEY_GYRO_MODE = "gyroMode"
+        private const val KEY_GYRO_SENSITIVITY = "gyroSensitivity"
+        /** The gyroscope's settings, in the order the runtime numbers them (android/input.cpp). */
+        const val GYRO_OFF = 0
+        const val GYRO_ALWAYS = 1
+        const val GYRO_AIMING = 2
         private const val KEY_DRIVER_DIR = "driverDirectory"
         private const val KEY_DRIVER_LIB = "driverLibrary"
         private const val KEY_DRIVER_CHOICE_MADE = "driverChoiceMade"

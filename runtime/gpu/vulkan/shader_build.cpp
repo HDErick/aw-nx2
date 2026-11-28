@@ -1,5 +1,7 @@
 #include "shader_build.h"
 #include "pipeline.h"
+#include "../../diagnostics.h"
+#include "../../log.h"
 
 #ifndef MW2_SHADER_BUILD
 #error "CMake defines MW2_SHADER_BUILD for this file"
@@ -19,6 +21,25 @@ namespace
         VK_PIPELINE_CREATE_LIBRARY_BIT_KHR | VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT;
 
     VkDevice Device() { return static_cast<VkDevice>(vk::pipeline::Device()); }
+
+    // Diagnostics builds: how many of the programs translated so far took each
+    // control-flow form, every 64th, so a level's share through the
+    // dispatcher shows in the log.
+    void CountForm(uint8_t form)
+    {
+        if constexpr (diag::kOn)
+        {
+            static std::mutex lock;
+            static uint32_t forms[shader::kFlowForms]{};
+            static uint32_t total = 0;
+            std::lock_guard held(lock);
+            if (form < shader::kFlowForms) forms[form]++;
+            if (++total % 64) return;
+            LOGI("shaders: %u translated: %u linear, %u forward jumps, %u crossing jumps, %u loops, %u dispatcher",
+                 total, forms[shader::kFlowLinear], forms[shader::kFlowForward], forms[shader::kFlowCrossing],
+                 forms[shader::kFlowLoops], forms[shader::kFlowDispatcher]);
+        }
+    }
 }
 
 VkFormat vk::shaders::DepthFormat(VkPhysicalDevice physical)
@@ -175,6 +196,7 @@ vk::shaders::Built vk::shaders::Build(shader::Type type, const uint32_t* code, s
                                           vk::pipeline::PixelTexels()
                                               ? shader::PixelArena::Texels : shader::PixelArena::Storage);
     if (!built.translation.ok) return built;
+    CountForm(built.translation.controlFlow);
     VkShaderModuleCreateInfo info{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
     info.codeSize = built.translation.spirv.size() * 4;
     info.pCode = built.translation.spirv.data();

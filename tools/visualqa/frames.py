@@ -138,6 +138,7 @@ class Measurements:
     change: np.ndarray        # mean difference from the frame before, 0-255
     moved: np.ndarray         # share of the pixels that differ from the frame before
     black: np.ndarray         # share of the pixels that are black
+    dark_spread: np.ndarray   # standard deviation of the brightness of those black pixels
     white: np.ndarray         # share that are white
     darkest: np.ndarray       # the brightness 5% of the pixels are under
     spread: np.ndarray        # standard deviation of the brightness
@@ -177,6 +178,15 @@ BLOCK_SIDES = (8, 40)
 # Wider than any block, so that a block is small beside it and the walls and
 # sky round it are not.
 _BLOCK_SURROUND = cv2.getStructuringElement(cv2.MORPH_RECT, (31, 31))
+# A block fills the upright box round it and a round hole 0.79 of its own.
+# The middle one of a frame's rectangles fills this much of its box or the
+# frame has no lattice. Solar's honeycomb and its pipes, counted as lattices
+# in 29 frames of three runs on the AYN Thor: 0.81 to 0.85. The lattices
+# recorded, through the encoder's softened corners: Call of Duty 4's Bog
+# 0.87 to 0.98 and Modern Warfare 2's S.S.D.D. 1.00, every frame; Modern
+# Warfare 3's Dome 0.92 in the middle frame and 0.86 or more in 436 of the
+# 477 frames counted before.
+BLOCK_FILL = 0.86
 
 
 def _on_a_lattice(centres, side):
@@ -205,6 +215,8 @@ def block_lattice(picture, keep):
     honeycomb and the slots of a grille are, and are not square as the
     renderer's blocks are (Solar: 23 by 21 and 13 by 9 at this size, where
     the lattices recorded are 15 to 18 a side and within 1 of square).
+    Solar's honeycomb seen from further off, and a rack of round pipes
+    there, are square and of a block's size, and are round: BLOCK_FILL.
     """
     grey = cv2.cvtColor(cv2.resize(picture, BLOCK_PICTURE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
     best = (0, 0.0, 0.0)
@@ -227,6 +239,8 @@ def block_lattice(picture, keep):
         alike = blocks & (np.abs(wide - side_across) <= 2) & (np.abs(high - side_down) <= 2)
         number = int(alike.sum())
         if number <= best[0] or number < 6:
+            continue
+        if np.median(area[alike] / (wide[alike] * high[alike])) < BLOCK_FILL:
             continue
         across, down = centres[alike, 0], centres[alike, 1]
         columns = len(np.unique(np.round(across / side_across)))
@@ -265,6 +279,26 @@ FLASH_MOVED_ALIKE = 0.35
 # The largest patches of a frame are tried in turn: behind a post that moved
 # there may be a patch that flashed.
 FLASH_PATCHES = 4
+# A post, a pillar or a wall's edge the player strafes past close moves
+# further in a frame than FLASH_REACH looks, and is in neither neighbour: an
+# upright band from the top of the picture down most of it, narrow, while
+# the view moves. Four such patches on Riot and Solar (34 to 96 pixels of
+# SMALL wide, 192 to 252 high, from the top, with 0.26 to 0.73 of the picture
+# moving) were failed for flashes; a patch that flashed is not shaped so.
+FLASH_BAND_HIGH = 0.7     # of the picture's height, from its top
+FLASH_BAND_WIDE = 0.25    # of its width at most
+FLASH_BAND_MOVING = 0.2   # share of the picture that changed between the neighbours
+
+
+def _upright_band(box, seen, moving):
+    """Whether a patch is a near post or edge passing: a narrow band from the top down, the view moving.
+
+    The top is the lowest of the first rows seen in its columns: the HUD may cover the picture's own."""
+    left, top, wide, high = box
+    columns = seen[:, left:left + wide]
+    shown = columns.any(axis=0)
+    return (moving >= FLASH_BAND_MOVING and shown.any() and top <= int(columns.argmax(axis=0)[shown].max()) + 2
+            and high >= FLASH_BAND_HIGH * seen.shape[0] and wide <= FLASH_BAND_WIDE * seen.shape[1])
 
 
 def _flashed_patches(before, frame, after, seen):
@@ -311,13 +345,16 @@ def flash(before, frame, after, seen):
     thin lines along their edges: only patches at least five pixels thick
     (twenty of the screen's) are kept, and of those only the ones that are
     in neither neighbour at another place (FLASH_REACH): a post passing in
-    a turn is, and so is the whole view at a hit's jolt. The share of the
-    picture that changed between the two neighbours is returned beside it,
-    for the detector to ask more of a frame in a fast turn.
+    a turn is, and so is the whole view at a hit's jolt. A post passed too
+    close to be found there is left out by its shape (_upright_band). The
+    share of the picture that changed between the two neighbours is returned
+    beside it, for the detector to ask more of a frame in a fast turn.
     """
     moving = float((np.abs(before - after)[seen] > 6).mean())
     for pixels, across, down, box in _flashed_patches(before, frame, after, seen):
         if _moved_from(before, frame, box, seen) or _moved_from(after, frame, box, seen):
+            continue
+        if _upright_band(box, seen, moving):
             continue
         height, width = frame.shape
         return pixels / float(seen.sum()), moving, across / width, down / height
@@ -357,7 +394,9 @@ def measure(frames, mask="hud", progress=None):
         colour = cv2.resize(small_colour.astype(np.float32) * keep[:, :, None], CELLS, interpolation=cv2.INTER_AREA)
         rows["colour"].append((colour / safe_weight[:, :, None]).reshape(-1, 3))
         values = small[seen]
-        rows["black"].append(float((values < 16).mean()))
+        dark = values[values < 16]
+        rows["black"].append(float(dark.size / values.size))
+        rows["dark_spread"].append(float(dark.std()) if dark.size else 0.0)
         rows["white"].append(float((values > 235).mean()))
         rows["darkest"].append(float(np.percentile(values, 5)))
         rows["spread"].append(float(values.std()))

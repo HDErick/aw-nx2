@@ -5,6 +5,18 @@ port's changes, which this fork shares its runtime with, are in
 [docs/CHANGELOG-android.md](docs/CHANGELOG-android.md) and in
 [aw-recomp](https://github.com/yassinsolim/aw-recomp/blob/main/CHANGELOG.md).
 
+## Unreleased
+
+- **The Android port's runtime up to aw-recomp 0.1.6** merged: the field of
+  view kept through spawns, the pipeline cache's rules, the kernel's hash
+  functions and the release announcement for Discord.
+- **Multiplayer on Venus**: 57.3 fps on average with 6 bots over 150 s of a
+  match (53.2 in the same run before the merge), the graphics chip at 13.7 ms
+  a frame (was 15.1).
+- A rewritten texture is still read at the end of a segment on the Switch
+  (`MW2_TEXTURES_AT_BIND=1` reads it at the bind, as the other ports do): read
+  at the bind it costs the campaign opening 0.7 fps.
+
 ## 0.1.0 (test release)
 
 The first release for testers.

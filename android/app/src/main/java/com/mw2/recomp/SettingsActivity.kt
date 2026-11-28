@@ -3,11 +3,14 @@ package com.mw2.recomp
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -36,6 +39,22 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
     private val tabButtons = mutableListOf<Button>()
     private val tabPages = mutableListOf<android.view.View>()
+
+    /** The presets' buttons, in GraphicsPresets' order. */
+    private val presetButtons = intArrayOf(
+        R.id.preset_automatic, R.id.preset_battery, R.id.preset_balanced, R.id.preset_best, R.id.preset_custom,
+    )
+
+    /** The limits the frame-rate slider stops at after Auto (Prefs.fpsLimits), as last shown. */
+    private var fpsStops: List<Int> = emptyList()
+
+    /** The page is being made to show what Prefs holds: a button checked meanwhile is not the player's choice. */
+    private var showing = false
+
+    /** The back key on the Advanced page goes back to Graphics, not out of Settings. */
+    private val backFromAdvanced = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = showAdvanced(false)
+    }
 
     private val modBrowse = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -79,8 +98,9 @@ class SettingsActivity : AppCompatActivity() {
         prefs = Prefs(this)
         colorValues(
             R.id.resolution_label, R.id.render_scale_label, R.id.detail_label, R.id.fps_limit_label,
-            R.id.sun_shadows_label, R.id.fov_label, R.id.texture_label, R.id.look_x_label,
-            R.id.look_y_label, R.id.smoothing_label, R.id.bot_count_label, R.id.bot_skill_label,
+            R.id.sun_shadows_label, R.id.scene_label, R.id.driver_label, R.id.fov_label, R.id.texture_label,
+            R.id.touch_look_label, R.id.touch_look_vertical_label, R.id.touch_look_aiming_label, R.id.gyro_label,
+            R.id.gyro_sensitivity_label, R.id.bot_count_label, R.id.bot_skill_label,
             R.id.match_gravity_label, R.id.match_speed_label, R.id.match_jump_label,
         )
         title = getString(R.string.settings)
@@ -110,29 +130,8 @@ class SettingsActivity : AppCompatActivity() {
         selectTab(intent.getIntExtra(EXTRA_TAB, TAB_GRAPHICS).coerceIn(0, tabButtons.lastIndex))
 
         // ---- picture ----
-        val resolutionLabel: TextView = findViewById(R.id.resolution_label)
-        val resolution: SeekBar = findViewById(R.id.resolution)
-        resolution.max = 65                       // 35% to 100%
-        resolution.progress = ((prefs.resolutionScale * 100f) - 35f).roundToInt().coerceIn(0, 65)
-        resolutionLabel.text = getString(R.string.resolution, resolution.progress + 35)
-        resolution.setOnSeekBarChangeListener(object : Simple() {
-            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                resolutionLabel.text = getString(R.string.resolution, value + 35)
-                if (fromUser) prefs.resolutionScale = (value + 35) / 100f
-            }
-        })
-
-        val renderScaleLabel: TextView = findViewById(R.id.render_scale_label)
-        val renderScale: SeekBar = findViewById(R.id.render_scale)
-        renderScale.max = 2 // 0 = 1x, 1 = 2x, 2 = 3x
-        renderScale.progress = (prefs.renderScale - 1).coerceIn(0, 2)
-        renderScaleLabel.text = getString(R.string.render_scale, renderScale.progress + 1)
-        renderScale.setOnSeekBarChangeListener(object : Simple() {
-            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                renderScaleLabel.text = getString(R.string.render_scale, value + 1)
-                if (fromUser) prefs.renderScale = value + 1
-            }
-        })
+        bindGraphics()
+        showGraphics()
 
         switch(R.id.msaa, prefs.multisampling) { prefs.multisampling = it }
         // Detail at distance is Modern Warfare 2's, the only title with the hook.
@@ -151,35 +150,6 @@ class SettingsActivity : AppCompatActivity() {
                 }
             })
         }
-        // The first stop is Auto: the screen's rate, and under it the
-        // fastest the device keeps (Prefs.fpsFollowsDevice).
-        val fpsLabel: TextView = findViewById(R.id.fps_limit_label)
-        val fpsSlider: SeekBar = findViewById(R.id.fps_limit)
-        fun fpsText(stop: Int) =
-            if (stop == 0) getString(R.string.fps_limit_auto, prefs.fpsSteps.first())
-            else getString(R.string.fps_limit, Prefs.FPS_LIMITS[stop - 1])
-        fpsSlider.max = Prefs.FPS_LIMITS.size
-        fpsSlider.progress = if (prefs.fpsFollowsDevice) 0 else Prefs.FPS_LIMITS.indexOf(prefs.fpsLimit) + 1
-        fpsLabel.text = fpsText(fpsSlider.progress)
-        fpsSlider.setOnSeekBarChangeListener(object : Simple() {
-            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                fpsLabel.text = fpsText(value)
-                if (!fromUser) return
-                if (value == 0) prefs.followDeviceFps() else prefs.fpsLimit = Prefs.FPS_LIMITS[value - 1]
-            }
-        })
-        val shadowChoices = resources.getStringArray(R.array.sun_shadows_choices)
-        val shadowLabel: TextView = findViewById(R.id.sun_shadows_label)
-        val shadows: SeekBar = findViewById(R.id.sun_shadows)
-        shadows.max = shadowChoices.size - 1
-        shadows.progress = prefs.sunShadows
-        shadowLabel.text = getString(R.string.sun_shadows, shadowChoices[shadows.progress])
-        shadows.setOnSeekBarChangeListener(object : Simple() {
-            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                shadowLabel.text = getString(R.string.sun_shadows, shadowChoices[value])
-                if (fromUser) prefs.sunShadows = value
-            }
-        })
         val sharpeningLabel: TextView = findViewById(R.id.sharpening_label)
         val sharpening: SeekBar = findViewById(R.id.sharpening)
         fun sharpeningText(tenths: Int) =
@@ -289,6 +259,29 @@ class SettingsActivity : AppCompatActivity() {
         val lanIface: EditText = findViewById(R.id.lan_iface)
         lanIface.setText(prefs.lanIface)
         lanIface.doAfterTextChanged { prefs.lanIface = it.toString() }
+        // ---- performance reports (PerfReports.kt) ----
+        if (PerfReports.game != null) {
+            findViewById<android.view.View>(R.id.perf_group).visibility = android.view.View.VISIBLE
+            findViewById<TextView>(R.id.perf_hint).text = getString(R.string.perf_reports_hint, PerfReports.privacyPage)
+            val perfSwitch: SwitchCompat = findViewById(R.id.perf_reports)
+            switch(R.id.perf_reports, PerfReports.chosen(this)) { on ->
+                if (!on) PerfReports.choose(this, false)
+                // Turned on only where there is somewhere to send them: a
+                // queue that waits for a server that is not there is no use.
+                else kotlin.concurrent.thread(name = "perf-health", isDaemon = true) {
+                    val answers = PerfReports.serverAnswers(applicationContext, fresh = true)
+                    runOnUiThread {
+                        if (answers) PerfReports.choose(this, true)
+                        else {
+                            perfSwitch.isChecked = false
+                            android.widget.Toast.makeText(this, R.string.perf_no_server, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            findViewById<Button>(R.id.perf_example).setOnClickListener { PerfReports.showExample(this) }
+            findViewById<Button>(R.id.perf_sent).setOnClickListener { PerfReports.showSent(this) }
+        }
         val playerName: EditText = findViewById(R.id.player_name)
         playerName.setText(prefs.playerName)
         playerName.hint = prefs.defaultPlayerName
@@ -326,28 +319,75 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         switch(R.id.vibration, prefs.vibration) { prefs.vibration = it }
-        switch(R.id.invert, prefs.invertLook) { prefs.invertLook = it }
+        // Which way looking turns, for a finger and the gyroscope (LookInvert),
+        // and for a controller's right stick, left and right only: the titles
+        // have their own Invert option for up and down.
+        switch(R.id.invert_horizontal, prefs.invertLookHorizontal) { prefs.invertLookHorizontal = it }
+        switch(R.id.invert_vertical, prefs.invertLookVertical) { prefs.invertLookVertical = it }
+        switch(R.id.invert_pad_horizontal, prefs.invertPadHorizontal) { prefs.invertPadHorizontal = it }
 
+        // Looking by touch (TouchLook.kt): degrees for a centimetre of
+        // glass, with what that comes to on this screen beside it.
+        val metrics = resources.displayMetrics
+        val widest = maxOf(metrics.widthPixels, metrics.heightPixels)
+        val slowest = TouchLook.MIN_DEGREES_PER_CM.roundToInt()
         slider(
-            R.id.look_x, R.id.look_x_label, prefs.lookSensitivityX,
-            { getString(R.string.look_x, it) }, { prefs.lookSensitivityX = it },
+            R.id.touch_look, R.id.touch_look_label,
+            TouchLook.MAX_DEGREES_PER_CM.roundToInt() - slowest, prefs.touchLookSensitivity.roundToInt() - slowest,
+            {
+                val degrees = slowest + it
+                getString(
+                    R.string.touch_look, degrees,
+                    TouchLook.halfTurnInScreens(degrees.toFloat(), widest, metrics.densityDpi),
+                )
+            },
+            { prefs.touchLookSensitivity = (slowest + it).toFloat() },
+        )
+        // 25 to 200 percent in steps of five.
+        slider(
+            R.id.touch_look_vertical, R.id.touch_look_vertical_label,
+            35, ((prefs.touchLookVertical * 100f).roundToInt() - 25) / 5,
+            { getString(R.string.touch_look_vertical, 25 + it * 5) },
+            { prefs.touchLookVertical = (25 + it * 5) / 100f },
         )
         slider(
-            R.id.look_y, R.id.look_y_label, prefs.lookSensitivityY,
-            { getString(R.string.look_y, it) }, { prefs.lookSensitivityY = it },
+            R.id.touch_look_aiming, R.id.touch_look_aiming_label,
+            35, ((prefs.touchLookAiming * 100f).roundToInt() - 25) / 5,
+            { getString(R.string.touch_look_aiming, 25 + it * 5) },
+            { prefs.touchLookAiming = (25 + it * 5) / 100f },
         )
+        switch(R.id.tap_to_fire, prefs.tapToFire) { prefs.tapToFire = it }
+        switch(R.id.aim_when_firing, prefs.aimWhenFiring) { prefs.aimWhenFiring = it }
+        slider(
+            R.id.aim_when_firing_delay, R.id.aim_when_firing_delay_label,
+            (AimWhenFiring.MAX_DELAY_MILLIS / AimWhenFiring.DELAY_STEP_MILLIS).toInt(),
+            prefs.aimWhenFiringDelay / AimWhenFiring.DELAY_STEP_MILLIS.toInt(),
+            { getString(R.string.aim_when_firing_delay, it * AimWhenFiring.DELAY_STEP_MILLIS.toInt()) },
+            { prefs.aimWhenFiringDelay = it * AimWhenFiring.DELAY_STEP_MILLIS.toInt() },
+        )
+        switch(R.id.floating_stick, prefs.floatingStick) { prefs.floatingStick = it }
+        switch(R.id.auto_sprint, prefs.autoSprint) { prefs.autoSprint = it }
 
-        val smoothingLabel: TextView = findViewById(R.id.smoothing_label)
-        val smoothing: SeekBar = findViewById(R.id.smoothing)
-        smoothing.max = 90
-        smoothing.progress = (prefs.lookSmoothing * 100f).roundToInt().coerceIn(0, 90)
-        smoothingLabel.text = getString(R.string.smoothing, smoothing.progress)
-        smoothing.setOnSeekBarChangeListener(object : Simple() {
-            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                smoothingLabel.text = getString(R.string.smoothing, value)
-                if (fromUser) prefs.lookSmoothing = value / 100f
+        // The gyroscope, where the phone has one.
+        if (GyroInput(this).available) {
+            val gyroChoices = resources.getStringArray(R.array.gyro_choices)
+            slider(
+                R.id.gyro, R.id.gyro_label, gyroChoices.size - 1, prefs.gyroMode,
+                { getString(R.string.gyro_label, gyroChoices[it]) }, { prefs.gyroMode = it },
+            )
+            // A quarter to four times, in quarters.
+            slider(
+                R.id.gyro_sensitivity, R.id.gyro_sensitivity_label,
+                15, (prefs.gyroSensitivity * 4f).roundToInt() - 1,
+                { getString(R.string.gyro_sensitivity, (it + 1) / 4f) },
+                { prefs.gyroSensitivity = (it + 1) / 4f },
+            )
+        } else {
+            for (id in intArrayOf(R.id.gyro, R.id.gyro_label, R.id.gyro_sensitivity, R.id.gyro_sensitivity_label)) {
+                findViewById<View>(id).visibility = View.GONE
             }
-        })
+            findViewById<TextView>(R.id.gyro_hint).setText(R.string.gyro_missing)
+        }
 
         // ---- the game files ----
         showPaths()
@@ -497,6 +537,9 @@ class SettingsActivity : AppCompatActivity() {
         tabPages.forEachIndexed { i, page ->
             page.visibility = if (i == index) android.view.View.VISIBLE else android.view.View.GONE
         }
+        // The Advanced page stands in for Graphics until a tab is chosen.
+        findViewById<android.view.View>(R.id.page_graphics_advanced).visibility = android.view.View.GONE
+        backFromAdvanced.isEnabled = false
         tabButtons.forEachIndexed { i, button ->
             if (i == index) {
                 button.setBackgroundResource(R.drawable.bg_entry_selected)
@@ -506,6 +549,188 @@ class SettingsActivity : AppCompatActivity() {
                 button.setTextColor(0xFFE8EAED.toInt())
             }
         }
+    }
+
+    /** The Advanced page in the Graphics page's place, or Graphics again. */
+    private fun showAdvanced(on: Boolean) {
+        findViewById<android.view.View>(R.id.page_graphics).visibility =
+            if (on) android.view.View.GONE else android.view.View.VISIBLE
+        findViewById<android.view.View>(R.id.page_graphics_advanced).visibility =
+            if (on) android.view.View.VISIBLE else android.view.View.GONE
+        backFromAdvanced.isEnabled = on
+    }
+
+    /**
+     * The presets and the Advanced page, once: what each control writes.
+     * Every setting of the Advanced page makes the preset Custom when it is
+     * changed by itself (Prefs), so each says the preset again after it.
+     */
+    private fun bindGraphics() {
+        onBackPressedDispatcher.addCallback(this, backFromAdvanced)
+        val names = resources.getStringArray(R.array.preset_names)
+        val lines = resources.getStringArray(R.array.preset_lines)
+        presetButtons.forEachIndexed { preset, id ->
+            val text = android.text.SpannableString(names[preset] + "\n" + lines[preset])
+            val from = names[preset].length + 1
+            text.setSpan(android.text.style.RelativeSizeSpan(0.8f), from, text.length, 0)
+            text.setSpan(android.text.style.ForegroundColorSpan(0xFF7D8792.toInt()), from, text.length, 0)
+            findViewById<RadioButton>(id).text = text
+        }
+        findViewById<RadioGroup>(R.id.preset).setOnCheckedChangeListener { _, checked ->
+            val preset = presetButtons.indexOf(checked)
+            if (showing || preset < 0) return@setOnCheckedChangeListener
+            prefs.choosePreset(preset)
+            showGraphics()
+        }
+        findViewById<Button>(R.id.advanced_graphics).setOnClickListener { showAdvanced(true) }
+        findViewById<Button>(R.id.advanced_back).setOnClickListener { showAdvanced(false) }
+
+        val resolutionLabel: TextView = findViewById(R.id.resolution_label)
+        val resolution: SeekBar = findViewById(R.id.resolution)
+        resolution.max = 65                       // 35% to 100%
+        resolution.setOnSeekBarChangeListener(object : Simple() {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                resolutionLabel.text = getString(R.string.resolution, value + 35)
+                if (!fromUser) return
+                prefs.resolutionScale = (value + 35) / 100f
+                showPreset()
+            }
+        })
+
+        // The first stop is Auto: the screen's rate, and under it the
+        // fastest the device keeps (Prefs.fpsFollowsDevice).
+        val fpsLabel: TextView = findViewById(R.id.fps_limit_label)
+        findViewById<SeekBar>(R.id.fps_limit).setOnSeekBarChangeListener(object : Simple() {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                fpsLabel.text = fpsText(value)
+                if (!fromUser) return
+                if (value == 0) prefs.followDeviceFps() else prefs.fpsLimit = fpsStops[value - 1]
+                showPreset()
+            }
+        })
+
+        val shadowChoices = resources.getStringArray(R.array.sun_shadows_choices)
+        val shadowLabel: TextView = findViewById(R.id.sun_shadows_label)
+        val shadows: SeekBar = findViewById(R.id.sun_shadows)
+        shadows.max = shadowChoices.size - 1
+        shadows.setOnSeekBarChangeListener(object : Simple() {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                shadowLabel.text = getString(R.string.sun_shadows, shadowChoices[value])
+                if (!fromUser) return
+                prefs.sunShadows = value
+                showPreset()
+            }
+        })
+
+        val renderScaleLabel: TextView = findViewById(R.id.render_scale_label)
+        val renderScale: SeekBar = findViewById(R.id.render_scale)
+        renderScale.max = 2 // 0 = 1x, 1 = 2x, 2 = 3x
+        renderScale.setOnSeekBarChangeListener(object : Simple() {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                renderScaleLabel.text = getString(R.string.render_scale, value + 1)
+                if (!fromUser) return
+                prefs.renderScale = value + 1
+                showPreset()
+            }
+        })
+
+        val sceneChoices = resources.getStringArray(R.array.scene_choices)
+        val sceneLabel: TextView = findViewById(R.id.scene_label)
+        val scene: SeekBar = findViewById(R.id.scene)
+        scene.max = sceneChoices.size - 1
+        scene.setOnSeekBarChangeListener(object : Simple() {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                sceneLabel.text = getString(R.string.scene, sceneChoices[value])
+                if (!fromUser) return
+                prefs.scene = value
+                showPreset()
+            }
+        })
+
+        // The app's driver or the phone's: a choice, which the app's default
+        // does not come back over (Prefs.driverChoiceMade). An imported one
+        // is chosen on the drivers' own screen.
+        findViewById<RadioGroup>(R.id.driver).setOnCheckedChangeListener { _, checked ->
+            if (showing || checked == -1) return@setOnCheckedChangeListener
+            val bundled = if (checked == R.id.driver_bundled) DriverStore(this).bundled(prefs) else null
+            prefs.driverChoiceMade = true
+            prefs.driverDirectory = bundled?.directory?.absolutePath ?: ""
+            prefs.driverLibrary = bundled?.library ?: ""
+            showGraphics()
+        }
+        findViewById<Button>(R.id.driver_other).setOnClickListener {
+            startActivity(Intent(this, DriverActivity::class.java))
+        }
+        findViewById<Button>(R.id.reset_graphics).setOnClickListener {
+            prefs.resetGraphics()
+            showGraphics()
+            android.widget.Toast.makeText(this, R.string.reset_graphics_done, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun fpsText(stop: Int): String =
+        if (stop == 0) getString(R.string.fps_limit_auto, prefs.fpsSteps.first())
+        else getString(R.string.fps_limit, fpsStops[stop - 1])
+
+    /** The preset's button as Prefs has it. */
+    private fun showPreset() {
+        showing = true
+        findViewById<RadioGroup>(R.id.preset).check(presetButtons[prefs.graphicsPreset])
+        showing = false
+    }
+
+    /**
+     * The presets and the Advanced page as Prefs has them: at the start,
+     * after a preset or Reset to automatic wrote them all, and on coming
+     * back from the drivers' screen or a game whose menu changed them.
+     */
+    private fun showGraphics() {
+        showPreset()
+        val resolution: SeekBar = findViewById(R.id.resolution)
+        resolution.progress = ((prefs.resolutionScale * 100f) - 35f).roundToInt().coerceIn(0, 65)
+        findViewById<TextView>(R.id.resolution_label).text = getString(R.string.resolution, resolution.progress + 35)
+
+        fpsStops = prefs.fpsLimits
+        val fps: SeekBar = findViewById(R.id.fps_limit)
+        fps.max = fpsStops.size
+        fps.progress = if (prefs.fpsFollowsDevice) 0 else fpsStops.indexOf(prefs.fpsLimit) + 1
+        findViewById<TextView>(R.id.fps_limit_label).text = fpsText(fps.progress)
+
+        val shadows: SeekBar = findViewById(R.id.sun_shadows)
+        shadows.progress = prefs.sunShadows
+        findViewById<TextView>(R.id.sun_shadows_label).text =
+            getString(R.string.sun_shadows, resources.getStringArray(R.array.sun_shadows_choices)[shadows.progress])
+
+        val renderScale: SeekBar = findViewById(R.id.render_scale)
+        renderScale.progress = (prefs.renderScale - 1).coerceIn(0, 2)
+        findViewById<TextView>(R.id.render_scale_label).text = getString(R.string.render_scale, renderScale.progress + 1)
+
+        val scene: SeekBar = findViewById(R.id.scene)
+        scene.progress = prefs.scene
+        findViewById<TextView>(R.id.scene_label).text =
+            getString(R.string.scene, resources.getStringArray(R.array.scene_choices)[scene.progress])
+
+        val store = DriverStore(this)
+        val bundled = store.bundled(prefs)
+        val directory = prefs.driverDirectory
+        findViewById<android.view.View>(R.id.driver_bundled).visibility =
+            if (bundled != null) android.view.View.VISIBLE else android.view.View.GONE
+        findViewById<TextView>(R.id.driver_label).text = getString(
+            R.string.driver_choice,
+            when {
+                directory.isEmpty() -> getString(R.string.driver_system)
+                else -> store.list().firstOrNull { it.directory.absolutePath == directory }?.name ?: File(directory).name
+            },
+        )
+        showing = true
+        val drivers: RadioGroup = findViewById(R.id.driver)
+        when {
+            directory.isEmpty() -> drivers.check(R.id.driver_phone)
+            directory == bundled?.directory?.absolutePath -> drivers.check(R.id.driver_bundled)
+            // An imported driver is neither.
+            else -> drivers.clearCheck()
+        }
+        showing = false
     }
 
     /** The camouflage packs' own screen: which are installed, whose each is, adding one. */
@@ -535,8 +760,8 @@ class SettingsActivity : AppCompatActivity() {
                             val why =
                                 if (lower.endsWith(".xex") || lower.endsWith(".exe") ||
                                     lower.endsWith(".dll") || lower.endsWith(".so")
-                                ) "executables are never taken from a mod"
-                                else "needs the CoD Xe plugin, which this port does not run"
+                                ) getString(R.string.mods_skip_executable)
+                                else getString(R.string.mods_skip_plugin)
                             skipped.add("${file.name} ($why)")
                             return@forEach
                         }
@@ -716,24 +941,24 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** A 0.2 to 4.0 slider with a label that follows it. */
+    /** A slider of [steps] steps from nothing, with a label that follows it. */
     private fun slider(
         sliderId: Int,
         labelId: Int,
-        initial: Float,
-        label: (Float) -> String,
-        onChange: (Float) -> Unit,
+        steps: Int,
+        initial: Int,
+        label: (Int) -> String,
+        onChange: (Int) -> Unit,
     ) {
         val text: TextView = findViewById(labelId)
         val bar: SeekBar = findViewById(sliderId)
-        bar.max = 38                                     // 0.2 .. 4.0 in tenths
-        bar.progress = ((initial - 0.2f) * 10f).roundToInt().coerceIn(0, 38)
-        text.text = label(initial)
+        bar.max = steps
+        bar.progress = initial.coerceIn(0, steps)
+        text.text = label(bar.progress)
         bar.setOnSeekBarChangeListener(object : Simple() {
             override fun onProgressChanged(view: SeekBar, value: Int, fromUser: Boolean) {
-                val amount = 0.2f + value / 10f
-                text.text = label(amount)
-                if (fromUser) onChange(amount)
+                text.text = label(value)
+                if (fromUser) onChange(value)
             }
         })
     }
@@ -751,10 +976,11 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** Back from the install screen, which may have changed it. */
+    /** Back from the install screen, the drivers' screen or a game, which may have changed what is shown. */
     override fun onResume() {
         super.onResume()
         showPaths()
+        showGraphics()
     }
 
     /** The two methods nobody ever needs, out of the way. */
