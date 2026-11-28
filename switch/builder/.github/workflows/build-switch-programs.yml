@@ -102,7 +102,9 @@ jobs:
         run: |
           docker pull --quiet "${DEVKITPRO_IMAGE}"
           container="$(docker create "${DEVKITPRO_IMAGE}")"
-          sudo docker cp "${container}:/opt/devkitpro" /opt/
+          # Not docker cp: it refuses the image's links out of /opt/devkitpro
+          # (pacman's keyrings), which tar keeps as they are.
+          docker export "${container}" | sudo tar -x -C / opt/devkitpro
           docker rm "${container}" > /dev/null
           ls "${DEVKITPRO}"
 
