@@ -121,7 +121,7 @@ tools, Report a problem** ([Reporting a problem](#reporting-a-problem)).
 | Bots | in matches this console hosts: how many, how well they play, which team |
 | Online with the Android and PC ports | the same relay server; you see and are seen by their players (same version only) |
 | Audio | music, speech and effects, 5.1 mixed to stereo |
-| Controllers | handheld Joy-Cons and up to four controllers; buttons by position (Switch B = Xbox A) |
+| Controllers | handheld Joy-Cons and up to four controllers; buttons by their letters (A confirms, as the prompts say), or by position in the launcher's **Buttons** setting |
 | Campaign to multiplayer | the game closes with a notice, and opening it again carries on in multiplayer |
 
 ## Performance

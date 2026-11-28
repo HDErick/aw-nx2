@@ -1,15 +1,18 @@
 // horizon::input: the Joy-Con and Pro Controllers, as the title's XInput pads.
 //
-// The face buttons go by where they are, not by their letters: the Switch's B is
-// where the 360's A is, so the button the player reaches for to confirm is the
-// one the title wants. User 0 is the console in handheld and the first player's
-// controller together, and always connected: a title told its first pad is gone
-// stops on a "reconnect your controller" screen and waits there.
+// The face buttons go by their letters, so the button a prompt names is the one
+// with that letter: A confirms and B goes back, as in the system's menus and the
+// launcher. MW2_BUTTONS=positions has them go by where they are instead, the
+// Switch's B where the 360's A is. User 0 is the console in handheld and the
+// first player's controller together, and always connected: a title told its
+// first pad is gone stops on a "reconnect your controller" screen and waits there.
 #include "horizon.h"
 
 #include <switch.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
 
 namespace
@@ -22,8 +25,12 @@ namespace
     // sent again every frame.
     uint32_t g_rumbleSent[4] = { ~0u, ~0u, ~0u, ~0u };
 
+    bool g_byPosition = false;
+
     void Start()
     {
+        const char* layout = std::getenv("MW2_BUTTONS");
+        g_byPosition = layout && std::strcmp(layout, "positions") == 0;
         padConfigureInput(4, HidNpadStyleSet_NpadStandard);
         padInitialize(&g_pads[0], HidNpadIdType_No1, HidNpadIdType_Handheld);
         padInitialize(&g_pads[1], HidNpadIdType_No2);
@@ -40,11 +47,19 @@ namespace
             { HidNpadButton_Plus,   0x0010 }, { HidNpadButton_Minus,  0x0020 },
             { HidNpadButton_StickL, 0x0040 }, { HidNpadButton_StickR, 0x0080 },
             { HidNpadButton_L,      0x0100 }, { HidNpadButton_R,      0x0200 },
-            { HidNpadButton_B,      0x1000 }, { HidNpadButton_A,      0x2000 },
-            { HidNpadButton_Y,      0x4000 }, { HidNpadButton_X,      0x8000 },
+        };
+        static constexpr Map kByLetter[] = {
+            { HidNpadButton_A, 0x1000 }, { HidNpadButton_B, 0x2000 },
+            { HidNpadButton_X, 0x4000 }, { HidNpadButton_Y, 0x8000 },
+        };
+        static constexpr Map kByPosition[] = {
+            { HidNpadButton_B, 0x1000 }, { HidNpadButton_A, 0x2000 },
+            { HidNpadButton_Y, 0x4000 }, { HidNpadButton_X, 0x8000 },
         };
         uint16_t buttons = 0;
         for (const Map& m : kMap)
+            if (held & m.from) buttons |= m.to;
+        for (const Map& m : g_byPosition ? kByPosition : kByLetter)
             if (held & m.from) buttons |= m.to;
         return buttons;
     }

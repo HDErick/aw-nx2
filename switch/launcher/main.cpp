@@ -420,6 +420,10 @@ namespace
                   { { "", "65 (the console's)" }, { "75", "75" }, { "80", "80" }, { "90", "90" }, { "100", "100" },
                     { "110", "110" }, { "120", "120" } },
                   "" },
+                { "MW2_BUTTONS", "Buttons",
+                  "Switch letters: the button a prompt names is the one with that letter, A to confirm and B to go "
+                  "back. Xbox positions: the button where the Xbox's is, B to confirm.",
+                  { { "", "Switch letters" }, { "positions", "Xbox positions" } }, "" },
                 { "MW2_FPS_LIMIT", "Frame rate limit",
                   "30 is steadier where a level is too much for the console at 60.",
                   { { "60", "60 frames a second" }, { "30", "30 frames a second" } }, "60" },
