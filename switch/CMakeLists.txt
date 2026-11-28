@@ -30,7 +30,8 @@ set(AW_NX_PPC_LIBRARY "${ROOT}/out/switch-ppc-${AW_NX_TITLE}/libppc_${AW_NX_TITL
 set(AW_NX_MESA_SDK "/root/nx/mesa/mesa-unified-install/opt/devkitpro/portlibs/switch"
     CACHE PATH "Static NVK, from switch/build_mesa.sh")
 set(AW_NX_MESA_SOURCE "/root/nx/mesa" CACHE PATH "Mesa's checkout, for the Vulkan headers")
-set(AW_NX_VERSION "0.1.0" CACHE STRING "The NRO's version")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" AW_NX_VERSION_FILE LIMIT_COUNT 1)
+set(AW_NX_VERSION "${AW_NX_VERSION_FILE}" CACHE STRING "The NRO's version (switch/VERSION)")
 option(AW_NX_DIAGNOSTICS "Build the runtime's traces, dumps and reports (runtime/diagnostics.h)" ON)
 
 if(AW_NX_TITLE STREQUAL "aw")

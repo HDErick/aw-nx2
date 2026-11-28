@@ -7,7 +7,12 @@
 // carries on with it. The Android app's start screen and settings, on the
 // libnx console.
 #include "content.h"
+#include "disc.h"
+#include "report.h"
+#include "third_party/qrcodegen/qrcodegen.h"
 
+#include <dirent.h>
+#include <strings.h>
 #include <switch.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -31,8 +36,20 @@ namespace
     constexpr const char* kGameFolder = "sdmc:/aw-nx/game";
     constexpr const char* kDlcFolder = "sdmc:/aw-nx/dlc";
     constexpr const char* kDefaultRelay = "mw3.yassin.app:3074";
-    // The launcher's own line in .env; the runtime reads only MW2_ ones.
+    constexpr const char* kFolder = "sdmc:/aw-nx";
+    constexpr const char* kLogFile = "sdmc:/aw-nx/aw.log";
+    constexpr const char* kPreviousLogFile = "sdmc:/aw-nx/aw-previous.log";
+    constexpr const char* kUploadFolder = "sdmc:/aw-nx/upload";
+    constexpr const char* kIssuesUrl = "https://github.com/yassinsolim/aw-nx/issues";
+    constexpr const char* kDiscordUrl = "https://yassin.app/discord";
+    // The launcher's own lines in .env; the runtime reads only MW2_ ones, and
+    // these become them at a start.
     constexpr const char* kMultiplayerKey = "AWNX_MULTIPLAYER";
+    constexpr const char* kFovKey = "AWNX_FOV";
+    constexpr const char* kLogKey = "AWNX_LOG";
+    // Started from the album, homebrew has about 0.4 GB; the game needs a
+    // game's memory, 3.2 GB.
+    constexpr u64 kLeastMemory = 1536ull << 20;
     constexpr int kWidth = 80;
     constexpr u64 kContinueSeconds = 3;
 
@@ -53,6 +70,44 @@ namespace
     {
         struct stat st{};
         return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+    }
+
+    bool CopyFile(const std::string& from, const std::string& to)
+    {
+        FILE* in = std::fopen(from.c_str(), "rb");
+        if (!in) return false;
+        FILE* out = std::fopen(to.c_str(), "wb");
+        bool ok = out != nullptr;
+        static char buffer[1 << 16];
+        while (ok)
+        {
+            const size_t got = std::fread(buffer, 1, sizeof buffer, in);
+            if (got == 0) break;
+            ok = std::fwrite(buffer, 1, got, out) == got;
+        }
+        ok = !std::ferror(in) && ok;
+        std::fclose(in);
+        if (out) ok = std::fclose(out) == 0 && ok;
+        if (!ok) std::remove(to.c_str());
+        return ok;
+    }
+
+    // The disc images the player put in sdmc:/aw-nx.
+    std::vector<std::string> DiscImages()
+    {
+        std::vector<std::string> images;
+        if (DIR* dir = opendir(kFolder))
+        {
+            while (dirent* entry = readdir(dir))
+            {
+                const size_t length = std::strlen(entry->d_name);
+                if (length > 4 && strcasecmp(entry->d_name + length - 4, ".iso") == 0)
+                    images.push_back(std::string(kFolder) + "/" + entry->d_name);
+            }
+            closedir(dir);
+        }
+        std::sort(images.begin(), images.end());
+        return images;
     }
 
     // Exo Zombies is the updated multiplayer started in its zombies mode: the
@@ -238,10 +293,13 @@ namespace
     class Launcher
     {
     public:
+        explicit Launcher(PadState& pad) : pad(pad) {}
+
         void Load()
         {
             env.Load();
             found = content::Scan(kGameFolder, kDlcFolder);
+            console = report::Read();
             nickname = Nickname();
             MakeSettings();
             FILE* file = std::fopen(kNextFile, "r");
@@ -267,33 +325,42 @@ namespace
         bool Step(u64 down)
         {
             if (continuing) StepContinue(down);
-            else if (settingsOpen) StepSettings(down);
+            else if (screen == Screen::Settings) StepSettings(down);
+            else if (screen == Screen::Tools) StepTools(down);
+            else if (screen == Screen::Report) StepReport(down);
             else StepHome(down);
             if (dirty)
             {
                 dirty = false;
                 std::printf("\x1b[2J");
                 if (continuing) DrawContinue();
-                else if (settingsOpen) DrawSettings();
+                else if (screen == Screen::Settings) DrawSettings();
+                else if (screen == Screen::Tools) DrawTools();
+                else if (screen == Screen::Report) DrawReport();
                 else DrawHome();
             }
             return leaving;
         }
 
     private:
-        enum class Action { Campaign, Multiplayer, Zombies, Bots, Settings, Quit };
+        enum class Screen { Home, Settings, Tools, Report };
+        enum class Action { Campaign, Multiplayer, Zombies, Bots, Settings, Tools, Quit, Install, Upload, Report, Back };
         struct Entry
         {
             Action action;
             std::string label, value, detail;
         };
 
+        PadState& pad;
         Env env;
         content::Found found;
+        report::Console console;
         std::string nickname;
         std::vector<Setting> settings;
-        size_t home = 0, setting = 0;
-        bool settingsOpen = false;
+        std::vector<std::string> images;
+        size_t home = 0, setting = 0, tool = 0;
+        Screen screen = Screen::Home;
+        bool discordCode = false;
         bool continuing = false;
         Program pending = Program::Campaign;
         u64 deadline = 0, shownSeconds = ~0ull;
@@ -347,6 +414,12 @@ namespace
                   "Title update 17 plays the map packs and Exo Zombies, and needs the update and all six "
                   "Compatibility Packs in sdmc:/aw-nx/dlc. Players on the other version cannot join your games.",
                   { { "auto", "Automatic" }, { "update", "Title update 17" }, { "disc", "The disc's" } }, "auto" },
+                { kFovKey, "Field of view",
+                  "Multiplayer and Exo Zombies: a wider view shows more at the sides, and costs a few frames a "
+                  "second. The campaign keeps the console's.",
+                  { { "", "65 (the console's)" }, { "75", "75" }, { "80", "80" }, { "90", "90" }, { "100", "100" },
+                    { "110", "110" }, { "120", "120" } },
+                  "" },
                 { "MW2_FPS_LIMIT", "Frame rate limit",
                   "30 is steadier where a level is too much for the console at 60.",
                   { { "60", "60 frames a second" }, { "30", "30 frames a second" } }, "60" },
@@ -360,6 +433,10 @@ namespace
                   "tenth more frames; keep its RAM overclock off, which crashed the game. Stock stays at 1785 and "
                   "921 MHz and lasts longer on battery.",
                   { { "", "Overclocked where installed" }, { "stock", "Stock" } }, "" },
+                { kLogKey, "Log",
+                  "What the game does, in sdmc:/aw-nx/aw.log, with the run before kept as aw-previous.log: what a "
+                  "bug report needs (Help and tools, Report a problem).",
+                  { { "", "On" }, { "0", "Off" } }, "" },
             };
         }
 
@@ -447,9 +524,34 @@ namespace
                 Say(kBad, "This loader cannot start another program; start it from the Homebrew Menu.");
                 return false;
             }
+            if (!console.application || console.memory < kLeastMemory)
+            {
+                Say(kBad, "Too little memory: the Homebrew Menu was opened from the album. Quit, then hold R while "
+                          "starting any game and choose Advanced Warfare in the Homebrew Menu it opens.");
+                return false;
+            }
             for (const Setting& s : settings)
                 if (std::strncmp(s.key, "MW2_", 4) == 0 && !s.fallback.empty() && !env.Has(s.key))
                     env.Set(s.key, s.fallback);
+            env.Set("MW2_FOV", campaign ? "" : env.Get(kFovKey, ""));
+            if (env.Get(kLogKey, "") != "0")
+            {
+                // A title the other started carries on in its log.
+                if (!continuing)
+                {
+                    std::remove(kPreviousLogFile);
+                    std::rename(kLogFile, kPreviousLogFile);
+                }
+                env.Set("MW2_LOG_FILE", kLogFile);
+                env.Set("MW2_LOG_APPEND", continuing ? "1" : "");
+                env.Set("MW2_REPORT", "1");
+            }
+            else
+            {
+                env.Set("MW2_LOG_FILE", "");
+                env.Set("MW2_LOG_APPEND", "");
+                env.Set("MW2_REPORT", "");
+            }
             env.Save();
             if (launchData)
             {
@@ -500,9 +602,33 @@ namespace
                                 "Left and right: how many computer players join the matches this console hosts "
                                 "(System Link, Create Game, a private match). Difficulty and teams are in Settings." });
             entries.push_back({ Action::Settings, "SETTINGS", "",
-                                "Your name, the network and relay server, unlocks, bots, the frame rate, graphics "
-                                "and clocks." });
+                                "Your name, the network and relay server, unlocks, bots, the field of view, the "
+                                "frame rate, graphics, clocks and the log." });
+            entries.push_back({ Action::Tools, "HELP AND TOOLS", "",
+                                "Report a problem; copy the game's files out of disc images (.iso) on the SD card; "
+                                "the files the online builder needs." });
             entries.push_back({ Action::Quit, "QUIT", "", "Back to the Homebrew Menu." });
+            return entries;
+        }
+
+        std::vector<Entry> Tools() const
+        {
+            std::vector<Entry> entries;
+            entries.push_back({ Action::Report, "REPORT A PROBLEM", "",
+                                "Writes sdmc:/aw-nx/report.txt: the console's versions, what is on the SD card, "
+                                "your settings and the end of the game's log. Attach it to a GitHub issue or post "
+                                "it in Discord; the next screen has codes for both." });
+            entries.push_back({ Action::Install, "INSTALL FROM DISC IMAGES",
+                                images.empty() ? "NONE IN SDMC:/AW-NX" : std::to_string(images.size()) + " FOUND",
+                                "Copies the Game Disc's files to sdmc:/aw-nx/game and the Install Disc's to "
+                                "sdmc:/aw-nx/dlc, out of the .iso images of your discs put in sdmc:/aw-nx (an "
+                                "exFAT card holds files that large). Delete the images afterwards for the space." });
+            const bool ready = found.campaign && found.multiplayer;
+            entries.push_back({ Action::Upload, "FILES FOR THE ONLINE BUILDER", ready ? "" : "NEEDS THE GAME FILES",
+                                "Copies the disc's two executables and the title update's patch to "
+                                "sdmc:/aw-nx/upload, named as the online builder takes them: upload them to your "
+                                "private copy of aw-nx-builder (the README's Build without a PC)." });
+            entries.push_back({ Action::Back, "BACK", "", "" });
             return entries;
         }
 
@@ -526,9 +652,163 @@ namespace
             case Action::Bots:
                 if (Setting* bots = Find("MW2_BOTS")) Change(*bots, 1);
                 break;
-            case Action::Settings: settingsOpen = true; setting = 0; status.clear(); dirty = true; break;
+            case Action::Settings: screen = Screen::Settings; setting = 0; status.clear(); dirty = true; break;
+            case Action::Tools:
+                screen = Screen::Tools;
+                tool = 0;
+                images = DiscImages();
+                status.clear();
+                dirty = true;
+                break;
             case Action::Quit: leaving = true; break;
+            default: break;
             }
+        }
+
+        void StepTools(u64 down)
+        {
+            const std::vector<Entry> entries = Tools();
+            if (tool >= entries.size()) tool = entries.size() - 1;
+            if (down & HidNpadButton_AnyUp) { tool = (tool + entries.size() - 1) % entries.size(); dirty = true; }
+            if (down & HidNpadButton_AnyDown) { tool = (tool + 1) % entries.size(); dirty = true; }
+            if (down & (HidNpadButton_B | HidNpadButton_Plus)) { screen = Screen::Home; status.clear(); dirty = true; }
+            if (!(down & HidNpadButton_A)) return;
+            switch (entries[tool].action)
+            {
+            case Action::Report:
+            {
+                const std::string error = report::Write(console, found, env.lines);
+                if (!error.empty()) Say(kBad, error);
+                else
+                {
+                    screen = Screen::Report;
+                    discordCode = false;
+                    status.clear();
+                    dirty = true;
+                }
+                break;
+            }
+            case Action::Install: Install(); break;
+            case Action::Upload: PrepareUpload(); break;
+            case Action::Back: screen = Screen::Home; status.clear(); dirty = true; break;
+            default: break;
+            }
+        }
+
+        void StepReport(u64 down)
+        {
+            if (down & HidNpadButton_Y) { discordCode = !discordCode; dirty = true; }
+            if (down & (HidNpadButton_B | HidNpadButton_A | HidNpadButton_Plus)) { screen = Screen::Tools; dirty = true; }
+        }
+
+        // Every image in sdmc:/aw-nx copied out: a Game Disc's whole, an
+        // Install Disc's content folder. The screen shows how far it is, and
+        // B stops it; a copy started again keeps what is there.
+        void Install()
+        {
+            images = DiscImages();
+            if (images.empty())
+            {
+                Say(kWarn, "No .iso in sdmc:/aw-nx: put your Game Disc's and Install Disc's images there first.");
+                return;
+            }
+            std::string done;
+            for (const std::string& path : images)
+            {
+                const std::string name = path.substr(std::strlen(kFolder) + 1);
+                ShowProgress("Reading " + name, 0, 0, "");
+                const disc::Image image = disc::Read(path);
+                if (!image.error.empty())
+                {
+                    Say(kBad, name + " " + image.error + ".");
+                    return;
+                }
+                const bool game = image.IsGameDisc();
+                if (!game && !image.IsInstallDisc())
+                {
+                    done += (done.empty() ? "" : " ") + name + " is not Advanced Warfare's Game or Install Disc.";
+                    continue;
+                }
+                const std::string what = game ? "the Game Disc's files to sdmc:/aw-nx/game"
+                                              : "the Install Disc's content folder to sdmc:/aw-nx/dlc";
+                u64 drawn = 0;
+                bool stop = false;
+                const std::string error = disc::Extract(
+                    path, image, game ? kGameFolder : kDlcFolder, game ? "" : "content/",
+                    [&](uint64_t at, uint64_t total, const std::string& file) {
+                        const u64 now = armGetSystemTick();
+                        if (now - drawn < armNsToTicks(250000000ull) && at < total) return true;
+                        drawn = now;
+                        padUpdate(&pad);
+                        if ((padGetButtonsDown(&pad) & HidNpadButton_B) || !appletMainLoop()) stop = true;
+                        ShowProgress("Copying " + what, at, total, file);
+                        return !stop;
+                    });
+                if (!error.empty())
+                {
+                    found = content::Scan(kGameFolder, kDlcFolder);
+                    Say(error == "stopped" ? kWarn : kBad,
+                        error == "stopped" ? "Stopped. Install again to carry on where it stopped." : error);
+                    return;
+                }
+                done += (done.empty() ? "" : " ") + name + (game ? ": the game's files are in." : ": its content is in.");
+            }
+            found = content::Scan(kGameFolder, kDlcFolder);
+            Say(kGood, done + " The .iso files can be deleted now.");
+        }
+
+        void ShowProgress(const std::string& what, uint64_t at, uint64_t total, const std::string& file)
+        {
+            std::printf("\x1b[2J");
+            DrawHeader("INSTALL");
+            Wrapped(14, 5, kWidth - 10, kTitle, what);
+            constexpr int kBar = kWidth - 10;
+            const int filled = total ? int(uint64_t(kBar) * at / total) : 0;
+            Print(17, 5, kSelected, std::string(size_t(filled), ' '));
+            Print(17, 5 + filled, kDim, std::string(size_t(kBar - filled), '.'));
+            if (total)
+            {
+                char line[96];
+                std::snprintf(line, sizeof line, "%.2f of %.2f GB", double(at) / 1e9, double(total) / 1e9);
+                Print(19, 5, kNormal, line);
+            }
+            Print(21, 5, kDim, file.substr(0, size_t(kWidth - 10)));
+            DrawFooter("B Stop");
+            consoleUpdate(nullptr);
+        }
+
+        // The online builder's inputs, named as its workflow takes them.
+        void PrepareUpload()
+        {
+            if (!found.campaign || !found.multiplayer)
+            {
+                Say(kBad, "The game's files are not in sdmc:/aw-nx/game yet (Install from disc images).");
+                return;
+            }
+            mkdir(kUploadFolder, 0777);
+            const std::string upload = kUploadFolder;
+            if (!CopyFile(std::string(kGameFolder) + "/default.xex", upload + "/aw-default.xex") ||
+                !CopyFile(std::string(kGameFolder) + "/default_mp.xex", upload + "/aw-default_mp.xex"))
+            {
+                Say(kBad, "The executables could not be copied to sdmc:/aw-nx/upload.");
+                return;
+            }
+            std::string files = "aw-default.xex and aw-default_mp.xex";
+            std::remove((upload + "/aw-default_mp.xexp").c_str());
+            if (!found.titleUpdatePath.empty())
+            {
+                const std::string error =
+                    content::ExtractFile(found.titleUpdatePath, "default_mp.xexp", upload + "/aw-default_mp.xexp");
+                if (!error.empty())
+                {
+                    Say(kBad, error + ".");
+                    return;
+                }
+                files = "aw-default.xex, aw-default_mp.xex and aw-default_mp.xexp";
+            }
+            Say(kGood, "In sdmc:/aw-nx/upload: " + files + ". Upload them to your private aw-nx-builder; it builds " +
+                           (found.titleUpdatePath.empty() ? "the campaign and multiplayer (no title update found)."
+                                                          : "the campaign and both multiplayers."));
         }
 
         void StepSettings(u64 down)
@@ -539,7 +819,7 @@ namespace
             if (down & HidNpadButton_A) Change(s, 1);
             else if (!s.choices.empty() && (down & HidNpadButton_AnyRight)) Change(s, 1);
             else if (!s.choices.empty() && (down & HidNpadButton_AnyLeft)) Change(s, -1);
-            if (down & (HidNpadButton_B | HidNpadButton_Plus)) { settingsOpen = false; dirty = true; }
+            if (down & (HidNpadButton_B | HidNpadButton_Plus)) { screen = Screen::Home; dirty = true; }
         }
 
         void StepContinue(u64 down)
@@ -614,6 +894,8 @@ namespace
                  compat.empty() ? "all six" : compat);
             item("Title update", found.titleUpdate.empty() ? kWarn : kGood,
                  found.titleUpdate.empty() ? "none" : found.titleUpdate);
+            if (!console.application || console.memory < kLeastMemory)
+                item("Memory", kBad, "too little: quit, then hold R while starting any game");
             const std::string network = env.Get("MW2_NETWORK", "server");
             const std::string name = env.Get("MW2_NAME", nickname);
             item("Network", kNormal,
@@ -627,7 +909,7 @@ namespace
         {
             DrawHeader("SETTINGS");
             int row = 6;
-            for (size_t i = 0; i < settings.size(); i++, row += 2)
+            for (size_t i = 0; i < settings.size(); i++, row++)
             {
                 const Setting& s = settings[i];
                 std::string line = (i == setting ? "  > " : "    ") + std::string(s.label);
@@ -636,10 +918,97 @@ namespace
                 line.resize(kWidth - 6, ' ');
                 Print(row, 3, i == setting ? kSelected : kNormal, line);
             }
-            Wrapped(row + 1, 5, kWidth - 10, kNormal, settings[setting].help);
-            Wrapped(row + 5, 5, kWidth - 10, kDim, "Saved in sdmc:/aw-nx/.env; the game reads them when it starts.");
+            const int used = Wrapped(row + 1, 5, kWidth - 10, kNormal, settings[setting].help);
+            Wrapped(row + 2 + used, 5, kWidth - 10, kDim, "Saved in sdmc:/aw-nx/.env; the game reads them when it starts.");
             DrawFooter(settings[setting].choices.empty() ? "A Type    Up/Down Choose    B Back"
                                                          : "A/Right Next    Left Previous    Up/Down Choose    B Back");
+        }
+
+        void DrawTools()
+        {
+            DrawHeader("HELP AND TOOLS");
+            const std::vector<Entry> entries = Tools();
+            int row = 6;
+            for (size_t i = 0; i < entries.size(); i++, row += 2)
+            {
+                const Entry& e = entries[i];
+                std::string line = (i == tool ? "  > " : "    ") + e.label;
+                if (!e.value.empty())
+                {
+                    line.resize(40, ' ');
+                    line += e.value;
+                }
+                line.resize(kWidth - 6, ' ');
+                Print(row, 3, i == tool ? kSelected : kNormal, line);
+            }
+            Wrapped(row + 1, 5, kWidth - 10, kNormal, entries[tool].detail);
+            int at = 24;
+            Print(at, 3, kAccent, "THIS CONSOLE");
+            at += 2;
+            auto item = [&](const char* name, const char* style, const std::string& text) {
+                Print(at, 5, kDim, name);
+                at += Wrapped(at, 22, kWidth - 25, style, text);
+            };
+            item("Console", kNormal, (console.model.empty() ? std::string("?") : console.model) + ", firmware " +
+                                         (console.firmware.empty() ? std::string("?") : console.firmware));
+            item("Atmosphere", console.atmosphere.empty() ? kWarn : kNormal,
+                 console.atmosphere.empty() ? "not found" : console.atmosphere);
+            char memory[96];
+            std::snprintf(memory, sizeof memory, "%.1f GB, %s", double(console.memory) / (1024.0 * 1024.0 * 1024.0),
+                          console.application && console.memory >= kLeastMemory
+                              ? "started as a game: enough"
+                              : "too little: hold R while starting any game");
+            item("Memory", console.application && console.memory >= kLeastMemory ? kGood : kBad, memory);
+            item("Version", kNormal, "aw-nx " AW_NX_VERSION);
+            DrawFooter("A Choose    Up/Down Move    B Back");
+        }
+
+        // A QR code of `text` in the console's characters, a module a cell,
+        // with a quiet zone of two around it; the rows it took.
+        int DrawCode(int row, int column, const char* text)
+        {
+            static uint8_t code[qrcodegen_BUFFER_LEN_FOR_VERSION(3)], scratch[qrcodegen_BUFFER_LEN_FOR_VERSION(3)];
+            if (!qrcodegen_encodeText(text, scratch, code, qrcodegen_Ecc_LOW, 1, 3, qrcodegen_Mask_AUTO, true)) return 0;
+            const int size = qrcodegen_getSize(code);
+            constexpr int kQuiet = 2;
+            for (int y = -kQuiet; y < size + kQuiet; y++)
+            {
+                std::string line;
+                bool dark = false, first = true;
+                for (int x = -kQuiet; x < size + kQuiet; x++)
+                {
+                    const bool module = qrcodegen_getModule(code, x, y);
+                    if (first || module != dark) line += module ? "\x1b[40m" : "\x1b[47m";
+                    first = false;
+                    dark = module;
+                    line += ' ';
+                }
+                Print(row + y + kQuiet, column, "", line);
+            }
+            return size + 2 * kQuiet;
+        }
+
+        void DrawReport()
+        {
+            DrawHeader("REPORT A PROBLEM");
+            const char* url = discordCode ? kDiscordUrl : kIssuesUrl;
+            const int size = DrawCode(6, 3, url);
+            const int column = 3 + size + 3, width = kWidth - column - 3;
+            int row = 6;
+            row += Wrapped(row, column, width, kGood, "Written: sdmc:/aw-nx/report.txt") + 1;
+            row += Wrapped(row, column, width, kNormal,
+                           "It has the console's versions, what is on the SD card, your settings (not the relay "
+                           "password) and the end of the game's log.") + 1;
+            row += Wrapped(row, column, width, kNormal,
+                           discordCode ? "Scan the code for the Discord server, and post report.txt in its aw-nx "
+                                         "channel with what happened."
+                                       : "Scan the code for aw-nx's GitHub issues, open a new one, say what "
+                                         "happened, and attach report.txt.") + 1;
+            row += Wrapped(row, column, width, kDim,
+                           "Copy it off the SD card in a card reader, or over FTP. A crash leaves exit.txt, and its "
+                           "end is in the report.") + 1;
+            Wrapped(row, column, width, kAccent, url);
+            DrawFooter(discordCode ? "Y GitHub issues    B Back" : "Y Discord    B Back");
         }
 
         void DrawContinue()
@@ -663,7 +1032,7 @@ int main(int, char**)
     PadState pad;
     padInitializeAny(&pad);
 
-    Launcher launcher;
+    Launcher launcher(pad);
     launcher.Load();
     while (appletMainLoop())
     {

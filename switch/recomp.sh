@@ -2,9 +2,13 @@
 # Recompiles Advanced Warfare's executables to C++ for the Switch build, the way
 # setup/setup.sh does for Android (steps 3-4), without the Android SDK.
 #   ISO=<game disc image>   the 2014 game disc (default: the NAS share mounted at /mnt/media)
+#   XEX_DIR=<folder>        instead of ISO: a folder with the disc's default.xex and
+#                           default_mp.xex (or aw-default.xex and aw-default_mp.xex, the
+#                           launcher's "Prepare files for building online")
 #   TITLES="aw awmp awmp17" which executables (default: aw, the campaign)
 #   DLC=<folder>            for awmp17: the console's 41560914 content folder, with the title
 #                           update's package in 000B0000 (default: the NAS share's)
+#   XEXP=<file>             for awmp17, instead of DLC: the title update's default_mp.xexp
 #   JOBS=<n>                compiles for XenonRecomp's own build (default: nproc)
 # Writes aw/tu0/default(_mp).xex, aw/tu17/default_mp.xex, XenonRecomp/ (patched, built) and
 # ppc_aw/ (ppc_aw_mp/, ppc_aw_mp_tu17/), all git-ignored.
@@ -25,10 +29,21 @@ LOGS=$REPO/out/logs
 mkdir -p "$LOGS" aw/tu0
 step() { printf '\n==> %s\n' "$*"; }
 
-step "extract the executables from the game disc"
+step "the disc's executables"
 for x in default default_mp; do
-    [ -f aw/tu0/$x.xex ] || python3 tools/xdvdfs.py "$ISO" aw/tu0 $x.xex
-    python3 tools/check_aw_xex.py aw/tu0/$x.xex
+    if [ ! -f aw/tu0/$x.xex ]; then
+        if [ -n "${XEX_DIR:-}" ]; then
+            src=""
+            for name in $x.xex aw-$x.xex; do
+                if [ -f "$XEX_DIR/$name" ]; then src="$XEX_DIR/$name"; break; fi
+            done
+            [ -n "$src" ] || { echo "$XEX_DIR has no $x.xex (or aw-$x.xex)" >&2; exit 1; }
+            cp "$src" aw/tu0/$x.xex
+        else
+            python3 tools/xdvdfs.py "$ISO" aw/tu0 $x.xex
+        fi
+    fi
+    python3 tools/check_aw_xex.py aw/tu0/$x.xex || { rm -f aw/tu0/$x.xex; exit 1; }
 done
 
 if [ ! -x "$XENON_EXE" ] || [ ! -x "$ANALYSE_EXE" ]; then
@@ -59,7 +74,11 @@ if [[ " $TITLES " == *" awmp17 "* ]] && [ ! -f aw/tu17/default_mp.xex ]; then
             tools/xexpatch.cpp runtime/install/xex_patcher_moves.cpp \
             "$XENON/build/XenonUtils/libXenonUtils.a" "$XENON/build/thirdparty/disasm/libdisasm.a" -o "$patcher"
     fi
-    python3 tools/aw_dlc.py "$DLC" --patch aw/tu17/default_mp.xexp > "$LOGS/extract_update_patch.log" 2>&1
+    if [ -n "${XEXP:-}" ]; then
+        cp "$XEXP" aw/tu17/default_mp.xexp
+    else
+        python3 tools/aw_dlc.py "$DLC" --patch aw/tu17/default_mp.xexp > "$LOGS/extract_update_patch.log" 2>&1
+    fi
     "$patcher" aw/tu0/default_mp.xex aw/tu17/default_mp.xexp aw/tu17/default_mp.xex.part > "$LOGS/xexpatch.log" 2>&1
     mv -f aw/tu17/default_mp.xex.part aw/tu17/default_mp.xex
     python3 tools/check_aw_xex.py aw/tu17/default_mp.xex || { rm -f aw/tu17/default_mp.xex; exit 1; }

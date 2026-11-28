@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Host packages for the Switch build (Ubuntu 24.04 / WSL2, as root): the Mesa NVK
 # driver's host tools and cross build (switch/build_mesa.sh) and the recompiler
-# (switch/recomp.sh). devkitPro (devkitA64, libnx, switch-zlib/expat/zstd) is
-# installed separately and found through DEVKITPRO.
+# (switch/recomp.sh). devkitPro (switch-dev, switch-zlib, switch-libexpat and
+# switch-libzstd) is installed separately and found through DEVKITPRO;
+# switch/setup.sh does both and needs this only for --build-mesa.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 
 namespace
 {
@@ -33,16 +34,35 @@ namespace
         return 0xC000 + long(block + tables) * kBlock;
     }
 
+    struct Entry
+    {
+        std::string name;
+        bool folder = false;
+        uint32_t start = 0, blocks = 0, size = 0;
+        uint16_t parent = 0xFFFF;
+    };
+
     struct Package
     {
         uint32_t type = 0;
         std::string name;
-        std::vector<std::string> root;
+        std::vector<Entry> entries;
     };
 
     bool ReadAt(FILE* file, long at, void* into, size_t size)
     {
         return std::fseek(file, at, SEEK_SET) == 0 && std::fread(into, 1, size, file) == size;
+    }
+
+    // The block after this one in its file: its entry in the hash table, which
+    // is the block before its group's first.
+    bool Next(FILE* file, uint32_t& block)
+    {
+        uint8_t entry[0x18];
+        const long at = Offset(block - block % kPerTable) - kBlock + long(block % kPerTable) * 0x18;
+        if (!ReadAt(file, at, entry, sizeof entry)) return false;
+        block = Be24(entry + 0x15);
+        return true;
     }
 
     // The header and the file table of one of Advanced Warfare's packages;
@@ -74,19 +94,17 @@ namespace
                 ok = ReadAt(file, Offset(block), table, sizeof table);
                 for (size_t at = 0; ok && at + 0x40 <= sizeof table && table[at]; at += 0x40)
                 {
-                    const uint8_t flags = table[at + 0x28];
-                    const uint16_t parent = uint16_t(table[at + 0x32] << 8 | table[at + 0x33]);
-                    if (!(flags & 0x80) && parent == 0xFFFF)
-                        out.root.emplace_back(reinterpret_cast<const char*>(&table[at]), flags & 0x3F);
+                    const uint8_t* e = &table[at];
+                    Entry entry;
+                    entry.name.assign(reinterpret_cast<const char*>(e), e[0x28] & 0x3F);
+                    entry.folder = e[0x28] & 0x80;
+                    entry.blocks = Le24(e + 0x29);
+                    entry.start = Le24(e + 0x2F);
+                    entry.parent = uint16_t(e[0x32] << 8 | e[0x33]);
+                    entry.size = Be32(e + 0x34);
+                    out.entries.push_back(entry);
                 }
-                if (ok && i + 1 < blocks)
-                {
-                    // The next block of the table: its entry in the hash table.
-                    uint8_t entry[0x18];
-                    const long at = Offset(block - block % kPerTable) - kBlock + long(block % kPerTable) * 0x18;
-                    ok = ReadAt(file, at, entry, sizeof entry);
-                    block = Be24(entry + 0x15);
-                }
+                if (ok && i + 1 < blocks) ok = Next(file, block);
             }
         }
         std::fclose(file);
@@ -123,11 +141,14 @@ namespace
             if (package.type == kTitleUpdate)
             {
                 found.titleUpdate = entry->d_name;
+                found.titleUpdatePath = path;
                 continue;
             }
             if (package.type != kMarketplaceContent) continue;
-            for (const std::string& name : package.root)
+            for (const Entry& file : package.entries)
             {
+                if (file.folder || file.parent != 0xFFFF) continue;
+                const std::string& name = file.name;
                 if (const int n = Marker(name, "dlccompat"); n >= 1 && n <= 6) found.compatibility[n] = true;
                 else if (const int pack = Marker(name, "dlc"))
                 {
@@ -163,4 +184,40 @@ content::Found content::Scan(const char* gameFolder, const char* dlcFolder)
     std::sort(found.mapPacks.begin(), found.mapPacks.end(),
               [](const MapPack& a, const MapPack& b) { return a.number < b.number; });
     return found;
+}
+
+std::string content::ExtractFile(const std::string& packagePath, const char* name, const std::string& outPath)
+{
+    Package package;
+    if (!Read(packagePath, package)) return packagePath + " could not be read";
+    const Entry* wanted = nullptr;
+    for (const Entry& e : package.entries)
+        if (!e.folder && e.parent == 0xFFFF && strcasecmp(e.name.c_str(), name) == 0) wanted = &e;
+    if (!wanted) return packagePath + " has no " + name;
+    FILE* in = std::fopen(packagePath.c_str(), "rb");
+    if (!in) return packagePath + " could not be read";
+    FILE* out = std::fopen(outPath.c_str(), "wb");
+    if (!out)
+    {
+        std::fclose(in);
+        return outPath + " could not be written";
+    }
+    static uint8_t data[kBlock];
+    uint32_t block = wanted->start, left = wanted->size;
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < wanted->blocks && left; i++)
+    {
+        const size_t take = std::min<uint32_t>(left, kBlock);
+        ok = ReadAt(in, Offset(block), data, take) && std::fwrite(data, 1, take, out) == take;
+        left -= uint32_t(take);
+        if (ok && left) ok = Next(in, block);
+    }
+    std::fclose(in);
+    ok = std::fclose(out) == 0 && ok && left == 0;
+    if (!ok)
+    {
+        std::remove(outPath.c_str());
+        return std::string(name) + " could not be copied out of " + packagePath;
+    }
+    return "";
 }
