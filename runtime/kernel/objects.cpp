@@ -1,5 +1,6 @@
 #include "objects.h"
 #include "kernel.h"
+#include "../env.h"
 #include "../guest.h"
 #include "../log.h"
 #include "../crash.h"
@@ -12,12 +13,33 @@
 #include <thread>
 #include <unordered_map>
 
+#ifdef MW2_SWITCH
+// Not <switch.h>: its Event and Semaphore would collide with the kernel's.
+extern "C" {
+#include <switch/types.h>
+#include <switch/kernel/svc.h>
+}
+#endif
+
 namespace kernel
 {
     // One per waiting thread, registered with every object it waits on.
     struct WaitBlock
     {
+#ifdef MW2_SWITCH
+        // Set under the dispatcher lock by whatever wakes the thread, which
+        // sleeps on its address: a condition variable there would take back
+        // Horizon's mutex on waking, and the lock is not one.
+        std::atomic<int32_t> woken{ 0 };
+        void Notify()
+        {
+            woken.store(1, std::memory_order_release);
+            svcSignalToAddress(&woken, SignalType_Signal, 0, 1);
+        }
+#else
         std::condition_variable wake;
+        void Notify() { wake.notify_one(); }
+#endif
         // The event that was pulsed while this thread waited on it: the wait
         // is over though the event is not left set (Event::Pulse).
         const Dispatcher* pulsed = nullptr;
@@ -30,7 +52,7 @@ namespace
 {
     using Clock = std::chrono::steady_clock;
 
-    std::mutex g_dispatcher;
+    DispatcherMutex g_dispatcher;
 
     std::mutex g_handleLock;
     std::unordered_map<uint32_t, std::shared_ptr<Object>> g_handles;
@@ -188,11 +210,34 @@ uintptr_t kernel::CurrentThread()
     return uintptr_t(&token);
 }
 
-std::mutex& kernel::DispatcherLock() { return g_dispatcher; }
+DispatcherMutex& kernel::DispatcherLock() { return g_dispatcher; }
+
+#ifdef MW2_SWITCH
+void kernel::DispatcherMutex::LockSlow()
+{
+    // What it guards is a few loads and stores and at most a wake, so the
+    // holder is usually done before a thread would be asleep.
+    static const int spins = int(env::Number("MW2_DISPATCH_SPINS", 2000));
+    for (int i = 0; i < spins; i++)
+    {
+        __asm__ volatile("yield");
+        uint32_t free = 0;
+        if (word_.load(std::memory_order_relaxed) == 0 &&
+            word_.compare_exchange_weak(free, 1, std::memory_order_acquire))
+            return;
+    }
+    // Held as 2 from here: its unlock wakes one sleeper, which takes it only if
+    // nobody has in between.
+    while (word_.exchange(2, std::memory_order_acquire) != 0)
+        svcWaitForAddress(&word_, ArbitrationType_WaitIfEqual, 2, -1);
+}
+
+void kernel::DispatcherMutex::WakeOne() { svcSignalToAddress(&word_, SignalType_Signal, 0, 1); }
+#endif
 
 void kernel::Dispatcher::Wake()
 {
-    for (WaitBlock* waiter : waiters) waiter->wake.notify_one();
+    for (WaitBlock* waiter : waiters) waiter->Notify();
 }
 
 namespace
@@ -247,13 +292,15 @@ int kernel::Event::AcquireUnlocked(uintptr_t thread)
 // itself in `waiting` before it looks at the state a last time and sleeps, and
 // both that and the exchange here are sequentially consistent: either the
 // waiter sees the event set, or this sees the waiter and wakes it under the lock.
+// Setting an event already set wakes nobody: whoever waited when it was set
+// was woken by that set, and whoever came since saw it set.
 bool kernel::Event::Set(const char* thread, uint32_t lr)
 {
     NoteSignal(*this, setCounter, thread, lr);
     if (!guestHeader)
     {
         const bool was = signalled.exchange(true);
-        if (waiting.load() == 0) return was;
+        if (was || waiting.load() == 0) return was;
         std::lock_guard held(g_dispatcher);
         Wake();
         return was;
@@ -281,7 +328,7 @@ bool kernel::Event::Pulse(const char* thread, uint32_t lr)
     {
         if (waiter->pulsed) continue;
         waiter->pulsed = this;
-        waiter->wake.notify_one();
+        waiter->Notify();
         if (!manualReset) break;
     }
     return was;
@@ -418,8 +465,20 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
             // Look once more now that a set without the lock will see us.
             continue;
         }
+#ifdef MW2_SWITCH
+        // Every wake happens under the lock, so none is missed between the
+        // look above and the sleep: one after the unlock leaves `woken` 1.
+        block.woken.store(0, std::memory_order_relaxed);
+        held.unlock();
+        const int64_t ns = timed ? std::max<int64_t>(0, std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                            deadline - Clock::now()).count())
+                                 : -1;
+        svcWaitForAddress(&block.woken, ArbitrationType_WaitIfEqual, 0, ns);
+        held.lock();
+#else
         if (timed) block.wake.wait_until(held, deadline);
         else block.wake.wait(held);
+#endif
     }
     if (registered)
         for (uint32_t i = 0; i < count; i++)

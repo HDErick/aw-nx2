@@ -250,6 +250,22 @@ convention: null waits forever, negative is relative, positive is an absolute
 system time. Waiting on something that is not a dispatcher object (a file) is
 always satisfied.
 
+On the Switch that lock is not Horizon's mutex. Horizon hands a mutex that is
+let go to the first thread waiting for it, and every other thread waits until
+that one has a core, which with the title's threads keeping all four busy took
+0.8 ms a time: in the campaign opening's play 88% of the waits found the lock
+held, 2.5 to 2.9 s a second of threads' time between them. The lock there
+(`kernel::DispatcherMutex`) goes to whichever thread takes it first once it is
+free: one that finds it held looks again up to 2,000 times
+(`MW2_DISPATCH_SPINS`), then sleeps on the address of its word
+(`svcWaitForAddress`), and an unlock with a sleeper wakes one to look again. A
+waiting thread sleeps on a word of its own the same way, set by whatever wakes
+it under the lock. The waits that found it held fell to 5%, 0.04 s a second;
+the title's main thread ran 69% of its core rather than 49%, and the opening
+54.8 to 55.3 frames a second rather than 54.1 to 54.3. Setting an event that
+is already set takes no lock anywhere: whoever waited when it was set was
+woken then.
+
 Critical sections are the console's `RTL_CRITICAL_SECTION` in guest memory,
 taken with an atomic on the lock count; only a thread that finds one held
 sleeps, on its header as a synchronization event. A spinlock is a guest word

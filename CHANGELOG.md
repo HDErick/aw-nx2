@@ -37,6 +37,14 @@ port's changes, which this fork shares its runtime with, are in
   table. The campaign opening copies 4.9 MB of vertex data a frame instead of
   7.7, 53.2 to 54.9 fps in its play, the renderer's thread 1 ms lighter a
   frame (`MW2_FRAME_VERTICES=0` copies each draw's own).
+- **The kernel objects' lock without Horizon's mutex** on the Switch: a
+  thread that finds it held looks again a while and then sleeps on its word,
+  and an unlock lets whichever thread comes first have it, rather than
+  handing it to a waiter that has no core yet. In the campaign opening's play
+  the waits that found it held went from 88% to 5%, and 2.5 to 2.9 s a
+  second of the threads' time waiting for it to 0.04; 54.8 to 55.3 fps
+  rather than 54.1 to 54.3, Venus 54.5 ([runtime.md](docs/runtime.md#objects-and-waits)).
+  Setting an event already set no longer wakes its waiters again.
 
 ## 0.1.0 (test release)
 

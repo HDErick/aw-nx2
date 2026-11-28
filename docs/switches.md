@@ -168,6 +168,7 @@ walking to it.
 | `MW2_DUMP=<hex>[:words][,...]` | blocks of guest memory to print when the watchdog fires (16 words by default) |
 | `MW2_WATCH=<hex>[:bytes]` | a write watchpoint (Linux): the page is made read-only, and every guest write into the range is reported with its call stack and thread, up to `MW2_WATCH_REPORTS` (20); the command processor's writes there are reported too. It logs when it gives up on a busy page |
 | `MW2_WATCH=0\|1` | the Switch: whether the renderer trusts the pages of guest memory the title has not written since it last read them (vertex windows, textures), told by the recompiled code's own stores, since Horizon cannot make the views of guest memory read-only: every store clears a byte for its 4 KB page (`runtime/mmio_hook.h`; the vector stores, reservations and `dcbz` through `switch/mark_stores.sh`, which `switch/recomp.sh` runs, and without which the runtime does not link). Unset is 1; 0 copies and hashes every read, 14 to 19 ms of a match's renderer thread. `MW2_WATCH_AGE=<frames>` reads every page again once in so many frames all the same (512) |
+| `MW2_DISPATCH_SPINS=<n>` | the Switch: how many times a thread that finds the kernel objects' lock held looks again before it sleeps until the lock is let go (2,000; [runtime.md](runtime.md#objects-and-waits)) |
 
 ## The command stream
 

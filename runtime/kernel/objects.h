@@ -136,8 +136,41 @@ namespace kernel
     // The caller's identity for mutant ownership: stable for the thread's life.
     uintptr_t CurrentThread();
 
+#ifdef MW2_SWITCH
+    // Horizon's mutex hands itself to the first thread waiting for it, and
+    // holds every other thread off while that one waits for a core -- which,
+    // with the title's threads keeping every core busy, took 0.8 ms a time.
+    // This one goes to whichever thread asks first once it is free: it looks a
+    // few times, then sleeps on the address of its word until an unlock.
+    class DispatcherMutex
+    {
+    public:
+        void lock()
+        {
+            uint32_t free = 0;
+            if (!word_.compare_exchange_strong(free, 1, std::memory_order_acquire)) LockSlow();
+        }
+        bool try_lock()
+        {
+            uint32_t free = 0;
+            return word_.compare_exchange_strong(free, 1, std::memory_order_acquire);
+        }
+        void unlock()
+        {
+            if (word_.exchange(0, std::memory_order_release) == 2) WakeOne();
+        }
+
+    private:
+        void LockSlow();
+        void WakeOne();
+        std::atomic<uint32_t> word_{ 0 };   // 0 free, 1 held, 2 held and a thread may sleep on it
+    };
+#else
+    using DispatcherMutex = std::mutex;
+#endif
+
     // The dispatcher lock. Held while reading or changing a Dispatcher's state.
-    std::mutex& DispatcherLock();
+    DispatcherMutex& DispatcherLock();
 
     // X_STATUS_WAIT_0 + the index of the object that satisfied a wait for any
     // of them, X_STATUS_SUCCESS when a wait for all is satisfied, or
