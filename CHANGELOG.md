@@ -5,7 +5,19 @@ port's changes, which this fork shares its runtime with, are in
 [docs/CHANGELOG-android.md](docs/CHANGELOG-android.md) and in
 [aw-recomp](https://github.com/yassinsolim/aw-recomp/blob/main/CHANGELOG.md).
 
-## Unreleased
+## 0.2.0
+
+Faster, steadier and closer to the console: the campaign's heaviest scene
+tested and Sideshow with 6 bots at 54.6 fps on average (were 49.5 and about
+45), the buttons by their letters, rumble on in new profiles, and no more
+freezes when the console's network stalls.
+
+**To update**, build the programs again from your discs, the same way as the
+first time (`git pull` and `switch/setup.sh` on a PC, or your builder's
+workflow again), and copy the new files over the old ones on the SD card. On
+the first start after updating, the screen stays black for two to three
+minutes while the shaders are made again, once. **A** now confirms; the
+launcher's **Settings, Buttons: Xbox positions** brings back the old layout.
 
 - **The Android port's runtime up to aw-recomp 0.1.6** merged: the field of
   view kept through spawns, the pipeline cache's rules, the kernel's hash
@@ -58,6 +70,16 @@ port's changes, which this fork shares its runtime with, are in
   their own, which the game only meets through queues. A stall now costs the
   connection, not the game, and a match's main thread no longer looks at the
   socket itself (Venus with 6 bots on the relay, 54.8 fps over 231 s).
+- **Rumble on in a new profile**: the console's own default for a profile's
+  controller vibration, which a new profile takes its **Vibration** option
+  from, where "not set" had turned it off. A profile made before keeps what it
+  has: **Options, Vibration** turns it on.
+- **A build directory made before** takes the version from `switch/VERSION`
+  again; it had kept 0.1.0 after a `git pull`.
+
+Known: rarely, about once in three hours of play in testing, the game closes
+with a graphics error ("the Vulkan device was lost" in the log). Start it
+again; reports help.
 
 ## 0.1.0 (test release)
 

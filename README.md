@@ -68,6 +68,13 @@ right: how many), **Settings** and **Help and tools**. The first time
 each level loads it compiles its shaders, which takes longer; they are kept in
 `sdmc:/aw-nx/cache/`, and later loads are quick.
 
+**To update** to a new [release](https://github.com/yassinsolim/aw-nx/releases):
+its fixes are in the programs you built, so they are built again. With a PC,
+`git pull` in `aw-nx`, run the same `setup.sh` command, and copy `out/sd/` to
+the card again, over what is there. Without a PC, run your builder's workflow
+again (it builds the latest release) and copy its new `aw-nx-sd.zip` over what
+is on the card. The launcher's main screen shows its version.
+
 ## Official downloads
 
 - The only official launcher (`aw-nx.nro`) is on this project's
@@ -121,7 +128,8 @@ tools, Report a problem** ([Reporting a problem](#reporting-a-problem)).
 | Bots | in matches this console hosts: how many, how well they play, which team |
 | Online with the Android and PC ports | the same relay server; you see and are seen by their players (same version only) |
 | Audio | music, speech and effects, 5.1 mixed to stereo |
-| Controllers | handheld Joy-Cons and up to four controllers; buttons by their letters (A confirms, as the prompts say), or by position in the launcher's **Buttons** setting |
+| Controllers | handheld Joy-Cons and up to four controllers; buttons by their letters (A confirms, as the prompts say), or by position in the launcher's **Buttons** setting; rumble |
+| Aim assist | the game's own, as on the console: the controllers go through its gamepad aiming, with its slowdown and lock-on, kept to the console's strength at a wider field of view |
 | Campaign to multiplayer | the game closes with a notice, and opening it again carries on in multiplayer |
 
 ## Performance
@@ -137,9 +145,9 @@ the console's own fastest rates (1785 / 921.6).
 | --- | --- | --- | --- |
 | Menus, front end, lobby | 60 | 60 | **60** |
 | Multiplayer, Venus, 6 bots | 40 | 56 | **55 to 57** |
-| Exo Zombies, Outbreak, round 1 | | | **55 to 58** |
-| Multiplayer (update 17), Sideshow, 6 bots | | | **about 45** |
-| Campaign, Induction's opening (the heaviest scene tested) | 28 | | **49.5** |
+| Exo Zombies, Outbreak, round 1 | | | **54 to 58** |
+| Multiplayer (update 17), Sideshow, 6 bots | | | **54.6** (its heaviest views 46) |
+| Campaign, Induction's opening (the heaviest scene tested) | 28 | | **54.6** |
 
 A wider **Field of view** costs a few frames (90: 52 to 61 on Venus).
 **Frame rate limit: 30** gives an even 30 where a level is too much for 60.
@@ -147,9 +155,9 @@ The original 2017 console tops out at the stock rates.
 
 ## Known limits
 
-- **Not 60 everywhere yet.** Menus and most multiplayer maps are at or near 60;
-  the campaign's heaviest scenes are 45 to 50, and the largest maps (Sideshow)
-  about 45. This is being worked on.
+- **Not 60 everywhere yet.** Menus are at 60, and matches, Exo Zombies and
+  the campaign's heaviest scene tested 54 to 58 on average, with the busiest
+  views of the largest maps (Sideshow) in the mid-40s. This is being worked on.
 - **Start it by holding R on a game.** The album's Homebrew Menu has too little
   memory (the game needs about 3.2 GB).
 - **The first load of each level is slow** (shaders are compiled); later loads
@@ -164,6 +172,9 @@ The original 2017 console tops out at the stock rates.
   everything stays unlocked.
 - **Overclocking** is optional; if you use Horizon-OC, keep its RAM overclock
   off, which crashed the game ([Overclocking](#overclocking-optional)).
+- **Rarely the game closes with a graphics error** (about once in three hours
+  of play in testing; the log says "the Vulkan device was lost"). Start it
+  again; if it happens to you often, [report it](#reporting-a-problem).
 
 ## Map packs and Exo Zombies
 
@@ -195,6 +206,7 @@ and **A** types a name or address; **B** goes back):
 | Bots, Bot difficulty, Bot teams | computer players in matches this console hosts |
 | Multiplayer version | Automatic, title update 17 or the disc's |
 | Field of view | multiplayer and Exo Zombies, 65 (the console's) to 120 |
+| Buttons | Switch letters (A confirms, B goes back) or Xbox positions (the button where the Xbox's A is confirms) |
 | Frame rate limit | 60 or 30 |
 | Graphics | Adaptive (nearer 60) or Full quality (every pixel and shadow, 40 to 45 in a match) |
 | Clocks | overclocked where Horizon-OC is installed, or stock |
@@ -238,6 +250,8 @@ default), make it happen, then make the report.
 | "sdmc:/aw-nx/bin/aw.nro is missing" | The programs are not built or not copied: `setup.sh`, or the online builder's `aw-nx-sd.zip`. |
 | Multiplayer says DISC, and there is no Exo Zombies | Title update 17 needs the update, all six Compatibility Packs (in `sdmc:/aw-nx/dlc/`) and `awmp17.nro`: **Report a problem** lists what is there. |
 | A level takes long to load the first time | Its shaders are being compiled; the next time is quick. |
+| A and B do the opposite of what you are used to | **Settings, Buttons**: *Xbox positions* puts confirm where the Xbox's A is (the Switch's B). |
+| No rumble | The game's **Options, Vibration**: a profile made before 0.2.0 has it off. |
 | Slow, or hitching | **Graphics: Adaptive** and **Frame rate limit: 30** help; a [performance report](https://github.com/yassinsolim/aw-nx/issues/new?template=performance-report.yml) helps us. |
 | "Device lost" or 2520-0000 with Horizon-OC | Turn its RAM overclock off ([Overclocking](#overclocking-optional)). |
 | `setup.sh` stops at "Unsupported Advanced Warfare executable" | The disc image is another version, or damaged: it must be the 2014 USA/Europe Game Disc. |
