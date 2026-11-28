@@ -5,6 +5,48 @@ port's changes, which this fork shares its runtime with, are in
 [docs/CHANGELOG-android.md](docs/CHANGELOG-android.md) and in
 [aw-recomp](https://github.com/yassinsolim/aw-recomp/blob/main/CHANGELOG.md).
 
+## 0.3.0
+
+Smoother: sound without gaps, no freezes where something new comes into view
+on a new player's first visit, a frame rate counter, and a little faster
+everywhere.
+
+**To update**, build the programs again from your discs, as for 0.2.0 (`git
+pull` and `switch/setup.sh` on a PC, or your builder's workflow again), and copy
+the new files over the old ones on the SD card.
+
+- **Sound without gaps.** audout is handed each of the title's 5.333 ms frames
+  as a buffer of its own and kept a few frames ahead, more for a while after
+  the game has been busy, as the Android port's output is; the mixer, the
+  XMA decoder's threads and the title's own sound thread run above the rest
+  of the game (the title's thread priorities are honoured on the Switch, where
+  a thread keeps its core until it waits). The title's sound callback took 3.2
+  ms of every 5.333 and the output ran dry 1568 times in six minutes of the
+  campaign; now 0.6 ms and a handful of times, and recordings of the campaign
+  and a match have no audible gaps.
+- **No freezes on a first visit.** A shader the game had not compiled before
+  was compiled on the renderer's thread at its first draw: 119 ms each, 516 of
+  them in Seoul's first minutes on an empty cache, frames at 1 to 16 a second
+  wherever the player turned to something new. Now the shader workers compile
+  them, ahead of their other work, while the draws that need them wait a
+  moment (61 s of the renderer's time to 0.07 s in that run).
+- **Shaders compiled during a level's load.** The game's shaders are handed to
+  the workers as the level loads them (6152 in Seoul), as the other ports do;
+  they run under the game's threads, so they compile in the time it leaves.
+- **Frame rate counter**: the launcher's **Settings, Frame rate counter** shows
+  the frames of the last second, the longest of them and a graph of the last
+  hundred at the top left.
+- **Faster**: texture signing and vertex copies in NEON (the renderer's
+  largest costs in a level; signing 37% quicker), the guest's memory on 2 MB
+  pages, the log written to the SD card in the background, the job workers'
+  `Sleep(0)` spins bounded. The campaign's drop-pod sequence went from 47.3 to
+  49.2 fps (OC); multiplayer as in 0.2.0.
+- **Listed on PortZone**: the repository describes the port for
+  [PortZone](https://github.com/JohnUzoka/portzone-nx) (`portzone.json`).
+
+Known: as in 0.2.0, rarely (about once in three hours of play in testing) the
+game closes with a graphics error; start it again.
+
 ## 0.2.0
 
 Faster, steadier and closer to the console: the campaign's heaviest scene

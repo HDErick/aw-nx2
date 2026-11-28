@@ -160,8 +160,9 @@ The original 2017 console tops out at the stock rates.
   views of the largest maps (Sideshow) in the mid-40s. This is being worked on.
 - **Start it by holding R on a game.** The album's Homebrew Menu has too little
   memory (the game needs about 3.2 GB).
-- **The first load of each level is slow** (shaders are compiled); later loads
-  are quick.
+- **A new player's first visit to a place** draws some surfaces a moment late
+  while their shaders compile (they are compiled during the level's load
+  where there is time); later visits are quick.
 - **Docked play is untested.** It should work; tell us.
 - **A whole match between a Switch and an Android player is untested.** They
   see each other on the relay. Players only meet on the same multiplayer
@@ -208,6 +209,7 @@ and **A** types a name or address; **B** goes back):
 | Field of view | multiplayer and Exo Zombies, 65 (the console's) to 120 |
 | Buttons | Switch letters (A confirms, B goes back) or Xbox positions (the button where the Xbox's A is confirms) |
 | Frame rate limit | 60 or 30 |
+| Frame rate counter | off, or on: the frames shown in the last second, the longest of them and a graph of the last hundred, at the top left |
 | Graphics | Adaptive (nearer 60) or Full quality (every pixel and shadow, 40 to 45 in a match) |
 | Clocks | overclocked where Horizon-OC is installed, or stock |
 | Log | the game's log in `sdmc:/aw-nx/aw.log` (on): what a bug report needs |
@@ -252,7 +254,7 @@ default), make it happen, then make the report.
 | A level takes long to load the first time | Its shaders are being compiled; the next time is quick. |
 | A and B do the opposite of what you are used to | **Settings, Buttons**: *Xbox positions* puts confirm where the Xbox's A is (the Switch's B). |
 | No rumble | The game's **Options, Vibration**: a profile made before 0.2.0 has it off. |
-| Slow, or hitching | **Graphics: Adaptive** and **Frame rate limit: 30** help; a [performance report](https://github.com/yassinsolim/aw-nx/issues/new?template=performance-report.yml) helps us. |
+| Slow, or hitching | **Graphics: Adaptive** and **Frame rate limit: 30** help; a [performance report](https://github.com/yassinsolim/aw-nx/issues/new?template=performance-report.yml) with **Settings, Frame rate counter** on (a photo or clip of where it drops) helps us. |
 | "Device lost" or 2520-0000 with Horizon-OC | Turn its RAM overclock off ([Overclocking](#overclocking-optional)). |
 | `setup.sh` stops at "Unsupported Advanced Warfare executable" | The disc image is another version, or damaged: it must be the 2014 USA/Europe Game Disc. |
 
