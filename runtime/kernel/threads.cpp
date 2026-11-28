@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <memory>
+#include <utility>
 
 using namespace kernel;
 
@@ -53,6 +54,8 @@ namespace
         uint32_t pcr = 0;
         std::atomic<uint8_t> processor{ 0 };
         std::atomic<uint32_t> hostThread{ 0 };   // platform::ThreadId, once it runs
+        std::atomic<uintptr_t> hostHandle{ 0 };  // platform::ThreadHandle, once it runs
+        std::atomic<int32_t> priority{ 0 };      // KeSetBasePriorityThread's increment
         bool exited = false;      // under the dispatcher lock
         Event resumeGate;         // signalled when the thread may run
 
@@ -98,6 +101,9 @@ namespace
             hostThread = platform::ThreadId();
             platform::SetThreadAffinity(RoleOn(processor));
             platform::GuestThreadPriority();
+            // The title may have set its priority while it was suspended.
+            hostHandle = platform::ThreadHandle();
+            if (const int32_t asked = priority.load()) platform::GuestThreadPriority(asked, 0);
 
             // ExCreateThread's fourth argument is XAPI's thread-startup shim, and the
             // kernel enters that rather than the routine: it installs the per-thread state
@@ -251,9 +257,40 @@ PPC_FUNC(__imp__KeSetAffinityThread)
         LOGW("KeSetAffinityThread: %08X is not a guest thread", ctx.r3.u32);
     ctx.r3.u64 = affinity;
 }
-PPC_FUNC(__imp__KeSetBasePriorityThread)  { ctx.r3.u64 = 0; }
-// What KeSetBasePriorityThread answers as the priority before: no thread here has another.
-PPC_FUNC(__imp__KeQueryBasePriorityThread) { ctx.r3.u64 = 0; }
+// KeSetBasePriorityThread(thread, increment): the console's priorities, which
+// Horizon needs as the console did (platform::GuestThreadPriority). Answers
+// the increment the thread had before.
+PPC_FUNC(__imp__KeSetBasePriorityThread)
+{
+    constexpr uint32_t kCurrentThreadOffset = 256;   // KPCR.CurrentThread
+    const uint32_t object = ctx.r3.u32;
+    const int32_t increment = int32_t(ctx.r4.u32);
+    static thread_local int32_t t_ownPriority = 0;   // a thread that is no GuestThread: the main thread
+    int32_t before = 0;
+    uint32_t id = 0, routine = 0;
+    if (auto t = ObjectAtAs<GuestThread>(object))
+    {
+        before = t->priority.exchange(increment);
+        id = t->threadId;
+        routine = t->startAddress;
+        if (const uintptr_t handle = t->hostHandle.load()) platform::GuestThreadPriority(increment, handle);
+    }
+    else if (object == *GuestPtr<be32>(ctx.r13.u32 + kCurrentThreadOffset))
+    {
+        before = std::exchange(t_ownPriority, increment);
+        id = 1;
+        platform::GuestThreadPriority(increment, 0);
+    }
+    static std::atomic<uint32_t> s_said{ 0 };
+    if (s_said.fetch_add(1, std::memory_order_relaxed) < 64)
+        LOGI("thread %u (routine %08X) asks for priority %+d (was %+d)", id, routine, increment, before);
+    ctx.r3.u64 = uint32_t(before);
+}
+PPC_FUNC(__imp__KeQueryBasePriorityThread)
+{
+    auto t = ObjectAtAs<GuestThread>(ctx.r3.u32);
+    ctx.r3.u64 = t ? uint32_t(t->priority.load()) : 0;
+}
 // NtYieldExecution(): the processor to whoever is ready for it. Black Ops
 // III's SwitchToThread (sub_826C72E0) tells its caller whether another thread
 // ran by the answer not being STATUS_NO_YIELD_PERFORMED; the host does not

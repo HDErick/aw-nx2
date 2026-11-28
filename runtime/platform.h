@@ -26,6 +26,15 @@ namespace platform
     // so a title thread going round a loop until the GPU is done cannot keep
     // the GPU's own threads off the cores they share; elsewhere unchanged.
     void GuestThreadPriority();
+    // The priority the title asks for one of its threads, as the console's
+    // KeSetBasePriorityThread takes it: 0 normal, +16 time critical, -16
+    // idle. `handle` is ThreadHandle's of that thread, 0 the calling one.
+    // Horizon only: a thread there keeps its core until it waits, whoever
+    // else of its priority is ready, so the title's audio threads asking to
+    // run first matters as it does on the console; elsewhere unchanged.
+    void GuestThreadPriority(int increment, uintptr_t handle);
+    // The calling thread's handle for the above, or 0 where there is none.
+    uintptr_t ThreadHandle();
 
     enum class ThreadAffinityRole {
         PrimeCore,       // The ring consumer: the one stage every frame goes through, the only thread let on the fastest core

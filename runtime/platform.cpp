@@ -75,6 +75,8 @@ void platform::SetThreadName(const char* name)
 void platform::LowerThreadPriority() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
 void platform::IdleThreadPriority() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE); }
 void platform::GuestThreadPriority() {}
+void platform::GuestThreadPriority(int, uintptr_t) {}
+uintptr_t platform::ThreadHandle() { return 0; }
 
 // Only Android pins threads (below): a desktop scheduler places them better
 // than a guess at the machine's cores would.
@@ -230,6 +232,8 @@ void platform::IdleThreadPriority()
 }
 
 void platform::GuestThreadPriority() {}
+void platform::GuestThreadPriority(int, uintptr_t) {}
+uintptr_t platform::ThreadHandle() { return 0; }
 
 #if defined(__ANDROID__)
 #include "log.h"

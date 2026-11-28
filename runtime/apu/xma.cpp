@@ -14,6 +14,8 @@
 #include "../log.h"
 #ifdef MW2_ANDROID
 #include "../android/android.h"
+#elif defined(MW2_SWITCH)
+#include "../switch/horizon.h"
 #endif
 #include "../kernel/kernel.h"
 
@@ -961,6 +963,12 @@ void apu::xma::RegisterStore(uint32_t address, uint32_t value)
         // a processor with more to do than it has cores for it was run tens
         // of milliseconds late with everything else, and the mixer with it.
         thread_local const bool raised = (android::perf::RaiseAudioPriority(), true);
+        (void)raised;
+#elif defined(MW2_SWITCH)
+        // The same on Horizon, where a thread of the title's priority waits
+        // for a core until the thread on it waits: in the campaign the mixer
+        // ran at 86% of real time behind it.
+        thread_local const bool raised = (horizon::RaiseAudioPriority(), true);
         (void)raised;
 #endif
         ForEachContext((r - kRegKick0) * 32, value, [](Context& c) { c.Work(); });

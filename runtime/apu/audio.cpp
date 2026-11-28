@@ -38,6 +38,7 @@ namespace sink = horizon::audio;
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
 
 namespace
@@ -57,6 +58,9 @@ namespace
 #ifdef MW2_ANDROID
     constexpr uint32_t kHighWaterFrames = 48;   // drop above this (256 ms)
     constexpr int      kMostCaughtUp = 40;      // frames mixed late before the clock is taken afresh (213 ms)
+#elif defined(MW2_SWITCH)
+    constexpr uint32_t kHighWaterFrames = 28;   // drop above this (149 ms): audout takes 32 frames at most
+    constexpr int      kMostCaughtUp = 40;      // as Android's
 #else
     constexpr uint32_t kLowWaterFrames  = 3;    // pump early below this
     constexpr uint32_t kHighWaterFrames = 24;   // drop above this (128 ms)
@@ -82,8 +86,11 @@ namespace
     bool g_workerStarted = false;
 
     diag::Stat g_callbacks, g_frames, g_dropped, g_earlyPumps;   // the audio thread's
+    // How long the title's callback took, and how many frames were mixed
+    // more than a frame after they were due (the mixer's thread's).
+    std::atomic<uint64_t> g_callbackNs{ 0 }, g_callbackMostNs{ 0 }, g_mixedLate{ 0 };
     std::atomic<bool> g_outputOpen{ false };
-#ifdef MW2_ANDROID
+#if defined(MW2_ANDROID) || defined(MW2_SWITCH)
     // The frame being mixed was due more than a frame ago (WorkerMain).
     std::atomic<bool> g_catchingUp{ false };
 #endif
@@ -264,6 +271,11 @@ namespace
         // title's that is only slow when late.
         android::perf::RaiseAudioPriority();
         Clock::time_point due{};
+#elif defined(MW2_SWITCH)
+        // Horizon lets a thread keep its core until it waits, whoever else
+        // of its priority is ready: this one goes ahead of all of them.
+        horizon::RaiseAudioPriority();
+        Clock::time_point due{};
 #endif
 
 #ifndef MW2_ANDROID
@@ -283,13 +295,28 @@ namespace
                     continue;
                 }
                 const auto now = Clock::now();
-#ifdef MW2_ANDROID
+#if defined(MW2_ANDROID) || defined(MW2_SWITCH)
+#ifdef MW2_SWITCH
+                // audout plays what it holds and then nothing. Holding less
+                // than it needs when the mixer is on time -- at the start, or
+                // after a stall longer than the cushion -- the next frame is
+                // mixed now rather than at its time, so the sound runs that
+                // much ahead of the clock again rather than from hand to
+                // mouth. Once a millisecond at most, should audout take none.
+                const bool starving = g_outputOpen && sink::QueuedFrames() < sink::DeviceFrames() &&
+                                      now - lastPump >= std::chrono::milliseconds(1);
+                if (pick->next > now && !starving)
+#else
                 // Android's clock: no early pump.
                 if (pick->next > now)
+#endif
                 {
                     g_wake.wait_until(guard, pick->next);
                     continue;
                 }
+#ifdef MW2_SWITCH
+                if (pick->next > now) g_earlyPumps++;
+#endif
                 // A frame that comes late is still mixed, and the ones due
                 // since are mixed straight after it: the title's sound runs
                 // on the count of these frames, and one that was passed over
@@ -316,10 +343,10 @@ namespace
                 auto interval = kFrameInterval;
                 if (g_outputOpen)
                 {
-                    const uint32_t held = android::audio::QueuedFrames();
-                    const uint32_t cushion = android::audio::CushionFrames();
+                    const uint32_t held = sink::QueuedFrames();
+                    const uint32_t cushion = sink::CushionFrames();
                     if (held > cushion) interval += kFrameInterval / 200;
-                    else if (held + 2 <= cushion && cushion > android::audio::DeviceFrames())
+                    else if (held + 2 <= cushion && cushion > sink::DeviceFrames())
                         interval -= kFrameInterval / 50;
                     else if (held == 0) interval -= kFrameInterval / 200;
                 }
@@ -348,10 +375,17 @@ namespace
 #endif
             g_callbacks++;
             // The callback takes the context it registered: the title's own object.
+            const auto began = Clock::now();
             caller.Call(callback, context);
-#ifdef MW2_ANDROID
-            android::audio::MixedLate(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - due).count());
+            const auto ended = Clock::now();
+            const uint64_t tookNs = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(ended - began).count());
+            g_callbackNs.fetch_add(tookNs, std::memory_order_relaxed);
+            if (tookNs > g_callbackMostNs.load(std::memory_order_relaxed))
+                g_callbackMostNs.store(tookNs, std::memory_order_relaxed);
+#if defined(MW2_ANDROID) || defined(MW2_SWITCH)
+            const int64_t lateNs = std::chrono::duration_cast<std::chrono::nanoseconds>(ended - due).count();
+            if (lateNs > int64_t(std::chrono::nanoseconds(kFrameInterval).count())) g_mixedLate++;
+            sink::MixedLate(lateNs);
 #endif
         }
     }
@@ -432,20 +466,20 @@ void apu::audio::SubmitFrame(uint32_t handle, uint32_t samplesGuestAddress)
 #ifdef MW2_ANDROID
         android::audio::Latency(queuedMs, deviceMs);
         underruns = android::audio::Underruns();
+#elif defined(MW2_SWITCH)
+        underruns = horizon::audio::Underruns();
 #endif
         movies::Sound(queuedMs, deviceMs, underruns);
     }
 #if defined(MW2_ANDROID) || defined(MW2_SWITCH)
     if (!g_outputOpen) return;
     if (sink::QueuedFrames() > kHighWaterFrames) { g_dropped++; return; }
-#ifdef MW2_ANDROID
     // The device played silence where a late frame should have been, so the
     // frames mixed late are owed to nobody once the sink holds what it does
     // when the mixer is on time: played as well, they would stay in the sink
     // and every sound after them would be that much later for good.
     if (g_catchingUp.load(std::memory_order_relaxed) &&
-        android::audio::QueuedFrames() >= android::audio::CushionFrames()) { g_dropped++; return; }
-#endif
+        sink::QueuedFrames() >= sink::CushionFrames()) { g_dropped++; return; }
     {
         // Six planes of 256 big-endian floats to interleaved host floats,
         // the same conversion the SDL path makes; the sink folds them down.
@@ -501,4 +535,14 @@ void apu::audio::Report()
          (unsigned long long)g_callbacks.load(), (unsigned long long)g_frames.load(),
          (unsigned long long)g_dropped.load(), (unsigned long long)g_earlyPumps.load(),
          g_outputOpen ? "open" : "closed");
+    LOGI("audio: the title's callback took %.0f us on average, %.1f ms at most; %llu frames mixed more than"
+         " a frame late%s",
+         double(g_callbackNs.load()) / 1e3 / double(g_callbacks.load()), double(g_callbackMostNs.load()) / 1e6,
+         (unsigned long long)g_mixedLate.load(),
+#ifdef MW2_SWITCH
+         (std::string("; audout ran dry ") + std::to_string(horizon::audio::Underruns()) + " times").c_str()
+#else
+         ""
+#endif
+    );
 }

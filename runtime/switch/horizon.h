@@ -72,13 +72,27 @@ namespace horizon
         void Rumble(uint32_t user, uint16_t low, uint16_t high);
     }
 
+    // The calling thread runs above every other of the game's: the sound's
+    // threads, the mixer and the title's audio threads it waits for, which
+    // late are a gap in the sound (apu/audio.cpp, apu/xma.cpp).
+    void RaiseAudioPriority();
+
     namespace audio
     {
         // audout, 48 kHz stereo 16-bit.
         bool Open();
         // `frames` is samples per channel; the buffer is interleaved 5.1 float.
         void Write(const float* samples, uint32_t frames);
-        // What is queued and not yet played, in 256-sample frames.
+        // What audout holds and has not played yet, in 256-sample frames.
         uint32_t QueuedFrames();
+        // What it should hold when the mixer is on time, and that with what
+        // the mixer's lateness lately asks for on top (MixedLate): the mixer
+        // keeps it there (apu/audio.cpp), as it does Android's sink.
+        uint32_t DeviceFrames();
+        uint32_t CushionFrames();
+        // How late the mixer finished a frame, after it handed it over.
+        void MixedLate(int64_t nanoseconds);
+        // The times audout had nothing left to play.
+        uint64_t Underruns();
     }
 }

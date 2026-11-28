@@ -2,10 +2,11 @@
 // the kernel's; there are no shared libraries to load.
 #include "../platform.h"
 #include "../log.h"
-
+#include "horizon.h"
 #include <switch.h>
 #include <pthread.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -48,17 +49,38 @@ namespace
     // texture readers: off the ring consumer's core.
     u32 PerformanceCores() { return AllCores() & ~0b100u; }
 
-    // Priorities: 0 is the highest an application may have, 0x3F the lowest.
-    // The process's first thread runs at 0x2C.
+    // Priorities: 0 is the highest an application may have, 0x3F the lowest
+    // (hbloader's NPDM allows 0x1C to 0x3B). The process's first thread runs
+    // at 0x2C.
     constexpr s32 kNormalPriority = 0x2C;
-    // The title's threads: one under the runtime's. Horizon shares a core
+    // The title's threads: under the runtime's. Horizon shares a core
     // between threads of one priority only at 0x3B; at any other, the first
     // keeps it until it waits. A title thread polling for the GPU would
     // otherwise sit on the core a texture reader or the recorder was woken
     // for, and the GPU it polls for would wait on that thread for ever.
-    constexpr s32 kGuestPriority  = 0x2D;
-    constexpr s32 kLowerPriority  = 0x30;
+    // One step lower, the title's threads that ask to run above the others
+    // (KeSetBasePriorityThread) still stay under the runtime's.
+    // MW2_GUEST_PRIORITY=<n> puts them elsewhere: 0x3B, where Horizon
+    // shares a core among them every 10 ms, as other recompiled ports do.
+    s32 GuestBase()
+    {
+        static const s32 base = [] {
+            const char* asked = std::getenv("MW2_GUEST_PRIORITY");
+            const long value = asked ? std::strtol(asked, nullptr, 0) : 0;
+            return value >= 0x2D && value <= 0x3B ? s32(value) : s32(0x2E);
+        }();
+        return base;
+    }
+    constexpr s32 kAboveGuestPriority = 0x2D;
     constexpr s32 kIdlePriority   = 0x3B;
+    // Background work: under the title's threads, or with them at 0x3B.
+    s32 LowerPriority() { return std::min(std::max(GuestBase() + 2, s32(0x30)), kIdlePriority); }
+    // The sound's threads, above everything: they work a millisecond or two
+    // in every 5.333 ms, and one that waited for a core until the thread on
+    // it waited too was a gap in the sound. At the title threads' priority,
+    // XAudio2's thread waited behind the game's own and the mixer ran at 86%
+    // of real time in the campaign.
+    constexpr s32 kAudioPriority  = 0x2A;
 }
 
 // Every thread libnx's pthread makes, std::thread's too, goes through here.
@@ -86,9 +108,43 @@ bool platform::IsMainThread() { return CurrentThread() == g_mainThread.load(std:
 // The kernel keeps no name for a thread.
 void platform::SetThreadName(const char*) {}
 
-void platform::LowerThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, kLowerPriority); }
+void platform::LowerThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, LowerPriority()); }
 void platform::IdleThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, kIdlePriority); }
-void platform::GuestThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, kGuestPriority); }
+void platform::GuestThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, GuestBase()); }
+
+void horizon::RaiseAudioPriority()
+{
+    const Result rc = svcSetThreadPriority(CUR_THREAD_HANDLE, kAudioPriority);
+    LOGI("switch: an audio thread (%u) runs at priority 0x%X%s", platform::ThreadId(), unsigned(kAudioPriority),
+         R_SUCCEEDED(rc) ? "" : " -- refused");
+}
+
+uintptr_t platform::ThreadHandle() { return uintptr_t(threadGetCurHandle()); }
+
+// The console's increments, from IDLE's -16 to TIME_CRITICAL's +16 (the title
+// asks for 17 too): time critical with the sound's threads, above normal over
+// the title's other threads and under the runtime's, below normal and idle
+// under the title's. In the campaign the title raises its sound thread to time
+// critical, which, at the title's one priority, waited for a core while the
+// title's busier threads kept theirs: its XAudio2 callback took 3.2 ms of the
+// 5.333 ms a frame lasts, and audout ran dry 1568 times in six minutes; so,
+// 0.6 ms and once. MW2_GUEST_PRIORITIES=0 keeps every title thread at one
+// priority.
+void platform::GuestThreadPriority(int increment, uintptr_t handle)
+{
+    static const bool honoured = [] {
+        const char* asked = std::getenv("MW2_GUEST_PRIORITIES");
+        return !(asked && asked[0] == '0');
+    }();
+    if (!honoured) return;
+    const s32 base = GuestBase();
+    const s32 priority = increment >= 15  ? kAudioPriority
+                       : increment > 0    ? std::min(kAboveGuestPriority, base)
+                       : increment == 0   ? base
+                       : increment > -15  ? std::min(base + 1, kIdlePriority)
+                                          : LowerPriority();
+    svcSetThreadPriority(handle ? Handle(handle) : CUR_THREAD_HANDLE, priority);
+}
 
 // Three cores, or four where the process has the system's. The ring consumer,
 // the one stage every frame passes through, has core 2 to itself as far as the

@@ -13,6 +13,7 @@
 #include "../atomic_ref.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -235,7 +236,18 @@ namespace
 {
     void AcquireSpinLock(uint32_t lock, uint32_t owner)
     {
-        while (!CompareExchange(lock, 0, owner)) std::this_thread::yield();
+        for (uint32_t tries = 0; !CompareExchange(lock, 0, owner); tries++)
+        {
+#ifdef MW2_SWITCH
+            // Horizon's yield gives the core only to a thread of the same
+            // priority, and the sound's threads run above the title's: an
+            // owner of lower priority, stopped on this core while it held
+            // the lock, would never run to let it go. A sleep gives the core
+            // to anyone.
+            if (tries >= 64) { std::this_thread::sleep_for(std::chrono::microseconds(20)); continue; }
+#endif
+            std::this_thread::yield();
+        }
     }
 }
 
