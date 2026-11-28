@@ -47,11 +47,20 @@ namespace
     constexpr uint32_t kSource = 0, kUser = 8, kId = 16, kType = 24, kValue = 32, kData = 36;
     constexpr uint32_t kSourceDefault = 1, kSourceTitle = 2;
 
-    // A system setting a console always has a value for: the voice chat
-    // volume, 0..100. The title's voice library reads the value without
-    // looking at the source and scales every other player's voice by it, so
-    // a profile that has never stored one heard nobody (voice.cpp).
-    constexpr uint32_t kVoiceVolumeId = 0x1004000E, kVoiceVolumeDefault = 100;
+    // System settings a console always has a value for, answered with its
+    // defaults while the profile has never stored them:
+    //  - the voice chat volume, 0..100. The title's voice library reads the
+    //    value without looking at the source and scales every other player's
+    //    voice by it, so a profile that has never stored one heard nobody
+    //    (voice.cpp).
+    //  - controller vibration, XPROFILE_CONTROLLER_VIBRATION_ON (3). A new
+    //    profile takes its Vibration option from it, so "not set" turned
+    //    rumble off for everyone who had not found the option.
+    struct SystemDefault { uint32_t id, value; };
+    constexpr SystemDefault kSystemDefaults[] = {
+        { 0x1004000E, 100 },
+        { 0x10040003, 3 },
+    };
 
     // The type is the top nibble of the setting id: 6 is a byte blob, and
     // everything else fits in the eight bytes at +32.
@@ -266,11 +275,12 @@ PPC_FUNC(__imp__XamUserReadProfileSettings)
         auto it = settings.find(id);
         if (it == settings.end())
         {
-            if (id == kVoiceVolumeId)
+            for (const SystemDefault& fallback : kSystemDefaults)
             {
+                if (fallback.id != id) continue;
                 entry[kSource / 4] = kSourceDefault;
                 guest::Base()[address + kType] = uint8_t(TypeOf(id));
-                entry[kValue / 4] = kVoiceVolumeDefault;
+                entry[kValue / 4] = fallback.value;
             }
             continue;                            // otherwise source stays zero: not set
         }
