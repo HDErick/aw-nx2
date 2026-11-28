@@ -91,9 +91,9 @@ namespace
     constexpr size_t kQueued = 512;
     // The title asks for each of its ports' datagrams several times a frame,
     // from more than one thread, and every look at the socket is a call into
-    // the system: on the Switch a synchronous request to its socket service,
-    // about a millisecond of the main thread's frame in a match. A look that
-    // found the socket empty is good for this long.
+    // the system (on the Switch, udp.h's pump makes those calls and this
+    // looks at its queue). A look that found the socket empty is good for
+    // this long.
     constexpr auto kDrainEvery = std::chrono::microseconds(1000);
     // A copy says who it is every second; one silent this long has left. On a
     // public relay anyone can say any name, so the list has a size too.

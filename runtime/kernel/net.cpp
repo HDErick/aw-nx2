@@ -262,7 +262,8 @@ namespace
              size, text);
     }
 
-    // What the title sends to itself while a service carries its sockets.
+    // What the title sends to itself while a service carries its sockets, and
+    // on the Switch always (kSelfOnly).
     struct ToSelf
     {
         std::mutex lock;
@@ -270,6 +271,28 @@ namespace
     };
     ToSelf g_toSelf;
     constexpr size_t kSelfQueued = 512;
+    // On the Switch a title with no service never calls Horizon's socket
+    // service once its sockets are made: what it sends itself waits in
+    // g_toSelf, and the rest is lost, as UDP's may be. Its main thread polls
+    // its socket every frame, and a call into that service sleeps for as long
+    // as the service does: a campaign left at its title screen stopped for
+    // good 278 s in, inside recvfrom, with every other socket on the console
+    // stalled too.
+#ifdef MW2_SWITCH
+    constexpr bool kSelfOnly = true;
+#else
+    constexpr bool kSelfOnly = false;
+#endif
+    void QueueToSelf(uint16_t fromPort, uint16_t toPort, const char* bytes, uint32_t size)
+    {
+        online::Datagram datagram;
+        datagram.fromPort = fromPort;
+        datagram.toPort = toPort;
+        datagram.bytes.assign(bytes, bytes + size);
+        std::lock_guard g(g_toSelf.lock);
+        auto& queue = g_toSelf.waiting[toPort];
+        if (queue.size() < kSelfQueued) queue.push_back(std::move(datagram));
+    }
 
     bool PeerAt(uint32_t address, uint64_t& id)
     {
@@ -657,7 +680,7 @@ PPC_FUNC(__imp__NetDll_bind)
     addr.sin_addr.s_addr = htonl(kLoopback);
 #endif
     bool bound = true;
-    if (!online::Get() && ::bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0)
+    if (!online::Get() && !kSelfOnly && ::bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0)
     {
         t_lastError = LastHostError();
         // Another copy on this machine has the port, which no console ever
@@ -678,7 +701,7 @@ PPC_FUNC(__imp__NetDll_bind)
     }
     if (online::Trace())
         LOGI("net-trace: socket %u bound to port %u (%s)", ctx.r4.u32, unsigned(ntohs(UnshiftPort(addr.sin_port))),
-             online::Get() ? "the service's" : bound ? "the host's" : "unbound");
+             online::Get() ? "the service's" : kSelfOnly ? "this process's" : bound ? "the host's" : "unbound");
     ctx.r3.u64 = 0;
 }
 
@@ -757,34 +780,29 @@ PPC_FUNC(__imp__NetDll_sendto)
         ctx.r3.u64 = ctx.r6.u32;
         return;
     }
-    if (auto* service = online::Get())
+    if (auto* service = online::Get(); service || kSelfOnly)
     {
         const uint32_t to = ntohl(addr.sin_addr.s_addr);
         const uint16_t port = ntohs(UnshiftPort(addr.sin_port));
         // Like UDP, a datagram that could not go is lost, not an error.
         uint64_t peer;
-        if (to == kBroadcast)
+        if (service && to == kBroadcast)
         {
             service->Broadcast(socket.port, port, buffer, ctx.r6.u32);
             Trace("broadcast", 0, socket.port, port, buffer, ctx.r6.u32);
         }
-        else if (PeerAt(to, peer))
+        else if (service && PeerAt(to, peer))
         {
             service->Send(peer, socket.port, port, buffer, ctx.r6.u32);
             Trace("send", peer, socket.port, port, buffer, ctx.r6.u32);
         }
         else if (to == kLoopback)
         {
-            online::Datagram datagram;
-            datagram.fromPort = socket.port;
-            datagram.toPort = port;
-            datagram.bytes.assign(buffer, buffer + ctx.r6.u32);
-            std::lock_guard g(g_toSelf.lock);
-            auto& queue = g_toSelf.waiting[port];
-            if (queue.size() < kSelfQueued) queue.push_back(std::move(datagram));
+            QueueToSelf(socket.port, port, buffer, ctx.r6.u32);
+            if (!service) Trace("to self", 0, socket.port, port, buffer, ctx.r6.u32);
         }
         else
-            Trace("dropped, no such peer", 0, socket.port, port, buffer, ctx.r6.u32);
+            Trace(service ? "dropped, no such peer" : "dropped, no service", 0, socket.port, port, buffer, ctx.r6.u32);
         ctx.r3.u64 = ctx.r6.u32;
         return;
     }
@@ -817,9 +835,9 @@ PPC_FUNC(__imp__NetDll_recvfrom)
         return;
     }
 
-    if (auto* service = online::Get())
+    if (auto* service = online::Get(); service || kSelfOnly)
     {
-        const uint16_t port = FindSocket(ctx.r4.u32).port;
+        const uint16_t port = socket.port;
         online::Datagram datagram;
         bool self = false;
         {
@@ -832,7 +850,7 @@ PPC_FUNC(__imp__NetDll_recvfrom)
                 self = true;
             }
         }
-        if (!self && !(port && service->Receive(port, datagram)))
+        if (!self && !(service && port && service->Receive(port, datagram)))
         {
             t_lastError = 10035;   // WSAEWOULDBLOCK: the title's sockets never block
             ctx.r3.u64 = uint32_t(-1);

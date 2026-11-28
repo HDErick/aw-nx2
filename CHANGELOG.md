@@ -45,11 +45,20 @@ port's changes, which this fork shares its runtime with, are in
   second of the threads' time waiting for it to 0.04; 54.8 to 55.3 fps
   rather than 54.1 to 54.3, Venus 54.5 ([runtime.md](docs/runtime.md#objects-and-waits)).
   Setting an event already set no longer wakes its waiters again.
-
 - **The face buttons go by their letters**: the button a prompt names is the
   one with that letter, A to confirm and B to go back, as in the launcher and
   the system's menus. The launcher's **Buttons** setting (`MW2_BUTTONS=positions`)
   keeps the layout before it, the Switch's B where the Xbox's A is.
+- **No freeze when the console's network stalls**: a campaign left at its
+  title screen stopped for good 278 s in, its main thread waiting on Horizon's
+  socket service, which had stalled with every socket on the console. The
+  game's threads no longer call that service once their sockets are made: with
+  no online service what the game sends itself stays in the process, and the
+  relay's and the LAN's datagrams are sent and received by two threads of
+  their own, which the game only meets through queues. A stall now costs the
+  connection, not the game, and a match's main thread no longer looks at the
+  socket itself (Venus with 6 bots on the relay, 54.8 fps over 231 s).
+
 ## 0.1.0 (test release)
 
 The first release for testers.
