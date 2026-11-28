@@ -77,6 +77,10 @@ void vk::textures::BeginUploads(uint32_t) {}
 #include <thread>
 #include <unordered_map>
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 #include <vulkan/vulkan.h>
 #include "util.h"
 #include "image_memory.h"
@@ -1063,20 +1067,67 @@ namespace
     // off one dependency chain. A change to any single word is always seen, since
     // each step is a bijection of the lane's state; sampling instead missed the
     // model-lighting table's 4x4-texel patches.
+    //
+    // GCC at -O2 kept the four lanes and the words in memory on AArch64, a
+    // store and two loads around every multiply: about 1 GB/s, 0.35 ms a
+    // signing, 4.5% of the ring consumer's time in a level and a fifth of it
+    // at a level's first frames, when the image pool moves blocks and every
+    // texture on them is signed again (mv2). There, sixteen 32-bit lanes in
+    // four NEON registers take the multiples of 64 bytes, each step still a
+    // bijection of the lane -- an odd multiplier and a rotation -- and each
+    // lane folded into the hash by one, so a single word changed is still
+    // always seen; the 64-bit lanes take the rest, so a texture under 64
+    // bytes signs as it did. Signatures are only ever compared within a run.
     uint64_t SignatureOf(const uint8_t* base, size_t bytes)
     {
         constexpr uint64_t kPrime = 0x100000001B3ull;
-        uint64_t lane[4] = { 0xCBF29CE484222325ull, 0x84222325CBF29CE4ull,
-                             0x9E3779B97F4A7C15ull, 0x7F4A7C159E3779B9ull };
+        uint64_t hash = uint64_t(bytes) * 0x9E3779B97F4A7C15ull;
         size_t at = 0;
+#if defined(__aarch64__)
+        if (bytes >= 64)
+        {
+            static constexpr uint32_t kSeeds[16] = {
+                0x811C9DC5u, 0x01000193u, 0x9E3779B9u, 0x7F4A7C15u, 0x85EBCA6Bu, 0xC2B2AE35u,
+                0x27D4EB2Fu, 0x165667B1u, 0xCBF29CE4u, 0x84222325u, 0xDEADBEEFu, 0x6A09E667u,
+                0xBB67AE85u, 0x3C6EF372u, 0xA54FF53Au, 0x510E527Fu,
+            };
+            uint32x4_t lane0 = vld1q_u32(kSeeds), lane1 = vld1q_u32(kSeeds + 4),
+                       lane2 = vld1q_u32(kSeeds + 8), lane3 = vld1q_u32(kSeeds + 12);
+            const uint32x4_t prime = vdupq_n_u32(0x9E3779B1u);
+            const auto step = [prime](uint32x4_t lane, uint8x16_t words) {
+                const uint32x4_t mixed = vmulq_u32(veorq_u32(lane, vreinterpretq_u32_u8(words)), prime);
+                return vsliq_n_u32(vshrq_n_u32(mixed, 17), mixed, 15);
+            };
+            for (; at + 64 <= bytes; at += 64)
+            {
+                const uint8x16x4_t words = vld1q_u8_x4(base + at);
+                lane0 = step(lane0, words.val[0]);
+                lane1 = step(lane1, words.val[1]);
+                lane2 = step(lane2, words.val[2]);
+                lane3 = step(lane3, words.val[3]);
+            }
+            uint32_t lanes[16];
+            vst1q_u32(lanes, lane0);
+            vst1q_u32(lanes + 4, lane1);
+            vst1q_u32(lanes + 8, lane2);
+            vst1q_u32(lanes + 12, lane3);
+            for (const uint32_t lane : lanes) hash = (hash ^ lane) * kPrime;
+        }
+#endif
+        // Four locals rather than an array, which GCC left in memory.
+        uint64_t lane0 = 0xCBF29CE484222325ull, lane1 = 0x84222325CBF29CE4ull,
+                 lane2 = 0x9E3779B97F4A7C15ull, lane3 = 0x7F4A7C159E3779B9ull;
         for (; at + 32 <= bytes; at += 32)
         {
             uint64_t w[4];
             std::memcpy(w, base + at, sizeof w);
-            for (int i = 0; i < 4; i++) lane[i] = (lane[i] ^ w[i]) * kPrime;
+            lane0 = (lane0 ^ w[0]) * kPrime;
+            lane1 = (lane1 ^ w[1]) * kPrime;
+            lane2 = (lane2 ^ w[2]) * kPrime;
+            lane3 = (lane3 ^ w[3]) * kPrime;
         }
+        uint64_t lane[4] = { lane0, lane1, lane2, lane3 };
         for (; at < bytes; at++) lane[at & 3] = (lane[at & 3] ^ base[at]) * kPrime;
-        uint64_t hash = uint64_t(bytes) * 0x9E3779B97F4A7C15ull;
         for (int i = 0; i < 4; i++) hash = (hash ^ lane[i]) * kPrime ^ (lane[i] >> 29);
         return hash;
     }

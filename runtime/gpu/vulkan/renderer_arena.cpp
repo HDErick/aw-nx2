@@ -74,6 +74,32 @@ namespace vk::renderer::detail
     // was ten operations for every dword of every vertex, each time the
     // vertex was shaded (shader::VertexOrder). `endian` 0 copies the bytes
     // as they are.
+    //
+    // GCC leaves the three loops scalar for AArch64 at -O2 (`in` and `out`
+    // may alias, and the cheap cost model will not check): a load, a REV and
+    // a store a dword. On the Switch that was the ring consumer's largest
+    // single cost in a level, 8.5% of its time for 4 to 5 MB a frame of
+    // vertex data (mv2's profile). So sixty-four bytes a step there, by hand,
+    // as EncodeIndices16 does, and the loops take what is left. The guest's
+    // memory and the arena never overlap.
+#if defined(__aarch64__)
+    template <typename Swap>
+    inline uint32_t CopyVerticesNeon(uint8_t* to, const uint8_t* from, uint32_t count, Swap swap)
+    {
+        uint32_t i = 0;
+        for (; i + 16 <= count; i += 16)
+        {
+            uint8x16x4_t v = vld1q_u8_x4(from + size_t(i) * 4);
+            v.val[0] = swap(v.val[0]);
+            v.val[1] = swap(v.val[1]);
+            v.val[2] = swap(v.val[2]);
+            v.val[3] = swap(v.val[3]);
+            vst1q_u8_x4(to + size_t(i) * 4, v);
+        }
+        return i;
+    }
+#endif
+
 #if !defined(_WIN32) && (defined(__x86_64__) || defined(__i386__))
     __attribute__((target_clones("avx2", "default")))
 #endif
@@ -83,17 +109,29 @@ namespace vk::renderer::detail
         const Unaligned* in = reinterpret_cast<const Unaligned*>(from);
         Unaligned* out = reinterpret_cast<Unaligned*>(to);
         const uint32_t count = bytes / 4;
+        uint32_t i = 0;
         switch (endian & 3)
         {
         case 1:
-            for (uint32_t i = 0; i < count; i++)
+#if defined(__aarch64__)
+            i = CopyVerticesNeon(to, from, count, [](uint8x16_t v) { return vrev16q_u8(v); });
+#endif
+            for (; i < count; i++)
                 out[i] = ((in[i] & 0x00FF00FFu) << 8) | ((in[i] >> 8) & 0x00FF00FFu);
             break;
         case 2:
-            for (uint32_t i = 0; i < count; i++) out[i] = __builtin_bswap32(in[i]);
+#if defined(__aarch64__)
+            i = CopyVerticesNeon(to, from, count, [](uint8x16_t v) { return vrev32q_u8(v); });
+#endif
+            for (; i < count; i++) out[i] = __builtin_bswap32(in[i]);
             break;
         case 3:
-            for (uint32_t i = 0; i < count; i++) out[i] = (in[i] >> 16) | (in[i] << 16);
+#if defined(__aarch64__)
+            i = CopyVerticesNeon(to, from, count, [](uint8x16_t v) {
+                return vreinterpretq_u8_u16(vrev32q_u16(vreinterpretq_u16_u8(v)));
+            });
+#endif
+            for (; i < count; i++) out[i] = (in[i] >> 16) | (in[i] << 16);
             break;
         default:
             std::memcpy(to, from, bytes);
