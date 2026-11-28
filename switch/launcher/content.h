@@ -21,6 +21,7 @@ namespace content
         std::vector<MapPack> mapPacks;  // by number
         bool compatibility[7] = {};     // [n]: Compatibility Pack n (1 to 6)
         std::string titleUpdate;        // the update's file name; empty without one
+        std::string titleUpdatePath;    // and where it is
 
         int MissingCompatibilityPacks() const;
         // The updated multiplayer (awmp17) plays: the update and all six
@@ -31,4 +32,7 @@ namespace content
     // Reads the game folder and every package under the dlc folder: their
     // headers and file tables, a few kilobytes each.
     Found Scan(const char* gameFolder, const char* dlcFolder);
+    // A file at the root of a package (the title update's default_mp.xexp)
+    // written to `outPath`: "" once it is there, else what went wrong.
+    std::string ExtractFile(const std::string& packagePath, const char* name, const std::string& outPath);
 }
