@@ -427,6 +427,10 @@ namespace
                 { "MW2_FPS_LIMIT", "Frame rate limit",
                   "30 is steadier where a level is too much for the console at 60.",
                   { { "60", "60 frames a second" }, { "30", "30 frames a second" } }, "60" },
+                { "MW2_SHOW_FPS", "Frame rate counter",
+                  "The frames shown in the last second, the longest of them and a graph of the last hundred, at "
+                  "the top left of the screen: what a performance report needs.",
+                  { { "", "Off" }, { "1", "On" } }, "" },
                 { "MW2_ADAPTIVE", "Graphics",
                   "Adaptive draws the scene a little smaller and leaves shadows out while the console is behind, "
                   "and distant models simpler, nearer 60 frames a second. Full quality keeps every pixel, shadow "

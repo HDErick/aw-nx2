@@ -12,6 +12,7 @@
 #include "../../signin.h"
 #include "../../render_size.h"
 #include "backdrop.h"
+#include "hud.h"
 #include "sharpen.h"
 
 #if !defined(MW2_HAVE_VULKAN) || (!defined(MW2_USE_SDL) && !defined(MW2_ANDROID) && !defined(MW2_SWITCH))
@@ -1397,6 +1398,11 @@ namespace
             vkCmdClearColorImage(frame.commands, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &colour, 1, &range);
         }
         DrawOverlay(frame, image, shown, frameFrom, frameTo);
+        if (vk::hud::On())
+        {
+            vk::hud::Shown(shown.serial);
+            vk::hud::Record({ g.device, g.physical, frame.commands, g.frameIndex, image, g.swapchainFormat, g.extent });
+        }
 
         vk::util::Barrier(frame.commands, image, VK_IMAGE_ASPECT_COLOR_BIT,
                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
@@ -1510,6 +1516,7 @@ namespace
             vkDeviceWaitIdle(g.device);
             vk::backdrop::Destroy();
             vk::sharpen::Destroy();
+            vk::hud::Destroy(g.device);
             DestroyOverlay();
             for (auto& frame : g.frames)
             {
