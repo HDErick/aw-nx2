@@ -155,6 +155,50 @@ PPC_FUNC(__imp__RtlTimeFieldsToTime)
     ctx.r3.u64 = 1;
 }
 
+namespace
+{
+    // KeDelayExecutionThread with no interval: Sleep(0), a yield to threads
+    // of the caller's own priority -- the console's, and Horizon's
+    // svcSleepThread(-1), which is what std::this_thread::yield is there. The
+    // title spins on it: the main thread and the job workers for a model
+    // another thread is skinning (the campaign's sub_825B81B0, 12% of the
+    // main thread's samples in a level), the backend (sub_825EF7E8), the
+    // database thread handing over (sub_8241FF70). The console gives each of
+    // those threads a hardware thread of its own; the Switch has three cores
+    // for a dozen, and the thread waited for often shares the spinner's.
+    // Horizon gives that core to a thread of lower priority only once the
+    // spinner waits -- the pipeline workers under the title's threads, a
+    // title thread KeSetBasePriorityThread put below another -- and a yield
+    // is not a wait. So a thread asking for nothing but Sleep(0), each straight
+    // after the last (its yield found nobody), sleeps a moment every so often
+    // instead, which lets anyone in. A yield that did let another thread run
+    // returns too late to count, and changes nothing. MW2_SPIN_SLEEP_US=0:
+    // yield every time.
+    void DelayNone()
+    {
+#ifdef MW2_SWITCH
+        static const int64_t sleepUs = int64_t(std::min<uint64_t>(env::Number("MW2_SPIN_SLEEP_US", 20), 1000));
+        constexpr auto kApart = std::chrono::microseconds(20);    // closer: nobody else ran
+        constexpr uint32_t kYields = 32;                          // yields before a sleep
+        thread_local std::chrono::steady_clock::time_point t_last{};
+        thread_local uint32_t t_yields = 0;
+        if (sleepUs > 0)
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - t_last > kApart) t_yields = 0;
+            t_last = now;
+            if (++t_yields >= kYields)
+            {
+                t_yields = 0;
+                std::this_thread::sleep_for(std::chrono::microseconds(sleepUs));
+                return;
+            }
+        }
+#endif
+        std::this_thread::yield();
+    }
+}
+
 PPC_FUNC(__imp__KeDelayExecutionThread)
 {
     // (processorMode, alertable, intervalPtr) -- 100ns, negative = relative
@@ -182,7 +226,7 @@ PPC_FUNC(__imp__KeDelayExecutionThread)
         }
         else
         {
-            std::this_thread::yield();
+            DelayNone();
         }
     }
     ctx.r3.u64 = X_STATUS_SUCCESS;
