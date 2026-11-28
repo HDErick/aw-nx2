@@ -197,6 +197,24 @@ int mw2::Run(int argc, char** argv)
         else
 #ifdef _WIN32
             std::setvbuf(stderr, nullptr, _IONBF, 0);
+#elif defined(MW2_SWITCH)
+        {
+            // An SD card write takes milliseconds, sometimes hundreds while
+            // the game reads its zones, and it was made on whichever thread
+            // logged the line -- the main thread, the ring consumer. So 64 KB
+            // at a time, written by a thread of its own under the game's
+            // twice a second, and at a fault or the exit, which flush.
+            static char buffer[64 * 1024];
+            std::setvbuf(stderr, buffer, _IOFBF, sizeof buffer);
+            platform::StartThread([](void*) {
+                platform::LowerThreadPriority();
+                for (;;)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                    std::fflush(stderr);
+                }
+            }, nullptr, 64 * 1024, "log writer");
+        }
 #else
             std::setvbuf(stderr, nullptr, _IOLBF, 0);
 #endif
