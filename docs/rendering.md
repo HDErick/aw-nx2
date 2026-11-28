@@ -335,6 +335,34 @@ its core to 46%. `MW2_KEEP_VERTICES=0` copies every window. The arena is
 384 MB on a phone of 7 GB and more, a share of 128 MB where the reach is
 that.
 
+### Vertex copies held for the frame on the Switch
+
+What a slot does not keep, the title's dynamic geometry above all, its
+draws copy. A copy served the other fetch slots of its own draw and no draw
+after it: the title writes into its ring of dynamic geometry within a frame
+too, and without a stamp for that a copy made earlier in the frame cannot be
+told from one written over since. Holding the copies for the frame anyway
+saved 3 MB of the 12 MB Modern Warfare 2 copied a frame on Android, and drew
+meshes through other meshes' indices.
+
+On the Switch the watch is that stamp, and watching a page costs a byte of a
+table: the guest's stores mark their pages whatever is watched, where
+elsewhere every write to a watched page faults. So a draw that copies a
+window watches it first (`gpu::watch::Track`, without the pacing above) and
+holds the copy for the rest of the frame, one a buffer and byte order
+(`State::frameCopies`); a later draw reading inside it draws from it while
+`gpu::watch::Unwritten` says no page of its own window was written since. A
+store during the copy marks a page the stamp then does not cover. The held
+copies are dropped with the slot's share, at the frame's start and whenever
+a draw moves to the next slot.
+
+The campaign opening went from 7.7 MB of vertex data copied a frame to 4.9,
+53.2 to 54.9 fps in its play, the renderer's thread 14.9 to 13.9 ms a frame.
+Draws found a held copy written over since for 26 KB a frame. What is copied
+now is mostly windows drawn once a frame: held by where each window starts as
+well, beside by buffer, the copies served 10 KB more a frame.
+`MW2_FRAME_VERTICES=0` copies each draw's own, as before.
+
 ### A frame larger than its slot's share
 
 A slot's share cannot grow past what one storage buffer reaches, and a frame

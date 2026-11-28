@@ -547,7 +547,7 @@ void gpu::watch::Report()
          (unsigned long long)g_armedWrittenDuring, (unsigned long long)g_armFailures,
          (unsigned long long)g_refusedInFlight, (unsigned long long)g_refusedBackingOff,
          (unsigned long long)g_refusedOutside);
-    LOGI("gpu: %llu write faults, %llu ranges written by the runtime; %llu texture ranges"
+    LOGI("gpu: %llu write faults, %llu ranges written by the runtime; %llu texture and vertex ranges"
          " watched; %u pages watched at the end, %u written since their copy",
          (unsigned long long)g_faults.load(), (unsigned long long)g_bulkWrites.load(),
          (unsigned long long)g_tracked, watched, loose);

@@ -31,6 +31,13 @@ port's changes, which this fork shares its runtime with, are in
   stays black for two to three minutes while they are, once. The files of
   the kinds before it (`cache/pipeline.vkcache`, `cache/pipeline-host.vkcache`)
   are deleted then, which frees 60 to 250 MB of the card.
+- **Vertex copies held for the frame** on the Switch: a vertex window one
+  draw copies serves the frame's later draws for as long as the guest has not
+  written its pages, which the Switch's write watch tells for a byte of a
+  table. The campaign opening copies 4.9 MB of vertex data a frame instead of
+  7.7, 53.2 to 54.9 fps in its play, the renderer's thread 1 ms lighter a
+  frame (`MW2_FRAME_VERTICES=0` copies each draw's own).
+
 ## 0.1.0 (test release)
 
 The first release for testers.

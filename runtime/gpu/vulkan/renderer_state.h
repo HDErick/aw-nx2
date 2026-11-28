@@ -491,6 +491,14 @@ namespace vk::renderer::detail
         // its start in the slot's share, in bytes, UINT32_MAX for none yet this
         // frame, and how many of its bytes the copies of blocks have taken.
         uint32_t vertexWindow = UINT32_MAX, vertexWindowUsed = 0;
+        // The vertex windows draws copied this frame, by buffer and byte
+        // order (guest physical address << 2 | endian): where the copy is, the
+        // dwords of the buffer it holds, and the watch's stamp from just
+        // before it was made. A later draw reading inside one draws from it
+        // while the watch says no page of its window was written since
+        // (gpu::watch::Unwritten). Dropped at the reset.
+        struct FrameCopy { uint32_t base = 0, first = 0, dwords = 0; uint64_t stamp = 0; };
+        std::unordered_map<uint64_t, FrameCopy> frameCopies;
         Cached fetchBlock, booleans, loops;
         uint32_t fetchSubs[3]{};          // what fetchBlock was assembled for
         uint32_t fetchPairs[3]{};         // and which of its pairs it holds

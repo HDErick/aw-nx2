@@ -270,6 +270,7 @@ namespace vk::renderer::detail
         std::memset(g.constantTableWords, 0, sizeof g.constantTableWords);
         g.vertexWindow = UINT32_MAX;
         g.vertexWindowUsed = 0;
+        g.frameCopies.clear();
         g.fetchBlock.valid = g.booleans.valid = g.loops.valid = false;
         g.recording = true;
         return true;

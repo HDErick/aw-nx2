@@ -146,6 +146,21 @@ namespace vk::renderer::detail
         return on && !g.shadowBase && gpu::watch::Enabled();
     }
 
+    // Copies of vertex windows held for the rest of the frame (State::
+    // frameCopies). Only where watching a page costs a byte of a table: on
+    // Horizon the guest's stores mark their pages whatever is watched, where
+    // elsewhere every write to a watched page faults, and the dynamic
+    // geometry this is for is written every lap of its ring.
+    bool HoldingFrameCopies()
+    {
+#ifdef MW2_SWITCH
+        static const bool on = !env::Text("MW2_FRAME_VERTICES") || env::Flag("MW2_FRAME_VERTICES");
+        return on && !g.shadowBase && gpu::watch::Enabled();
+#else
+        return false;
+#endif
+    }
+
     // The block the window from `physical` to `end` is kept as; false when
     // there is none it may have.
     bool BlockFor(uint32_t physical, uint32_t end, uint32_t& from, uint32_t& to)
@@ -776,22 +791,41 @@ namespace vk::renderer::detail
                 }
             }
 
-            // One copy serves the other fetch slots of THIS draw that name
-            // the same buffer, and no draw after it. Nothing stamps a write
-            // to guest memory the way the register file stamps its own, so a
-            // copy made earlier in the frame cannot be told apart from one
-            // the title has overwritten since -- and it does overwrite, into
-            // a ring of dynamic geometry it reuses within the frame. Serving
-            // that stale copy draws one mesh through another's indices,
-            // which is a triangle stretched across the screen. Measured:
-            // holding the copies for a whole frame saved 3 MB of the 12 MB
-            // copied per frame here, and cost correctness for it.
+            // One copy serves the other fetch slots of this draw that name
+            // the same buffer. Elsewhere it serves no draw after it: nothing
+            // stamps a write to guest memory there the way the register file
+            // stamps its own, so a copy made earlier in the frame cannot be
+            // told apart from one the title has overwritten since -- and it
+            // does overwrite, into a ring of dynamic geometry it reuses within
+            // the frame. Serving that stale copy draws one mesh through
+            // another's indices, which is a triangle stretched across the
+            // screen. Holding the copies for a whole frame saved 3 MB of the
+            // 12 MB copied per frame there. On Horizon the watch is that
+            // stamp, and the frame's later draws read a copy whose pages no
+            // store has marked since it was made (HoldingFrameCopies).
             Made* found = nullptr;
             for (uint32_t i = 0; i < madeCount; i++)
                 if (made[i].address == physical && made[i].endian == endian) { found = &made[i]; break; }
             const bool covered = found && found->dwords && found->first <= first &&
                                  found->first + found->dwords >= last &&
                                  !(texels && (found->base & 15));
+            const bool holding = !covered && HoldingFrameCopies() && va == guest::kPhysicalBase + physical;
+            const uint64_t key = uint64_t(physical) << 2 | endian;
+            if (holding)
+            {
+                const auto held = g.frameCopies.find(key);
+                if (held != g.frameCopies.end() && held->second.first <= first &&
+                    held->second.first + held->second.dwords >= last &&
+                    !(texels && (held->second.base & 15)) &&
+                    gpu::watch::Unwritten(physical + first * 4, words * 4, held->second.stamp))
+                {
+                    if (!found) found = &made[madeCount++];
+                    *found = { physical, held->second.base, held->second.first, held->second.dwords, endian };
+                    g.arenaReused[kArenaVertices] += words * 4;
+                    entry[0] = found->base | type;
+                    return true;
+                }
+            }
             if (covered)
                 g.arenaReused[kArenaVertices] += words * 4;
             else
@@ -801,9 +835,15 @@ namespace vk::renderer::detail
                 // buffer, and every later miss would copy all of it.
                 const uint32_t at = Allocate(words * 4, kArenaVertices);
                 if (at == UINT32_MAX) return false;
+                // Watched before it is read: a store during the copy marks a
+                // page the stamp then does not cover.
+                const uint64_t stamp = holding ? gpu::watch::Track(physical + first * 4, words * 4,
+                                                                   CompletedSerial, g.frames)
+                                               : 0;
                 CopyVertices(ArenaAt(at), guest::Base() + va + first * 4, words * 4, endian);
                 if (!found) found = &made[madeCount++];
                 *found = { physical, at - first * 4, first, words, endian };
+                if (stamp) g.frameCopies[key] = { at - first * 4, first, words, stamp };
             }
             entry[0] = found->base | type;
             return true;
