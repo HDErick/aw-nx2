@@ -49,6 +49,16 @@ namespace
     // texture readers: off the ring consumer's core.
     u32 PerformanceCores() { return AllCores() & ~0b100u; }
 
+    // The sound's threads, raised above the ring consumer, kept off its core:
+    // there a millisecond of theirs every 5.333 stopped the one stage every
+    // frame passes through. The ideal core has to be in the mask at every
+    // step (SetThreadAffinity).
+    void KeepOffConsumerCore(Handle thread)
+    {
+        svcSetThreadCoreMask(thread, -1, AllCores());
+        svcSetThreadCoreMask(thread, 0, PerformanceCores());
+    }
+
     // Priorities: 0 is the highest an application may have, 0x3F the lowest
     // (hbloader's NPDM allows 0x1C to 0x3B). The process's first thread runs
     // at 0x2C.
@@ -115,8 +125,9 @@ void platform::GuestThreadPriority() { svcSetThreadPriority(CUR_THREAD_HANDLE, G
 void horizon::RaiseAudioPriority()
 {
     const Result rc = svcSetThreadPriority(CUR_THREAD_HANDLE, kAudioPriority);
-    LOGI("switch: an audio thread (%u) runs at priority 0x%X%s", platform::ThreadId(), unsigned(kAudioPriority),
-         R_SUCCEEDED(rc) ? "" : " -- refused");
+    KeepOffConsumerCore(CUR_THREAD_HANDLE);
+    LOGI("switch: an audio thread (%u) runs at priority 0x%X, off the ring consumer's core%s", platform::ThreadId(),
+         unsigned(kAudioPriority), R_SUCCEEDED(rc) ? "" : " -- refused");
 }
 
 uintptr_t platform::ThreadHandle() { return uintptr_t(threadGetCurHandle()); }
@@ -143,7 +154,9 @@ void platform::GuestThreadPriority(int increment, uintptr_t handle)
                        : increment == 0   ? base
                        : increment > -15  ? std::min(base + 1, kIdlePriority)
                                           : LowerPriority();
-    svcSetThreadPriority(handle ? Handle(handle) : CUR_THREAD_HANDLE, priority);
+    const Handle thread = handle ? Handle(handle) : CUR_THREAD_HANDLE;
+    svcSetThreadPriority(thread, priority);
+    if (priority == kAudioPriority) KeepOffConsumerCore(thread);
 }
 
 // Three cores, or four where the process has the system's. The ring consumer,
