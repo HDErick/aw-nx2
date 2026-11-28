@@ -210,7 +210,18 @@ void horizon::ApplyDefaults()
 {
     mkdir("sdmc:/aw-nx/cache", 0777);
     // Overwrite 0: a line in .env (settings::Load) is already set and wins.
-    setenv("MW2_PIPELINE_CACHE", "sdmc:/aw-nx/cache/pipeline.vkcache", 0);
+    // The vertex shaders differ with the vertices' byte order (below), and so
+    // do the driver's pipelines made from them: each order keeps a file of its
+    // own, so the other's are not loaded with it. The guest order's file of
+    // 0.1.0 and before goes once the host order is played, which is 120 MB
+    // and more of the card a few matches in.
+    const char* order = std::getenv("MW2_HOST_ORDER");
+    const char* shadow = std::getenv("MW2_NO_SHADOW");
+    const bool guestOrder = (order && std::strcmp(order, "0") == 0) || (shadow && std::strcmp(shadow, "0") == 0);
+    if (!std::getenv("MW2_PIPELINE_CACHE") && !guestOrder)
+        std::remove("sdmc:/aw-nx/cache/pipeline.vkcache");
+    setenv("MW2_PIPELINE_CACHE", guestOrder ? "sdmc:/aw-nx/cache/pipeline.vkcache"
+                                            : "sdmc:/aw-nx/cache/pipeline-host.vkcache", 0);
     setenv("MW2_SHADER_CACHE", "sdmc:/aw-nx/cache/shaders.bin", 0);
     // NVK compiles a pipeline in tens to hundreds of milliseconds on these
     // cores; at its first draw, a level's first frames stop for minutes.
@@ -226,11 +237,13 @@ void horizon::ApplyDefaults()
     // the heap, and a level ran out of the rest. Horizon has no page
     // protection to watch memory with; the recompiled stores mark the pages
     // they write instead (gpu/memory_watch.cpp, MW2_WATCH=0 stops it), which
-    // keeps vertex copies and unchanged textures without the shadow. Vertices
-    // stay in the guest's byte order, so the shaders and both caches are
-    // unchanged: MW2_HOST_ORDER=1 has the copy exchange them.
+    // keeps vertex copies and unchanged textures without the shadow. With no
+    // shadow the copy exchanges the vertices' bytes and the shaders load them
+    // as they lie: the campaign's opening went from 49.0 to 50.3 fps, the
+    // graphics chip 1.3 ms and the renderer's thread 3.3 ms lighter.
+    // MW2_HOST_ORDER=0 keeps them in the guest's order.
     setenv("MW2_NO_SHADOW", "1", 0);
-    setenv("MW2_HOST_ORDER", "0", 0);
+    setenv("MW2_HOST_ORDER", "1", 0);
     // As on Android: the scene is drawn at 92 to 58% of its width as the
     // frame needs (MW2_SCENE_DYNAMIC follows this unless set), and the
     // governor turns the shadow map off and on. A multiplayer match at full

@@ -16,7 +16,14 @@ port's changes, which this fork shares its runtime with, are in
 - A rewritten texture is still read at the end of a segment on the Switch
   (`MW2_TEXTURES_AT_BIND=1` reads it at the bind, as the other ports do): read
   at the bind it costs the campaign opening 0.7 fps.
-
+- **Vertices copied in host byte order** on the Switch, so the vertex shaders
+  no longer exchange each dword's bytes: the campaign opening 49.0 to 50.3
+  fps, the graphics chip 1.3 ms and the renderer's thread 3.3 ms lighter a
+  frame; a match on Venus 57.3 to 58.1 fps, the graphics chip 13.7 to 12.6 ms.
+  The shaders and the pipelines are made again once on the first start,
+  into `cache/pipeline-host.vkcache`; the old `cache/pipeline.vkcache` is
+  deleted then, which frees 120 MB and more of the card (`MW2_HOST_ORDER=0`
+  keeps the guest order and its file).
 ## 0.1.0 (test release)
 
 The first release for testers.
