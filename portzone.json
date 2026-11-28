@@ -1,0 +1,87 @@
+{
+  "$schema": "https://raw.githubusercontent.com/JohnUzoka/portzone-nx/main/store/schema/portzone.schema.json",
+  "format": 1,
+  "description": "The Xbox 360 version of Call of Duty: Advanced Warfare (2014), statically recompiled with XenonRecomp and drawn with Vulkan through Mesa's NVK: the campaign, multiplayer with bots and Exo Survival, online play through a relay shared with the Android and PC ports, and, with your title update and map packs, their maps and Exo Zombies. Needs your own Game Disc and Install Disc (USA/Europe) as .iso images; the game is built from them on a PC or online.",
+  "icon": "docs/images/icon.png",
+  "platform": { "original": "Xbox 360", "runs_on": ["switch"] },
+  "install": {
+    "binary": "sdmc:/switch/aw-nx/aw-nx.nro",
+    "steps": [{ "asset": "aw-nx.nro", "copy": "sdmc:/switch/aw-nx" }]
+  },
+  "launch": {
+    "full_memory": true,
+    "notes": [
+      "From the album, the launcher shows \"Too little memory\": the game needs about 3.2 GB.",
+      "The first load of each level compiles its shaders and is slow; they are kept in aw-nx/cache/, and later loads are quick.",
+      "A new release's fixes are in the programs you build: after updating, build them again from your discs (setup.sh, or your builder's workflow) and copy them over the old ones.",
+      "Help and tools, Report a problem writes aw-nx/report.txt, what a bug report needs."
+    ]
+  },
+  "game_data": {
+    "dir": "sdmc:/aw-nx",
+    "inputs": [
+      {
+        "id": "programs",
+        "label": "The game's programs, built from your own discs",
+        "options": [
+          {
+            "label": "Built by setup.sh on a PC (out/sd/) or by aw-nx-builder (aw-nx-sd.zip)",
+            "files": [
+              { "path": "bin/aw.nro", "note": "The campaign" },
+              { "path": "bin/awmp.nro", "note": "The disc's multiplayer, with Exo Survival" }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "update17",
+        "label": "Multiplayer with title update 17: the map packs' maps and Exo Zombies",
+        "required": false,
+        "options": [
+          {
+            "label": "Built with your title update and map packs",
+            "files": [
+              { "path": "bin/awmp17.nro", "note": "Also needs the update and all six Compatibility Packs in dlc/" }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "discs",
+        "label": "The files of your Game Disc and Install Disc (2014, USA/Europe)",
+        "options": [
+          {
+            "label": "Unpacked by setup.sh, or by the launcher's Install from disc images",
+            "files": [
+              { "path": "game/", "note": "The Game Disc's files; the launcher looks for default.xex here" },
+              { "path": "dlc/", "note": "The Install Disc's content/ folder, and your title update and map packs if you have them" }
+            ]
+          }
+        ]
+      }
+    ],
+    "prepare": {
+      "where": "pc",
+      "summary": "setup.sh (Ubuntu 24.04, or WSL on Windows) recompiles your discs' executables into the programs and unpacks both discs into out/sd/, in about an hour on 8 cores. Without a PC, aw-nx-builder builds the programs in a private GitHub repository of your own from files the launcher prepares, and the launcher unpacks your .iso files on the Switch (an exFAT card).",
+      "tool": { "name": "aw-nx Quick start", "url": "https://github.com/yassinsolim/aw-nx#quick-start" }
+    },
+    "generated": [
+      { "path": ".env", "note": "Settings, written by the launcher" },
+      { "path": "saves/", "note": "Saved games and the game's own options" },
+      { "path": "cache/", "note": "Shaders and pipelines, made by the game" },
+      { "path": "aw.log", "note": "The game's log (Settings, Log)" },
+      { "path": "exit.txt", "note": "How the game last ended" },
+      { "path": "crash.txt", "note": "A crash's backtrace" },
+      { "path": "report.txt", "note": "Help and tools, Report a problem" },
+      { "path": "upload/", "note": "Help and tools, Files for the online builder: the executables aw-nx-builder takes" }
+    ]
+  },
+  "steps": [
+    "Make .iso images of your own Advanced Warfare discs for the Xbox 360, the Game Disc and the Install Disc (2014, USA/Europe); setup.sh refuses a Game Disc of another version.",
+    "On a PC with Ubuntu 24.04 (on Windows, in WSL), clone https://github.com/yassinsolim/aw-nx.",
+    "Run bash switch/setup.sh --game-iso \"<Game Disc>.iso\" --install-iso \"<Install Disc>.iso\" in the clone, adding --dlc <folder> with your title update 17 and map packs (the files in Content/0000000000000000/41560914 on your Xbox 360's drive) if you have them: about an hour on 8 cores.",
+    "Copy what is in out/sd/ to the root of the SD card; it needs about 12 GB free.",
+    "Without a PC, follow https://github.com/yassinsolim/aw-nx-builder instead of steps 2 to 4.",
+    "Start aw-nx.nro with full memory: hold R while starting any game, then choose Call of Duty: Advanced Warfare."
+  ]
+}
