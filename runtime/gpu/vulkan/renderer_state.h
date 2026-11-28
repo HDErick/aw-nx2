@@ -752,6 +752,8 @@ namespace vk::renderer::detail
         // prepass: what a frame checker sees go missing), and the longest
         // any pipeline was waited for, in frames.
         uint64_t drawsAwaitingPipelines = 0, depthDrawsAwaitingPipelines = 0, longestPipelineWait = 0;
+        // MW2_ASYNC_SHADERS: draws skipped for a shader still compiling.
+        uint64_t drawsAwaitingShaders = 0;
         // The pipelines the consumer built itself, and how long it stood
         // still for them.
         uint64_t pipelinesAtDraw = 0, pipelineAtDrawMicroseconds = 0;
@@ -964,6 +966,26 @@ namespace vk::renderer::detail
         return on;
     }
 
+    // MW2_ASYNC_SHADERS: with async pipelines, a shader a draw needs that no
+    // worker compiled at its load is compiled by them too, ahead of their
+    // other work, and its draws skipped until it is there (ShaderFor). On the
+    // Switch by default, where the title hands no shader over at load and the
+    // consumer compiled each at its first draw: 119 ms apiece on a cold
+    // cache, 516 of them in Seoul's first minutes, frames at 1 to 16 a second
+    // whenever the player turned to something new. MW2_ASYNC_SHADERS=0 there
+    // compiles them at the draw again.
+    inline bool AsyncShaders()
+    {
+#ifdef MW2_SWITCH
+        static const bool on = AsyncPipelines() && env::Text("MW2_ASYNC_SHADERS") == nullptr
+                                   ? true
+                                   : AsyncPipelines() && env::Number("MW2_ASYNC_SHADERS") != 0;
+#else
+        static const bool on = AsyncPipelines() && env::Number("MW2_ASYNC_SHADERS") != 0;
+#endif
+        return on;
+    }
+
     // The name of the pixel shader of a draw that leaves no colour behind
     // (shader_build.h).
     inline uint64_t NoPixelHash()
@@ -1167,7 +1189,10 @@ namespace vk::renderer::detail
     DrawPlace WriteRectangleIndices(uint32_t rectangles);
 
     // ---- renderer_pipelines.cpp ----
-    const Shader* ShaderFor(shader::Type type, uint64_t hash, const uint32_t* code, size_t words);
+    // `compiling`, from a draw: under AsyncShaders a shader not built yet is
+    // handed to the workers and the answer is null with *compiling set.
+    const Shader* ShaderFor(shader::Type type, uint64_t hash, const uint32_t* code, size_t words,
+                            bool* compiling = nullptr);
     VkPrimitiveTopology TopologyFor(uint32_t primitive);
     // Every piece of a pipeline's state, filled in for one key. A whole
     // pipeline takes all of it; each library takes the part that is its own.
@@ -1197,6 +1222,12 @@ namespace vk::renderer::detail
     // A shader compiled since the title loaded it, moved into `out`; waits for
     // one still compiling. False if it was never handed over.
     bool TakePrepared(uint64_t hash, Shader& out);
+    // A shader a draw needs now (AsyncShaders): true with it in `out` once a
+    // worker has built it; else it is queued ahead of the workers' other
+    // work, or being built, and `queued` says so -- false only where there
+    // are no workers, and the caller builds it itself.
+    bool DemandShader(shader::Type type, uint64_t hash, const uint32_t* code, size_t words, Shader& out,
+                      bool& queued);
     // A pipeline linked from the two shaders' libraries and the state-only
     // ones, with an optimised link asked for in the background.
     VkPipeline LinkPipeline(const PipelineKey& key, const Shader& vertex, const Shader& pixel);

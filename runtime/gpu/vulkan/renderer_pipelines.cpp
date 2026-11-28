@@ -70,10 +70,12 @@ namespace vk::renderer::detail
     }
 
     // A shader the title has not drawn with before here: taken from the ones
-    // compiled when it was loaded (TakePrepared), or translated and compiled
-    // now -- a stall, which is why the load-time path exists.
-    const Shader* ShaderFor(shader::Type type, uint64_t hash, const uint32_t* code, size_t words)
+    // compiled when it was loaded (TakePrepared), or from the workers a draw
+    // handed it to (AsyncShaders, the draw skipped until then), or translated
+    // and compiled now -- a stall, which is why the other two exist.
+    const Shader* ShaderFor(shader::Type type, uint64_t hash, const uint32_t* code, size_t words, bool* compiling)
     {
+        if (compiling) *compiling = false;
         if (!code || !words) return nullptr;
         auto& last = g.lastShader[type == shader::Type::Pixel][hash % State::kRecentShaders];
         if (last.shader && last.hash == hash) return last.shader;
@@ -92,7 +94,19 @@ namespace vk::renderer::detail
         if (traced)
             LOGI("shader drawn: %s %016llX", type == shader::Type::Pixel ? "pixel" : "vertex", (unsigned long long)hash);
         Shader entry;
-        if (!TakePrepared(hash, entry))
+        bool built = false;
+        if (compiling && AsyncShaders())
+        {
+            bool queued = false;
+            built = DemandShader(type, hash, code, words, entry, queued);
+            if (!built && queued)
+            {
+                *compiling = true;
+                g.drawsAwaitingShaders++;
+                return nullptr;
+            }
+        }
+        if (!built && !TakePrepared(hash, entry))
         {
             stutters::Timed timed(stutters::kShaders);
             const auto translateStart = std::chrono::steady_clock::now();
@@ -584,6 +598,21 @@ namespace vk::renderer::detail
             // its surfaces 3.6 s in coming for 3.0 (docs/android.md).
             platform::SetThreadAffinity(demanded ? platform::ThreadAffinityRole::SpareCore
                                                  : platform::ThreadAffinityRole::WorkerCore);
+#ifdef MW2_SWITCH
+            // On the Switch, under the title's threads. Horizon gives a core
+            // to the highest priority ready for it and takes it back only
+            // when that thread waits, so two of these at the runtime's
+            // priority, compiling a cold cache's pipelines at tens of
+            // milliseconds each, left the title one core of three wherever
+            // something new came into view: frames at 10 to 20 a second
+            // whenever the player moved, a new player's whole first level.
+            // Below the title they compile in the time it leaves, the
+            // surfaces they are for drawn a little later. The locks they
+            // share with the consumer are Horizon's, which lend a waiter's
+            // priority to the thread holding one, so the consumer waits no
+            // longer than the hold, as it did on Android.
+            if (demanded) platform::LowerThreadPriority();
+#endif
             LOGI("warmup: %s worker thread started", demanded ? "demand" : "scheduler");
             // Whether the pipeline in hand came off the warm-up's queue.
             bool warming = false;

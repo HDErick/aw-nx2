@@ -140,6 +140,7 @@ namespace
             shader::Type type;
             uint64_t hash;
             std::vector<uint32_t> code;
+            bool demanded = false;   // a draw waits for it (DemandShader): first in the queue
         };
         std::mutex lock;
         std::condition_variable work, done;
@@ -152,6 +153,8 @@ namespace
         uint64_t handed = 0, compiled = 0, taken = 0, waited = 0, stolen = 0;
         uint64_t compileMicroseconds = 0, waitMicroseconds = 0;
         uint64_t compiledInPlay = 0;
+        // Draws' shaders: in the queue now, asked for, built and how long that took.
+        uint64_t demanded = 0, demandedAsked = 0, demandedBuilt = 0, demandedMicroseconds = 0;
         int64_t drainedAt = 0;
     } p;
 
@@ -162,12 +165,14 @@ namespace
         std::unique_lock lock(p.lock);
         while (true)
         {
+            // In play only the shaders draws wait for, which are first in the queue.
             p.work.wait_for(lock, kRecheck,
-                            [] { return (!p.jobs.empty() && !Playing()) || !p.running; });
+                            [] { return (!p.jobs.empty() && (p.demanded || !Playing())) || !p.running; });
             if (!p.running) return;
-            if (p.jobs.empty() || Playing()) continue;
+            if (p.jobs.empty() || (!p.demanded && Playing())) continue;
             Preparing::Job job = std::move(p.jobs.front());
             p.jobs.pop_front();
+            if (job.demanded) p.demanded--;
             p.busy.insert(job.hash);
             lock.unlock();
             const auto from = std::chrono::steady_clock::now();
@@ -177,6 +182,7 @@ namespace
             lock.lock();
             p.compileMicroseconds += took;
             p.compiled++;
+            if (job.demanded) { p.demandedBuilt++; p.demandedMicroseconds += took; }
             if (Playing()) p.compiledInPlay++;
             if (p.jobs.empty()) p.drainedAt = pacing::Microseconds();
             p.busy.erase(job.hash);
@@ -284,6 +290,45 @@ namespace vk::renderer::detail
         return true;
     }
 
+    bool DemandShader(shader::Type type, uint64_t hash, const uint32_t* code, size_t words, Shader& out,
+                      bool& queued)
+    {
+        std::lock_guard lock(p.lock);
+        queued = false;
+        if (!p.running || p.workers.empty()) return false;
+        auto found = p.ready.find(hash);
+        if (found != p.ready.end())
+        {
+            out = std::move(found->second);
+            p.ready.erase(found);
+            p.taken++;
+            return true;
+        }
+        queued = true;
+        if (p.busy.count(hash)) return false;
+        for (auto job = p.jobs.begin(); job != p.jobs.end(); ++job)
+        {
+            if (job->hash != hash) continue;
+            if (!job->demanded)
+            {
+                Preparing::Job moved = std::move(*job);
+                p.jobs.erase(job);
+                moved.demanded = true;
+                p.jobs.push_front(std::move(moved));
+                p.demanded++;
+                p.demandedAsked++;
+                p.work.notify_one();
+            }
+            return false;
+        }
+        p.known.insert(hash);
+        p.jobs.push_front({ type, hash, std::vector<uint32_t>(code, code + words), true });
+        p.demanded++;
+        p.demandedAsked++;
+        p.work.notify_one();
+        return false;
+    }
+
     VkPipeline LinkPipeline(const PipelineKey& key, const Shader& vertex, const Shader& pixel)
     {
         const VkPipeline input = InputLibrary(key.topology);
@@ -346,7 +391,16 @@ namespace vk::renderer::detail
             std::lock_guard lock(p.lock);
             p.running = true;
         }
-        const unsigned threads = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
+        const unsigned threads = [] {
+#ifdef MW2_SWITCH
+            // Under the title's threads (Lower), so as many as leave it a
+            // core: they compile in the time it leaves, and in play only the
+            // shaders its draws are waiting for (AsyncShaders).
+            if (const uint32_t cores = platform::CoreCount(platform::ThreadAffinityRole::SpareCore))
+                return std::clamp(cores - 1, 1u, 3u);
+#endif
+            return std::clamp(std::thread::hardware_concurrency() / 4, 1u, 4u);
+        }();
         for (unsigned i = 0; i < threads; i++) p.workers.emplace_back(Work);
         if (vk::pipeline::PipelineLibraries())
         {
@@ -410,6 +464,13 @@ namespace vk::renderer::detail
              (unsigned long long)g_fromCache[0].load());
         LOGI("renderer: %llu of the workers' shaders finished during play; their queue last"
              " ran dry at %.1f s", (unsigned long long)p.compiledInPlay, double(p.drainedAt) / 1e6);
+        if (p.demandedAsked)
+            LOGI("renderer: %llu shaders asked for by draws compiled on the workers, %llu built in %llu ms"
+                 " (%.1f ms each); %llu draws skipped while they were",
+                 (unsigned long long)p.demandedAsked, (unsigned long long)p.demandedBuilt,
+                 (unsigned long long)(p.demandedMicroseconds / 1000),
+                 p.demandedBuilt ? double(p.demandedMicroseconds) / 1000.0 / double(p.demandedBuilt) : 0.0,
+                 (unsigned long long)g.drawsAwaitingShaders);
         LOGI("renderer: %llu pipelines linked from libraries, %llu replaced by an optimised link",
              (unsigned long long)g.pipelinesLinked, (unsigned long long)g.pipelinesOptimised);
     }
