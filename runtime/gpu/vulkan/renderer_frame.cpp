@@ -140,9 +140,9 @@ namespace vk::renderer::detail
             if (vkBeginCommandBuffer(command, &begin) != VK_SUCCESS)
                 LOGW("renderer: a frame's command buffer would not begin");
             const VkDescriptorSet sets[2] = { textures, memory };
-            const uint32_t nowhere = 0;
+            const uint32_t nowhere[2] = { 0, 0 };
             vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout,
-                                    bindings::kTextureSet, 2, sets, dynamicOffsets, &nowhere);
+                                    bindings::kTextureSet, 2, sets, dynamicOffsets, nowhere);
         }
 
         void EndRecordedPass(VkCommandBuffer command)
@@ -268,6 +268,8 @@ namespace vk::renderer::detail
         for (State::ConstantBlock& block : g.constantBlocks) block.valid = false;
         g.constantTable.valid = false;
         std::memset(g.constantTableWords, 0, sizeof g.constantTableWords);
+        g.vertexWindow = UINT32_MAX;
+        g.vertexWindowUsed = 0;
         g.fetchBlock.valid = g.booleans.valid = g.loops.valid = false;
         g.recording = true;
         return true;
@@ -285,7 +287,7 @@ namespace vk::renderer::detail
         static_assert(bindings::kArenaSet == bindings::kTextureSet + 1);
         const VkDescriptorSet sets[2] = { static_cast<VkDescriptorSet>(vk::textures::Set()),
                                           g.slots[g.slot].memorySet };
-        const uint32_t dynamicOffsets = vk::pipeline::UniformPixelConstants() ? 1 : 0;
+        const uint32_t dynamicOffsets = DynamicOffsets();
         Record([=, textures = sets[0], memory = sets[1]](VkCommandBuffer command) {
             BeginRecordedBuffer(command, layout, textures, memory, dynamicOffsets);
         });
@@ -368,7 +370,7 @@ namespace vk::renderer::detail
             const VkPipelineLayout layout = static_cast<VkPipelineLayout>(vk::pipeline::Layout());
             const VkDescriptorSet textures = static_cast<VkDescriptorSet>(vk::textures::Set());
             const VkDescriptorSet memory = slot.memorySet;
-            const uint32_t dynamicOffsets = vk::pipeline::UniformPixelConstants() ? 1 : 0;
+            const uint32_t dynamicOffsets = DynamicOffsets();
             Record([=, queued = g.command, next = g.gateNext](VkCommandBuffer command) {
                 uint32_t decision;
                 {

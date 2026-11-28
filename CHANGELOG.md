@@ -19,11 +19,18 @@ port's changes, which this fork shares its runtime with, are in
 - **Vertices copied in host byte order** on the Switch, so the vertex shaders
   no longer exchange each dword's bytes: the campaign opening 49.0 to 50.3
   fps, the graphics chip 1.3 ms and the renderer's thread 3.3 ms lighter a
-  frame; a match on Venus 57.3 to 58.1 fps, the graphics chip 13.7 to 12.6 ms.
-  The shaders and the pipelines are made again once on the first start,
-  into `cache/pipeline-host.vkcache`; the old `cache/pipeline.vkcache` is
-  deleted then, which frees 120 MB and more of the card (`MW2_HOST_ORDER=0`
-  keeps the guest order and its file).
+  frame; a match on Venus 57.3 to 58.1 fps, the graphics chip 13.7 to 12.6 ms
+  (`MW2_HOST_ORDER=0` keeps the guest order).
+- **A vertex shader's float constants as a uniform block** on the Switch, a
+  window of the frame arena the GPU reads as a constant bank instead of
+  fetching each constant: the campaign opening 50.3 to 52.7 fps, the graphics
+  chip 19.5 to 17.0 ms and the renderer's thread 17.4 to 14.9 ms a frame
+  (`MW2_VERTEX_UNIFORMS=0` fetches them as before).
+- With both, the shaders and the pipelines are made again once on the first
+  start after updating, into `cache/pipeline-uniform.vkcache`: a screen that
+  stays black for two to three minutes while they are, once. The files of
+  the kinds before it (`cache/pipeline.vkcache`, `cache/pipeline-host.vkcache`)
+  are deleted then, which frees 60 to 250 MB of the card.
 ## 0.1.0 (test release)
 
 The first release for testers.

@@ -210,18 +210,29 @@ void horizon::ApplyDefaults()
 {
     mkdir("sdmc:/aw-nx/cache", 0777);
     // Overwrite 0: a line in .env (settings::Load) is already set and wins.
-    // The vertex shaders differ with the vertices' byte order (below), and so
-    // do the driver's pipelines made from them: each order keeps a file of its
-    // own, so the other's are not loaded with it. The guest order's file of
-    // 0.1.0 and before goes once the host order is played, which is 120 MB
-    // and more of the card a few matches in.
-    const char* order = std::getenv("MW2_HOST_ORDER");
-    const char* shadow = std::getenv("MW2_NO_SHADOW");
-    const bool guestOrder = (order && std::strcmp(order, "0") == 0) || (shadow && std::strcmp(shadow, "0") == 0);
-    if (!std::getenv("MW2_PIPELINE_CACHE") && !guestOrder)
-        std::remove("sdmc:/aw-nx/cache/pipeline.vkcache");
+    // The vertex shaders differ with the vertices' byte order and with where
+    // they load their float constants from (below), and so do the driver's
+    // pipelines made from them: each kind keeps a file of its own, so the
+    // others' are not loaded with it. Playing the default kind removes the
+    // files of the kinds before it -- the guest order's of 0.1.0 and the host
+    // order's with its constants in the arena -- which are 60 to 250 MB of
+    // the card a few matches in.
+    const auto said = [](const char* name, const char* value) {
+        const char* text = std::getenv(name);
+        return text && std::strcmp(text, value) == 0;
+    };
+    const bool guestOrder = said("MW2_HOST_ORDER", "0") || said("MW2_NO_SHADOW", "0");
+    const bool arenaConstants = said("MW2_VERTEX_UNIFORMS", "0");
+    if (!std::getenv("MW2_PIPELINE_CACHE") && !guestOrder && !arenaConstants)
+    {
+        for (const char* old : { "sdmc:/aw-nx/cache/pipeline.vkcache", "sdmc:/aw-nx/cache/pipeline.vkcache.index",
+                                 "sdmc:/aw-nx/cache/pipeline-host.vkcache",
+                                 "sdmc:/aw-nx/cache/pipeline-host.vkcache.index" })
+            std::remove(old);
+    }
     setenv("MW2_PIPELINE_CACHE", guestOrder ? "sdmc:/aw-nx/cache/pipeline.vkcache"
-                                            : "sdmc:/aw-nx/cache/pipeline-host.vkcache", 0);
+                                 : arenaConstants ? "sdmc:/aw-nx/cache/pipeline-host.vkcache"
+                                                  : "sdmc:/aw-nx/cache/pipeline-uniform.vkcache", 0);
     setenv("MW2_SHADER_CACHE", "sdmc:/aw-nx/cache/shaders.bin", 0);
     // NVK compiles a pipeline in tens to hundreds of milliseconds on these
     // cores; at its first draw, a level's first frames stop for minutes.

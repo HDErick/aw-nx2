@@ -78,6 +78,14 @@ namespace vk::bindings
     // of four dwords a texel.
     constexpr uint32_t kArenaTexels = 3;
     constexpr uint32_t kArenaTexelWords = 4;
+    // On a device whose vertex shaders take their float constants as a
+    // uniform block (shader::VertexConstants::Uniform): a window of
+    // kVertexWindow vec4 of the slot's share, at a dynamic offset, that the
+    // copies of the blocks of 16 are made into. The constant table and the
+    // draw table's header words then hold places within the window, and a
+    // draw whose blocks are in another window binds set 2 again.
+    constexpr uint32_t kVertexConstants = 5;
+    constexpr uint32_t kVertexWindow = 4096;
 
     // A draw table: what a hardware draw names as its base vertex
     // (vertexOffset, or firstVertex for a draw without indices), as a dword

@@ -180,6 +180,14 @@ namespace shader
     // the record (bindings::kRecordTexelVertexTextures).
     enum class PixelArena { Storage, Texels };
 
+    // Where a vertex shader loads its float constants from. Arena: the frame
+    // arena, as a vec4 of the storage buffer or a texel (VertexArena), at the
+    // place the constant table or the draw table entry gives. Uniform: the
+    // same place within a uniform block the renderer binds at a window of
+    // the arena (bindings::kVertexConstants), which an NVIDIA GPU reads as
+    // operands of a constant bank instead of a fetch.
+    enum class VertexConstants { Arena, Uniform };
+
     // `words` is the program in host byte order, `count` its length in dwords.
     // `scaled`: the render targets may be larger than the title's, and the
     // shader reads the record's bindings::kRecordScaled.
@@ -188,7 +196,8 @@ namespace shader
                           PixelConstants constants = PixelConstants::Arena,
                           VertexOrder order = VertexOrder::Guest,
                           VertexArena arena = VertexArena::Storage,
-                          PixelArena pixels = PixelArena::Storage);
+                          PixelArena pixels = PixelArena::Storage,
+                          VertexConstants vertexConstants = VertexConstants::Arena);
 
     std::string Describe(const Translation& result);
 }

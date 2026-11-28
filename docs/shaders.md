@@ -247,6 +247,20 @@ or, where the pixel shaders read the arena as texels, from 20 on:
   read it. `vk::pipeline::UniformPixelConstants` picks the form with the
   device, `MW2_PIXEL_UNIFORMS=0|1` says otherwise, and the layout has the
   third binding only where it is used.
+- **A vertex shader's float constants as a uniform block**
+  (`shader::VertexConstants::Uniform`), where the pixel shaders' are one too:
+  under NVK by default, `MW2_VERTEX_UNIFORMS=0|1` otherwise. The blocks of 16
+  are still copied only when written and found through the constant table or
+  the draw table entry's header words, but the copies go into a window of
+  4,096 vec4 the renderer sets aside whole in the slot's share, and the
+  table's places are counted from the window's start. The window is set 2's
+  `bindings::kVertexConstants`, a uniform block bound with a dynamic offset
+  after the pixel constants'; a draw whose blocks do not fit in the open
+  window opens the next and copies all of its blocks there, so a draw's are
+  always in one, and the draw binds set 2 again at it (`DrawOp::kPixelConstants`
+  carries both offsets). An NVIDIA GPU reads such a block as operands of a
+  constant bank rather than a fetch through the texture unit: the Switch's
+  campaign opening went from 19.5 to 17.0 ms of GPU a frame.
 - **Each record word is loaded once**, where a driver would sink the load:
   in the narrowest block that dominates every read of it, ahead of the first
   (`RecordWord`, `PlaceRecordLoads`). A straight-line program is one block,

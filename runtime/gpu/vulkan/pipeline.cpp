@@ -34,6 +34,7 @@ bool     vk::pipeline::LegacyMode() { return false; }
 bool     vk::pipeline::TextureCompressionBC() { return false; }
 bool     vk::pipeline::SubgroupPixelRecords() { return false; }
 bool     vk::pipeline::UniformPixelConstants() { return false; }
+bool     vk::pipeline::UniformVertexConstants() { return false; }
 bool     vk::pipeline::HostOrderVertices() { return false; }
 bool     vk::pipeline::VertexTexels() { return false; }
 bool     vk::pipeline::PixelTexels() { return false; }
@@ -153,6 +154,7 @@ namespace
         bool textureCompressionBC = false;
         bool subgroupPixelRecords = false;
         bool uniformPixelConstants = false;
+        bool uniformVertexConstants = false;
         bool vertexTexels = false;
         bool pixelTexels = false;
         bool arenaShadow = false;
@@ -643,6 +645,28 @@ bool vk::pipeline::CreateDevice(void* physicalDevice, uint32_t family,
                          : records ? "a draw record a pixel (MW2_PIXEL_RECORDS)"
                                    : "a draw record a pixel (a Mali's default)");
         if (g.uniformPixelConstants) NoteFallback("pixel constants a uniform block");
+        // A vertex shader's float constants as a uniform block too
+        // (shader::VertexConstants): a window of the arena the blocks of 16
+        // are copied into, bound at a dynamic offset after the pixel
+        // constants' -- so only where those are a uniform block as well. On
+        // an NVIDIA GPU a fetch becomes an operand of a constant bank: the
+        // Switch (Tegra X1, NVK) in Advanced Warfare's opening went from
+        // 50.3 to 52.7 fps, its graphics chip from 19.5 to 17.0 ms a frame
+        // and the renderer's thread from 17.4 to 14.9. Nothing else has been
+        // measured, so it is NVK's alone unless MW2_VERTEX_UNIFORMS says.
+        g.uniformVertexConstants =
+            g.uniformPixelConstants &&
+            (env::Text("MW2_VERTEX_UNIFORMS") ? env::Flag("MW2_VERTEX_UNIFORMS")
+                                              : driver.driverID == VK_DRIVER_ID_MESA_NVK) &&
+            properties.limits.maxUniformBufferRange >= bindings::kVertexWindow * 16 &&
+            properties.limits.maxDescriptorSetUniformBuffersDynamic >= 2 &&
+            limits.maxDescriptorSetUpdateAfterBindUniformBuffersDynamic >= 2 &&
+            properties.limits.maxPerStageDescriptorUniformBuffers >= 2;
+        if (g.uniformVertexConstants)
+        {
+            LOGI("vulkan: a vertex shader's float constants are a uniform block, a window of the arena");
+            NoteFallback("vertex constants a uniform block");
+        }
         // A vertex shader reading the arena as texels (shader::VertexArena).
         // An Adreno 6xx under Turnip reads a storage buffer a dword a fetch
         // -- ir3 has a load of several only from the 7xx on -- and each
@@ -983,7 +1007,7 @@ namespace
         textureBindingFlags.bindingCount = 2;
         textureBindingFlags.pBindingFlags = textureFlags;
 
-        VkDescriptorSetLayoutBinding memory[5]{};
+        VkDescriptorSetLayoutBinding memory[6]{};
         for (uint32_t i = 0; i < 2; i++)
         {
             memory[i].binding = i ? bindings::kArenaFloats : bindings::kArenaBinding;
@@ -995,14 +1019,18 @@ namespace
         memory[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
         memory[2].descriptorCount = 1;
         memory[2].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        memory[3].binding = bindings::kVertexConstants;
+        memory[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        memory[3].descriptorCount = 1;
+        memory[3].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 
         struct Set { const VkDescriptorSetLayoutBinding* bindings; uint32_t count; };
         Set sets[3];
         sets[bindings::kConstantSet] = { nullptr, 0 };    // the constants are in the arena
         sets[bindings::kTextureSet] = { textures, 2 };
-        // The uniform block is there or not, and the two texel views after
-        // it, for the stages that read them.
-        uint32_t memoryBindings = g.uniformPixelConstants ? 3 : 2;
+        // The uniform blocks are there or not, and the two texel views after
+        // them, for the stages that read them.
+        uint32_t memoryBindings = g.uniformVertexConstants ? 4 : g.uniformPixelConstants ? 3 : 2;
         for (uint32_t binding : { bindings::kArenaTexels, bindings::kArenaTexelWords })
         {
             if (!g.vertexTexels && !g.pixelTexels) break;
@@ -1879,6 +1907,7 @@ bool     vk::pipeline::LegacyMode() { return g.legacyMode; }
 bool     vk::pipeline::TextureCompressionBC() { return g.textureCompressionBC; }
 bool     vk::pipeline::SubgroupPixelRecords() { return g.subgroupPixelRecords; }
 bool     vk::pipeline::UniformPixelConstants() { return g.uniformPixelConstants; }
+bool     vk::pipeline::UniformVertexConstants() { return g.uniformVertexConstants; }
 bool     vk::pipeline::HostOrderVertices()
 {
     static const bool refused = env::Text("MW2_HOST_ORDER") && !env::Flag("MW2_HOST_ORDER");

@@ -369,9 +369,11 @@ namespace vk::renderer::detail
         // first entry for one without.
         uint32_t count = 0, firstIndex = 0, table = 0;
         // Set 2 and where in the slot's share the pixel constants are
-        // (bindings::kPixelConstants).
+        // (bindings::kPixelConstants), and the vertex constants' window
+        // (bindings::kVertexConstants), in the order of their bindings.
         VkDescriptorSet memorySet = VK_NULL_HANDLE;
         uint32_t pixelConstants = 0;
+        uint32_t vertexWindow = 0;
         bool joins = false;
 
         void operator()(VkCommandBuffer command) const
@@ -434,9 +436,13 @@ namespace vk::renderer::detail
             // The whole arena, as 32-bit indices (EncodeIndices16).
             if (set & kIndexBuffer) vkCmdBindIndexBuffer(command, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
             if (set & kPixelConstants)
+            {
+                static_assert(bindings::kPixelConstants < bindings::kVertexConstants);
+                const uint32_t offsets[2] = { pixelConstants, vertexWindow };
                 vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                         static_cast<VkPipelineLayout>(vk::pipeline::Layout()),
-                                        bindings::kArenaSet, 1, &memorySet, 1, &pixelConstants);
+                                        bindings::kArenaSet, 1, &memorySet, DynamicOffsets(), offsets);
+            }
             run.command = command;
             run.indexed = indexed;
             Join(run);
@@ -1278,14 +1284,30 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     // A pixel shader's float constants, where they are a uniform block: set 2
     // again, at this draw's, when a shader that reads any is given others
     // than the last. That ends the run of draws before it; on S.S.D.D. one
-    // draw in thirty that would have joined does not.
-    if (vk::pipeline::UniformPixelConstants() && bound.pixelConstants != constants.pixelFloats &&
-        (pixel->translation.constantsRead || pixel->translation.addressedConstants))
+    // draw in thirty that would have joined does not. The same for a vertex
+    // shader's window of them, which moves when one is full.
     {
-        op.set |= DrawOp::kPixelConstants;
-        op.memorySet = g.slots[g.slot].memorySet;
-        op.pixelConstants = constants.pixelFloats;
-        bound.pixelConstants = constants.pixelFloats;
+        bool rebind = false;
+        if (vk::pipeline::UniformPixelConstants() && bound.pixelConstants != constants.pixelFloats &&
+            (pixel->translation.constantsRead || pixel->translation.addressedConstants))
+        {
+            bound.pixelConstants = constants.pixelFloats;
+            rebind = true;
+        }
+        if (vk::pipeline::UniformVertexConstants() && bound.vertexWindow != g.vertexWindow &&
+            g.vertexWindow != UINT32_MAX &&
+            (vertex->translation.constantsRead || vertex->translation.addressedConstants))
+        {
+            bound.vertexWindow = g.vertexWindow;
+            rebind = true;
+        }
+        if (rebind)
+        {
+            op.set |= DrawOp::kPixelConstants;
+            op.memorySet = g.slots[g.slot].memorySet;
+            op.pixelConstants = bound.pixelConstants == UINT32_MAX ? 0 : bound.pixelConstants;
+            op.vertexWindow = bound.vertexWindow == UINT32_MAX ? 0 : bound.vertexWindow;
+        }
     }
 
     if (call.indexed || rectangles)

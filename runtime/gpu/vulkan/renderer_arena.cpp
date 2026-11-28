@@ -475,6 +475,37 @@ namespace vk::renderer::detail
         return at;
     }
 
+    // Where the vertex constants are a uniform block (bindings::kVertexConstants),
+    // a block of 16 is copied into the window the frame has open, at the vec4
+    // returned, counted from the window's start; a new window is set aside
+    // whole when the open one has no room for the `copies` the draw makes,
+    // and then every block is copied into it, so all of a draw's are in one.
+    // UINT32_MAX when the share has no room for one.
+    uint32_t PlaceInWindow(uint32_t copies)
+    {
+        constexpr uint32_t kWindowBytes = bindings::kVertexWindow * 16;
+        if (g.vertexWindow == UINT32_MAX || g.vertexWindowUsed + copies * 256 > kWindowBytes)
+        {
+            const uint32_t at = Allocate(kWindowBytes, kArenaConstants);
+            if (at == UINT32_MAX) return at;
+            // Counted as the blocks are copied, not as it is set aside.
+            g.arenaWritten[kArenaConstants] -= kWindowBytes;
+            g.vertexWindow = at;
+            g.vertexWindowUsed = 0;
+            for (State::ConstantBlock& block : g.constantBlocks) block.valid = false;
+        }
+        return 0;
+    }
+
+    uint32_t CopyIntoWindow(const void* bytes)
+    {
+        const uint32_t at = g.vertexWindowUsed;
+        std::memcpy(ArenaAt(g.vertexWindow + at), bytes, 256);
+        g.vertexWindowUsed += 256;
+        g.arenaWritten[kArenaConstants] += 256;
+        return at / 16;
+    }
+
     // A vertex program's constants: each block of 16 its window reaches that
     // has been written since its last copy into this slot is copied again, and
     // the table it reads them through, a word for each block of the window,
@@ -486,9 +517,28 @@ namespace vk::renderer::detail
         static_assert(gpu::kConstantBaseAlu % (1u << gpu::kStampShift) == 0 && (1u << gpu::kStampShift) == 64,
                       "a block of 16 constants is one stamp block");
         const uint32_t base = std::min(gpu::ConstantWindow{ r[gpu::SQ_VS_CONST] }.Base(), 256u);
+        const uint32_t blocks = (needed + 15) / 16;
         State::Cached& table = g.constantTable;
         bool moved = !table.valid;
-        for (uint32_t k = 0; k < (needed + 15) / 16; k++)
+        const bool uniform = vk::pipeline::UniformVertexConstants();
+        if (uniform && blocks)
+        {
+            uint32_t copies = 0;
+            for (uint32_t k = 0; k < blocks; k++)
+            {
+                if (base % 16) { copies++; continue; }
+                const uint32_t b = base / 16 + k;
+                const State::ConstantBlock& block = g.constantBlocks[b];
+                if (!block.valid || block.stamp != r.stamps[(gpu::kConstantBaseAlu + b * 64) >> gpu::kStampShift])
+                    copies++;
+            }
+            const uint32_t window = g.vertexWindow;
+            if (PlaceInWindow(copies) == UINT32_MAX) return UINT32_MAX;
+            // The table's places are the window's: the same place in
+            // another is another constant.
+            if (g.vertexWindow != window) moved = true;
+        }
+        for (uint32_t k = 0; k < blocks; k++)
         {
             uint32_t at;
             if (base % 16)
@@ -496,9 +546,15 @@ namespace vk::renderer::detail
                 // The window's blocks are not the file's, which the stamps
                 // and the copies kept are of: D3D9 starts a window at a
                 // block, so this is copied without looking for one kept.
-                at = CopyIntoArena(&r.values[gpu::kConstantBaseAlu + (base + k * 16) * 4], 256, kArenaConstants);
-                if (at == UINT32_MAX) return at;
-                at /= 16;
+                const void* from = &r.values[gpu::kConstantBaseAlu + (base + k * 16) * 4];
+                if (uniform)
+                    at = CopyIntoWindow(from);
+                else
+                {
+                    at = CopyIntoArena(from, 256, kArenaConstants);
+                    if (at == UINT32_MAX) return at;
+                    at /= 16;
+                }
             }
             else
             {
@@ -508,6 +564,8 @@ namespace vk::renderer::detail
                 State::ConstantBlock& block = g.constantBlocks[b];
                 if (block.valid && block.stamp == stamp)
                     g.arenaReused[kArenaConstants] += 256;
+                else if (uniform)
+                    block = { stamp, CopyIntoWindow(&r.values[first]), true };
                 else
                 {
                     const uint32_t copy = CopyIntoArena(&r.values[first], 256, kArenaConstants);

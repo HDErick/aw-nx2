@@ -527,9 +527,11 @@ bool vk::renderer::Initialise()
     // The pool's sizes in the order the kinds may be absent from the end:
     // the texels are moved up where there is no uniform block.
     const bool uniformConstants = vk::pipeline::UniformPixelConstants();
+    const bool uniformVertexConstants = vk::pipeline::UniformVertexConstants();
     const bool texelViews = vk::pipeline::VertexTexels() || vk::pipeline::PixelTexels();
     VkDescriptorPoolSize sizes[3] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kFrameSlots },
-                                      { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kFrameSlots },
+                                      { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+                                        (uniformVertexConstants ? 2 : 1) * kFrameSlots },
                                       { VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 2 * kFrameSlots } };
     uint32_t kinds = uniformConstants ? 2 : 1;
     if (texelViews) sizes[kinds++] = sizes[2];
@@ -569,8 +571,11 @@ bool vk::renderer::Initialise()
         // A slot's share ends 4 KB short of its memory, so the range is in
         // bounds wherever the constants are.
         VkDescriptorBufferInfo pixelConstants{ g.arena, slot.arenaBase, bindings::kFloatConstants * 16 };
-        VkWriteDescriptorSet writes[5]{};
-        for (uint32_t i = 0; i < 3; i++)
+        // A vertex shader's window of them, which the renderer sets aside
+        // whole in the share (bindings::kVertexConstants).
+        VkDescriptorBufferInfo vertexConstants{ g.arena, slot.arenaBase, bindings::kVertexWindow * 16 };
+        VkWriteDescriptorSet writes[6]{};
+        for (uint32_t i = 0; i < 4; i++)
         {
             writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[i].dstSet = slot.memorySet;
@@ -585,7 +590,10 @@ bool vk::renderer::Initialise()
         writes[2].dstBinding = bindings::kPixelConstants;
         writes[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
         writes[2].pBufferInfo = &pixelConstants;
-        uint32_t written = uniformConstants ? 3 : 2;
+        writes[3].dstBinding = bindings::kVertexConstants;
+        writes[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        writes[3].pBufferInfo = &vertexConstants;
+        uint32_t written = uniformVertexConstants ? 4 : uniformConstants ? 3 : 2;
         // The share again as texels of four floats and of four dwords; the
         // shadow is not for a shader to read that way.
         struct { VkBufferView* view; VkFormat format; uint32_t binding; } const texels[2] = {

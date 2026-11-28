@@ -118,6 +118,12 @@ namespace vk::pipeline
     // records and on any Adreno, Mali or NVIDIA, and as MW2_PIXEL_UNIFORMS
     // says.
     bool     UniformPixelConstants();
+    // Whether vertex shaders take their float constants as a uniform block,
+    // a window of the arena (shader::VertexConstants::Uniform, set 2's
+    // bindings::kVertexConstants, its dynamic offset after the pixel
+    // constants'): where pixel shaders do, under NVK by default, and as
+    // MW2_VERTEX_UNIFORMS says.
+    bool     UniformVertexConstants();
     // Whether vertex shaders take vertex data in host byte order, as the
     // renderer then copies it (shader::VertexOrder::Host): everywhere but
     // with a shadow of guest memory, which holds the guest's bytes and is

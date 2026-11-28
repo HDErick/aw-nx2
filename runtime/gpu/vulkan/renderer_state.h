@@ -487,6 +487,10 @@ namespace vk::renderer::detail
         // copied: the vec4 index of each of the window's blocks, 0 for none
         // yet.
         uint32_t constantTableWords[bindings::kConstantTableWords]{};
+        // Where the vertex constants' uniform window is (bindings::kVertexConstants):
+        // its start in the slot's share, in bytes, UINT32_MAX for none yet this
+        // frame, and how many of its bytes the copies of blocks have taken.
+        uint32_t vertexWindow = UINT32_MAX, vertexWindowUsed = 0;
         Cached fetchBlock, booleans, loops;
         uint32_t fetchSubs[3]{};          // what fetchBlock was assembled for
         uint32_t fetchPairs[3]{};         // and which of its pairs it holds
@@ -625,6 +629,8 @@ namespace vk::renderer::detail
             // share, on a device that takes them as a uniform block
             // (bindings::kPixelConstants); UINT32_MAX before a draw has said.
             uint32_t pixelConstants = UINT32_MAX;
+            // And the vertex constants' window (bindings::kVertexConstants).
+            uint32_t vertexWindow = UINT32_MAX;
         };
         Bound bound;
 
@@ -1105,6 +1111,13 @@ namespace vk::renderer::detail
     // they had filled their part of the share (renderer_arena.cpp).
     void BeginKeptVertices();
     inline uint8_t* ArenaAt(uint32_t at) { return g.arenaMapped + g.arenaBase + at; }
+    // How many dynamic offsets set 2 is bound with: the pixel constants', and
+    // the vertex constants' after them, where each is a uniform block.
+    inline uint32_t DynamicOffsets()
+    {
+        return (vk::pipeline::UniformPixelConstants() ? 1u : 0u) +
+               (vk::pipeline::UniformVertexConstants() ? 1u : 0u);
+    }
     // On the recorder: makes the draws DrawOp held back (vk::record::Joining).
     void MakeGatheredDraws();
     // Written by the recorder alone, read by the report.

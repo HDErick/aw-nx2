@@ -50,10 +50,13 @@ namespace
     public:
         Translator(shader::Type type, const uint32_t* words, size_t count, bool scaled,
                    shader::PixelRecord record, shader::PixelConstants constants,
-                   shader::VertexOrder order, shader::VertexArena arena, shader::PixelArena pixels)
+                   shader::VertexOrder order, shader::VertexArena arena, shader::PixelArena pixels,
+                   shader::VertexConstants vertexConstants)
             : m_type(type), m_words(words), m_count(count), m_scaled(scaled),
               m_waterfall(type == shader::Type::Pixel && record == shader::PixelRecord::Subgroup),
               m_uniformConstants(type == shader::Type::Pixel && constants == shader::PixelConstants::Uniform),
+              m_uniformVertexConstants(type == shader::Type::Vertex &&
+                                       vertexConstants == shader::VertexConstants::Uniform),
               m_exchange(order == shader::VertexOrder::Guest),
               m_texels(type == shader::Type::Vertex && arena == shader::VertexArena::Texels),
               m_pixelTexels(pixels == shader::PixelArena::Texels) {}
@@ -133,6 +136,7 @@ namespace
         Id LoadConstantRelative(uint32_t index, bool useA0);
         Id VertexConstant(uint32_t window);
         Id VertexConstantAt(Id window);
+        Id VertexFloat4(Id at);
         Id PixelConstant(Id window);
         Id Swizzle(Id value, uint32_t swizzle, const Alu& op);
         Id SplatComponent(Id value, uint32_t component);
@@ -165,6 +169,9 @@ namespace
         // draw's own (shader::PixelConstants), rather than read from the arena
         // where the record says.
         bool m_uniformConstants;
+        // A vertex program's float constants are a uniform block, a window of
+        // the arena the table's places are within (shader::VertexConstants).
+        bool m_uniformVertexConstants;
         // Vertex data is in the guest's byte order, and a vertex program
         // exchanges each dword it loads as the fetch constant's endianness
         // says (shader::VertexOrder); otherwise the renderer has.
@@ -252,6 +259,7 @@ namespace
         // The two texels of the vertex's draw table entry (bindings::kTableTexelWords).
         Id m_entry[2]{};
         Id m_pixelConstants = 0;      // a pixel program's 256 float constants as a uniform block
+        Id m_vertexConstants = 0;     // a vertex program's window of them (bindings::kVertexConstants)
         bool m_linear = false;        // true if control flow has no loops, jumps or calls
         bool m_forwardJumpsOnly = false; // true if control flow has only forward jumps (acyclic, no loops)
         // True if its only jumps are backward ones, each on a condition and
@@ -675,6 +683,9 @@ namespace
         if (m_uniformConstants)
             m_pixelConstants = DeclareArrayBlock(m_float4, bindings::kFloatConstants, 16, bindings::kArenaSet,
                                                  bindings::kPixelConstants, "pixel_constants");
+        if (m_uniformVertexConstants)
+            m_vertexConstants = DeclareArrayBlock(m_float4, bindings::kVertexWindow, 16, bindings::kArenaSet,
+                                                  bindings::kVertexConstants, "vertex_constants");
 
         // Xenos can be told to skip the viewport transform, and then a vertex
         // program emits window coordinates itself -- D3D9's XYZRHW, a
@@ -1122,12 +1133,12 @@ namespace
         // holds it.
         if (m_texels)
             if (const Id copy = HeaderWord(uint8_t(bindings::kHeaderBlock | block)))
-                return ArenaFloat4(Emit(Op::IAdd, m_uint, { copy, m_module.ConstantU(window % 16) }));
+                return VertexFloat4(Emit(Op::IAdd, m_uint, { copy, m_module.ConstantU(window % 16) }));
         // Where the table is, read at this place too: its load comes before
         // the word's (PlaceRecordLoads).
         ConstantBlock(bindings::kVertexFloats);
         const Id copy = RecordWord(kTableWord + block);
-        return ArenaFloat4(Emit(Op::IAdd, m_uint, { copy, m_module.ConstantU(window % 16) }));
+        return VertexFloat4(Emit(Op::IAdd, m_uint, { copy, m_module.ConstantU(window % 16) }));
     }
 
     // The same for an index only known when the shader runs.
@@ -1138,8 +1149,18 @@ namespace
         m_result.loads[shader::kLoadConstant]++;
         const Id copy = ArenaWord(Emit(Op::IAdd, m_uint,
                                        { table, Emit(Op::ShiftRightLogical, m_uint, { window, m_module.ConstantU(4) }) }));
-        return ArenaFloat4(Emit(Op::IAdd, m_uint,
-                                { copy, Emit(Op::BitwiseAnd, m_uint, { window, m_module.ConstantU(15) }) }));
+        return VertexFloat4(Emit(Op::IAdd, m_uint,
+                                 { copy, Emit(Op::BitwiseAnd, m_uint, { window, m_module.ConstantU(15) }) }));
+    }
+
+    // The vec4 at `at`, a place the constant table gives: in the vertex
+    // constants' uniform window where there is one, or in the arena.
+    Id Translator::VertexFloat4(Id at)
+    {
+        if (!m_vertexConstants) return ArenaFloat4(at);
+        return Emit(Op::Load, m_float4,
+                    { Emit(Op::AccessChain, m_module.Pointer(StorageClass::Uniform, m_float4),
+                           { m_vertexConstants, m_module.ConstantS(0), at }) });
     }
 
     Id Translator::Swizzle(Id value, uint32_t swizzle, const Alu& op)
@@ -3261,9 +3282,11 @@ namespace
 
 shader::Translation shader::Translate(Type type, const uint32_t* words, size_t count,
                                       bool scaled, PixelRecord record, PixelConstants constants,
-                                      VertexOrder order, VertexArena arena, PixelArena pixels)
+                                      VertexOrder order, VertexArena arena, PixelArena pixels,
+                                      VertexConstants vertexConstants)
 {
-    Translator translator(type, words, count, scaled, record, constants, order, arena, pixels);
+    Translator translator(type, words, count, scaled, record, constants, order, arena, pixels,
+                          vertexConstants);
     return translator.Run();
 }
 

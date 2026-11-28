@@ -194,7 +194,9 @@ vk::shaders::Built vk::shaders::Build(shader::Type type, const uint32_t* code, s
                                           vk::pipeline::VertexTexels()
                                               ? shader::VertexArena::Texels : shader::VertexArena::Storage,
                                           vk::pipeline::PixelTexels()
-                                              ? shader::PixelArena::Texels : shader::PixelArena::Storage);
+                                              ? shader::PixelArena::Texels : shader::PixelArena::Storage,
+                                          vk::pipeline::UniformVertexConstants()
+                                              ? shader::VertexConstants::Uniform : shader::VertexConstants::Arena);
     if (!built.translation.ok) return built;
     CountForm(built.translation.controlFlow);
     VkShaderModuleCreateInfo info{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
