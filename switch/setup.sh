@@ -124,7 +124,15 @@ if [ "$DEPS" = 1 ]; then
     $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
         clang-18 lld-18 llvm-18 cmake ninja-build python3 git curl wget ca-certificates xz-utils \
         dos2unix pkg-config
-
+fi
+# devkitPro installed some other way (its Docker image, by hand) is used as it is.
+devkitpro_complete() {
+    for file in devkitA64/bin/aarch64-none-elf-gcc tools/bin/elf2nro libnx/lib/libnx.a cmake/Switch.cmake \
+        portlibs/switch/lib/libz.a portlibs/switch/lib/libexpat.a portlibs/switch/lib/libzstd.a; do
+        [ -e "$DEVKITPRO/$file" ] || return 1
+    done
+}
+if [ "$DEPS" = 1 ] && ! devkitpro_complete; then
     pacman="$DEVKITPRO/pacman/bin/pacman"
     if [ ! -x "$pacman" ] && command -v dkp-pacman >/dev/null; then pacman=$(command -v dkp-pacman); fi
     if [ ! -x "$pacman" ]; then

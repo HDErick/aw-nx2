@@ -516,7 +516,8 @@ namespace
             }
             if (!IsFile(path))
             {
-                Say(kBad, std::string(path) + " is missing.");
+                Say(kBad, std::string(path) + " is missing: build the programs (switch/setup.sh on a PC, or "
+                                              "aw-nx-builder online) and copy them to sdmc:/aw-nx/bin.");
                 return false;
             }
             if (!envHasNextLoad())

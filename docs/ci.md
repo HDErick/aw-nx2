@@ -1,57 +1,24 @@
-# CI and owner-authorized automation
+# CI
 
-`mw3-validation.yml` runs on pushes, pull requests and manual dispatch on
-x86-64 Ubuntu 24.04. All jobs have read-only repository permissions and
-checkouts do not retain Git credentials. No job receives game inputs or API
-secrets. Validation covers tooling, title routing, the runtime guard, eleven
-asset-free C++ unit tests and the relay's locked Rust tests.
+No workflow here is given the game's files or any secret: everything the game
+needs is built by the player, from their own discs, on their own PC or in
+their own private copy of [aw-nx-builder](https://github.com/yassinsolim/aw-nx-builder).
 
-Run the standalone tests with:
+| Workflow | When | What it does |
+|---|---|---|
+| `tests.yml` | every push and pull request | builds `tests/` on Ubuntu 24.04 and runs its checks with `ctest` (the durable write, the log's repeat counting, the block-compressed decoder, the version, adaptive mode, DemonWare) |
+| `switch.yml` | every push and pull request, and by hand | refuses a tree with game files in it (`tools/check_no_game_files.py`), checks the scripts and workflows parse, builds the launcher (`aw-nx.nro`) in devkitPro's `devkita64` image, and runs `switch/setup.sh` with devkitPro from that image up to where it checks the disc's executables: it downloads the NVK SDK and must refuse a file that is not an XEX |
+| `release.yml` | a `v*.*.*` tag | checks the tag against `switch/VERSION`, builds the launcher and publishes it as the release's `aw-nx.nro`, with that version's section of `CHANGELOG.md` as the notes |
+
+The NVK SDK (`aw-nx-nvk-sdk-<mesa>.tar.xz`, Mesa NVK built for Horizon by
+`switch/build_mesa.sh`) is a prerelease of its own, `nvk-sdk-<mesa>`, made by
+hand; `switch/setup.sh` downloads it by that name and checks its SHA-256.
+
+Run the host checks locally with:
 
 ```sh
-cmake -S . -B build-tests -G Ninja -DMW2_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Debug
-cmake --build build-tests --parallel 2
-ctest --test-dir build-tests --output-on-failure
+sudo apt-get install -y ninja-build libvulkan-dev
+cmake -S tests -B build-tests -G Ninja
+cmake --build build-tests
+ctest --test-dir build-tests --no-tests=error --output-on-failure
 ```
-
-The tests-only configuration returns before generated source discovery and
-external dependency downloads. It needs CMake >=3.20, Ninja and a C++20
-compiler. Python tooling needs Python >=3.11 for tomllib. Relay tests need a
-Rust toolchain supporting edition 2024 and Cargo.lock's dependencies.
-
-## Game data stays local
-
-CI never receives game files, and none are stored anywhere remote: no private
-asset repository, no Git LFS, no cache and no artifact upload. The earlier
-private-input workflow was removed and must not be restored in any form.
-`tools/check_no_game_files.py` fails CI if a game file or an LFS pointer is
-tracked.
-
-Anything that needs the executable or game data runs only on the owner's own
-machine ([MW3-LOCAL-RUN.md](MW3-LOCAL-RUN.md)). That needs the supported XEX at
-`mw3/tu0/default.xex`, Clang 18, LLD 18, CMake, Ninja, Python, Git, binutils,
-OpenSSL and CA certificates, plus libvulkan-dev for renderer compile coverage.
-The recompiler script fetches its pinned XenonRecomp revision/submodules and
-applies the local patch; diagnostic linking fetches the checksum-pinned
-FFmpeg/XMA archive. A startup run additionally needs the owner's complete
-extracted campaign game root. Never upload inputs, generated code, binaries,
-raw logs or unaudited audit reports. The inherited release workflow is separate,
-publishes MW2-derived outputs, and must not be used for this MW3 path.
-
-## Coding-agent boundary
-
-Repository CI is automatic; unattended agent editing is not enabled here.
-It requires an owner-controlled dispatch/broker that binds an approved task
-to an immutable base SHA and explicit allowed scope. Issue text, labels and
-comments are not authorization.
-
-Keep the model API credential in an isolated service inaccessible to candidate
-code and test processes. Run candidate tests in a separate environment with
-no API credentials, private game inputs or write token. A trusted publisher
-must validate the patch without executing it, reject changes outside scope,
-and use a short-lived repository-scoped token to push an agent/* branch and
-open a draft PR. It must never push to or merge into the default branch.
-Protect that branch with required CI and owner review, without agent bypass.
-Workflow changes require explicit owner authorization. Configuring those
-services, credentials and repository protections is an owner administration
-step; this repository does not contain or request API keys.

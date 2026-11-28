@@ -23,6 +23,12 @@ time and are not stored here.
 | [FidelityFX Super Resolution 1.0](https://github.com/GPUOpen-Effects/FidelityFX-FSR) by Advanced Micro Devices: its RCAS sharpening filter, written out as GLSL | `runtime/gpu/vulkan/shaders/sharpen.frag` (and its SPIR-V in `sharpen_shaders.inc`) | MIT (in the file) |
 | [libadrenotools](https://github.com/bylaws/libadrenotools) | fetched into `third_party/libadrenotools/` | BSD-2-Clause |
 | Mesa Turnip driver | fetched, see below | MIT |
+| Mesa NVK (Vulkan driver for NVIDIA GPUs), [danfromtico/mesa-switch](https://github.com/danfromtico/mesa-switch) with [mw2nx](https://github.com/kyokoxdev/mw2nx)'s patches (`switch/patches/`) | built by `switch/build_mesa.sh`, or downloaded prebuilt by `switch/setup.sh` from this repository's `nvk-sdk-1a8c1a66d6f` release (`SOURCE.txt` and `LICENSE-mesa.rst` inside); statically linked into the Switch programs | MIT and compatible licences (Mesa's `docs/license.rst`) |
+| [libnx](https://github.com/switchbrew/libnx) and [devkitPro](https://devkitpro.org)'s devkitA64, switch-zlib, switch-libexpat and switch-libzstd | installed by `switch/setup.sh` (or taken from devkitPro's Docker image by the online builder); linked into the Switch programs and the launcher | ISC (libnx); GPL-3.0 with the GCC runtime exception (devkitA64's libraries); zlib, MIT and BSD-3-Clause (the portlibs) |
+| [mw2nx](https://github.com/kyokoxdev/mw2nx) by kyokoxdev: the Switch approach (the guest memory window, NVK on the Tegra X1) and the Mesa patches | `switch/patches/`, and the design of `runtime/switch/` | GPL-3.0 |
+| [QR Code generator library](https://github.com/nayuki/QR-Code-generator) (C) by Project Nayuki, at 9a217d4 | `switch/launcher/third_party/qrcodegen/` | MIT (in the files) |
+| [Horizon-OC](https://github.com/Horizon-OC/Horizon-OC) | not included: the game asks its `hoc-clk` sysmodule, when installed, for a clock override (`runtime/switch/`) | GPL-2.0 |
+| Atmosphère's `hbl.nsp` | not included: `switch/dev/hbl_core3.py` patches the player's own copy | GPL-2.0 |
 
 ## Mesa Turnip (Vulkan driver for Qualcomm Adreno)
 

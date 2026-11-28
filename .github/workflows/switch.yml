@@ -1,0 +1,85 @@
+# The Switch port's checks, on every push: no game files are tracked, the
+# launcher builds with devkitPro's own image, and switch/setup.sh gets from a
+# clean runner to the point where it needs your executables (packages,
+# devkitPro, the prebuilt NVK driver), then refuses what is not a disc's.
+# The programs themselves are never built here: they contain the game's code.
+name: Switch
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The same image the online builder (switch/builder) takes devkitPro from.
+  DEVKITPRO_IMAGE: devkitpro/devkita64:20260219
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: No game files
+        run: python3 tools/check_no_game_files.py --self-test && python3 tools/check_no_game_files.py
+      - name: Scripts parse
+        run: |
+          for script in switch/*.sh; do bash -n "${script}"; done
+          python3 -c 'import yaml' 2> /dev/null || sudo apt-get install -y -q python3-yaml
+          python3 -c 'import sys, yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]' \
+            switch/builder/.github/workflows/*.yml .github/workflows/*.yml .github/ISSUE_TEMPLATE/*.yml
+
+  launcher:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: devkitpro/devkita64:20260219
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build the launcher
+        run: |
+          apt-get update -q && apt-get install -y -q --no-install-recommends cmake ninja-build
+          cmake -S switch/launcher -B out/switch-launcher -G Ninja -DCMAKE_TOOLCHAIN_FILE="${DEVKITPRO}/cmake/Switch.cmake"
+          ninja -C out/switch-launcher
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aw-nx-launcher
+          path: out/switch-launcher/aw-nx.nro
+
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DEVKITPRO: /opt/devkitpro
+    steps:
+      - uses: actions/checkout@v6
+      - name: devkitPro, from its Docker image
+        run: |
+          docker pull --quiet "${DEVKITPRO_IMAGE}"
+          container="$(docker create "${DEVKITPRO_IMAGE}")"
+          sudo docker cp "${container}:/opt/devkitpro" /opt/
+          docker rm "${container}" > /dev/null
+      - name: setup.sh, as far as the executables
+        run: |
+          # Files that are not the disc's: setup.sh must install everything,
+          # then stop at them with the checker's message.
+          xex="${RUNNER_TEMP}/xex"
+          mkdir -p "${xex}"
+          head -c 65536 /dev/urandom > "${xex}/aw-default.xex"
+          head -c 65536 /dev/urandom > "${xex}/aw-default_mp.xex"
+          set +e
+          bash switch/setup.sh --xex-dir "${xex}" --titles aw --no-sd --yes 2>&1 | tee "${RUNNER_TEMP}/setup.log"
+          status="${PIPESTATUS[0]}"
+          set -e
+          [ "${status}" != 0 ] || { echo "::error::setup.sh took files that are not the disc's"; exit 1; }
+          grep -q "does not have an XEX2 header" "${RUNNER_TEMP}/setup.log"
+          test -f out/nvk-sdk/lib/libvulkan.a
+          if grep -q "devkitPro: the Switch's compiler" "${RUNNER_TEMP}/setup.log"; then
+            echo "::error::setup.sh ran devkitPro's pacman over a complete devkitPro"; exit 1
+          fi

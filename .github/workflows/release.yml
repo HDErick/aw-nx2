@@ -1,0 +1,64 @@
+# A tag vX.Y.Z publishes the launcher, aw-nx.nro, as that release. The launcher
+# has no game code: the programs (aw.nro, awmp.nro, awmp17.nro) are built by
+# every player from their own discs, with switch/setup.sh or the online builder
+# (switch/builder), and are never published.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: devkitpro/devkita64:20260219
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      # git before the checkout, which otherwise downloads the files without
+      # the history that check_no_game_files.py reads.
+      - name: Packages
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends git cmake ninja-build python3 gh
+      - uses: actions/checkout@v6
+      - name: The tag is switch/VERSION
+        run: |
+          version="$(cat switch/VERSION)"
+          if [ "${TAG}" != "v${version}" ]; then
+            echo "::error::The tag ${TAG} is not switch/VERSION's v${version}"
+            exit 1
+          fi
+      - name: No game files
+        run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          python3 tools/check_no_game_files.py
+      - name: Build the launcher
+        run: |
+          cmake -S switch/launcher -B out/switch-launcher -G Ninja -DCMAKE_TOOLCHAIN_FILE="${DEVKITPRO}/cmake/Switch.cmake"
+          ninja -C out/switch-launcher
+      - name: Publish
+        run: |
+          # The release's notes: this version's section of CHANGELOG.md.
+          awk -v version="${TAG#v}" '
+            /^## / { keep = index($0, "## " version " ") == 1 || $0 == "## " version; next }
+            keep' CHANGELOG.md > "${RUNNER_TEMP}/notes.md"
+          if [ ! -s "${RUNNER_TEMP}/notes.md" ]; then
+            echo "::error::CHANGELOG.md has no section for ${TAG#v}"
+            exit 1
+          fi
+          cat >> "${RUNNER_TEMP}/notes.md" <<'EOF'
+
+          ---
+          **aw-nx.nro** is the launcher: copy it to `switch/aw-nx/aw-nx.nro` on the SD card. The game's programs are built from your own discs, with `switch/setup.sh` on a PC or online with [aw-nx-builder](https://github.com/yassinsolim/aw-nx-builder): see the [README](https://github.com/yassinsolim/aw-nx#quick-start). No game files are included.
+          EOF
+          gh release create "${TAG}" out/switch-launcher/aw-nx.nro --repo "${GITHUB_REPOSITORY}" \
+            --title "Call of Duty: Advanced Warfare for Switch ${TAG}" --notes-file "${RUNNER_TEMP}/notes.md" --verify-tag

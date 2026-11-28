@@ -1,0 +1,153 @@
+# Builds aw-nx's programs (Call of Duty: Advanced Warfare recompiled for a
+# modded Nintendo Switch) from the executables of your own disc, for a player
+# with no PC to build on: see this repository's README.md.
+#
+# This file lives in YOUR PRIVATE copy of yassinsolim/aw-nx-builder. The
+# executables you upload and the programs it builds contain the game's code:
+# they are yours alone and must never be public. So the job
+#   - refuses to run, before anything else, in a repository that is public;
+#   - looks again just before it stores the programs, and stores them only as
+#     a DRAFT release of this repository, which nobody but you can see;
+#   - uploads nothing anywhere else.
+#
+# It starts by itself when you upload the files the Switch launcher's "Help and
+# tools", "Files for the online builder" wrote into sdmc:/aw-nx/upload, and from
+# Actions, "Build my Switch programs", "Run workflow" when you want it again
+# (a new aw-nx version needs its programs built again).
+#
+# The work itself is switch/setup.sh of aw-nx's public repository, the same
+# script a Linux PC runs: it checks the executables against the disc build the
+# port supports, recompiles them and builds the programs and the launcher.
+name: Build my Switch programs
+
+on:
+  push:
+    paths:
+      - "**.xex"
+      - "**.xexp"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "aw-nx's version to build (a tag such as v0.1.0), or latest"
+        default: latest
+      source:
+        description: "Developers only: another repository with the source (owner/name)"
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-switch-programs
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # With pipefail: a build that fails must not pass for the `tee` after it.
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      WANTED_VERSION: ${{ inputs.version || 'latest' }}
+      SOURCE: ${{ inputs.source || 'yassinsolim/aw-nx' }}
+      # devkitPro's Switch compiler, libnx and libraries, as its Docker image has
+      # them: devkitPro's own download servers often turn away CI machines.
+      DEVKITPRO_IMAGE: devkitpro/devkita64:20260219
+      DEVKITPRO: /opt/devkitpro
+    steps:
+      - name: Refuse to run in a public repository
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ "${PRIVATE}" != "true" ]; then
+            echo "::error::This repository is PUBLIC. The executables and the programs contain the game's code and must never be public. Delete this repository, make a new one from the template with visibility Private, and upload the files there."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v6
+
+      - name: The uploaded files
+        run: |
+          # Wherever they were uploaded to, under the names the launcher gives
+          # them (aw-default.xex, aw-default_mp.xex, aw-default_mp.xexp) or the
+          # disc's own (default.xex, default_mp.xex).
+          xex="${RUNNER_TEMP}/xex"
+          mkdir -p "${xex}"
+          find . -path ./.git -prune -o -type f \( -iname '*.xex' -o -iname '*.xexp' \) -print0 |
+            while IFS= read -r -d '' file; do
+              # A second download of a name is "name (1).xex" on a phone.
+              cp "${file}" "${xex}/$(basename "${file,,}" | sed 's/ *([0-9]*)//')"
+            done
+          ls -l "${xex}"
+          have() { [ -f "${xex}/$1" ] || [ -f "${xex}/aw-$1" ]; }
+          if ! have default.xex || ! have default_mp.xex; then
+            echo "::error::Upload both aw-default.xex and aw-default_mp.xex: the files the launcher's 'Help and tools', 'Files for the online builder' wrote into sdmc:/aw-nx/upload on your SD card."
+            exit 1
+          fi
+          titles="aw awmp" xexp=""
+          for name in aw-default_mp.xexp default_mp.xexp; do
+            if [ -f "${xex}/${name}" ]; then xexp="${xex}/${name}"; titles="${titles} awmp17"; break; fi
+          done
+          echo "TITLES=${titles}" >> "${GITHUB_ENV}"
+          echo "XEXP=${xexp}" >> "${GITHUB_ENV}"
+          echo "building: ${titles}"
+          if [ -z "${xexp}" ]; then echo "::notice::No aw-default_mp.xexp: multiplayer with title update 17 (and with it the map packs and Exo Zombies) is not built."; fi
+
+      - name: devkitPro, from its Docker image
+        run: |
+          docker pull --quiet "${DEVKITPRO_IMAGE}"
+          container="$(docker create "${DEVKITPRO_IMAGE}")"
+          sudo docker cp "${container}:/opt/devkitpro" /opt/
+          docker rm "${container}" > /dev/null
+          ls "${DEVKITPRO}"
+
+      - name: aw-nx's source
+        run: |
+          url="https://github.com/${SOURCE}.git"
+          # A developer's source may be a branch of this private repository.
+          if [ "${SOURCE}" = "${GITHUB_REPOSITORY}" ]; then url="https://x-access-token:${GH_TOKEN}@github.com/${SOURCE}.git"; fi
+          ref="${WANTED_VERSION}"
+          if [ "${ref}" = "latest" ]; then
+            # The published launcher's own source, so that the programs are
+            # what that launcher was made for.
+            ref="$(gh api "repos/${SOURCE}/releases/latest" --jq .tag_name 2> /dev/null || true)"
+            if [ -z "${ref}" ] || ! gh api "repos/${SOURCE}/contents/switch/setup.sh?ref=${ref}" --silent 2> /dev/null; then ref=main; fi
+          fi
+          echo "${SOURCE} at ${ref}"
+          git clone --quiet --depth 1 --branch "${ref}" "${url}" "${RUNNER_TEMP}/aw-nx"
+          echo "AW_NX=${RUNNER_TEMP}/aw-nx" >> "${GITHUB_ENV}"
+          echo "AW_NX_REF=${ref}" >> "${GITHUB_ENV}"
+
+      - name: Build the programs (an hour or two)
+        run: |
+          bash "${AW_NX}/switch/setup.sh" --xex-dir "${RUNNER_TEMP}/xex" ${XEXP:+--xexp "${XEXP}"} \
+            --titles "${TITLES}" --sd "${RUNNER_TEMP}/sd" --yes 2>&1 | tee "${RUNNER_TEMP}/setup.log"
+
+      - name: Store the programs as a draft release, visible to you alone
+        run: |
+          # Looked at again, now: the repository may have been made public
+          # while the build ran.
+          if [ "$(gh api "repos/${GITHUB_REPOSITORY}" --jq .private)" != "true" ]; then
+            echo "::error::This repository is no longer private: the programs are not stored."
+            exit 1
+          fi
+          (cd "${RUNNER_TEMP}/sd" && zip -q -r -9 "${RUNNER_TEMP}/aw-nx-sd.zip" .)
+          version="$(cat "${AW_NX}/switch/VERSION")"
+          gh release delete switch-programs --repo "${GITHUB_REPOSITORY}" --yes 2> /dev/null || true
+          gh release create switch-programs "${RUNNER_TEMP}/aw-nx-sd.zip" --repo "${GITHUB_REPOSITORY}" --draft \
+            --title "My aw-nx ${version} programs (private: never share them)" \
+            --notes "Built from your own disc's executables by aw-nx ${version} (${SOURCE} at ${AW_NX_REF}): ${TITLES}. Download aw-nx-sd.zip, unzip it and copy what is inside (the folders aw-nx and switch) to the root of your SD card, over what is there. Then start the launcher: hold R while starting any game, and choose Call of Duty: Advanced Warfare. This is a draft on purpose: only you can see it. Never publish it or share the files."
+          {
+            echo "### Your Switch programs are ready"
+            echo
+            echo "Open **Releases** in this repository (the draft at the top), download \`aw-nx-sd.zip\`, unzip it and copy what is inside to the root of your SD card."
+            echo
+            echo '```'
+            grep -hE '^aw-nx .* setup|programs:|Supported Advanced Warfare|\.nro$' "${RUNNER_TEMP}/setup.log" | sed 's/\x1b\[[0-9;]*m//g' | tail -n 12
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"

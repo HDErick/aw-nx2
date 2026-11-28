@@ -1,54 +1,356 @@
-# aw-nx
+[![Join our Discord](https://img.shields.io/badge/Discord-join%20our%20server-5865F2?logo=discord&logoColor=white)](https://yassin.app/discord) **Help, news and testing: [join our Discord](https://yassin.app/discord).**
 
-Call of Duty: Advanced Warfare (Xbox 360, 2014) running natively on a modded
-Nintendo Switch. It is not emulated: the game's PowerPC executable is statically
-recompiled to C++ ([XenonRecomp](https://github.com/hedge-dev/XenonRecomp)),
-compiled for the Switch's ARM cores and linked with a runtime that stands in for
-the Xbox 360's kernel, D3D9/Xenos GPU, audio and input. It is a fork of
-[aw-recomp](https://github.com/yassinsolim/aw-recomp), the Android port, with a
-Horizon/libnx platform layer. Mesa's NVK is statically linked in as the Vulkan
-driver. The Switch-side approach (guest memory window, NVK on Tegra X1) follows
-[mw2nx](https://github.com/kyokoxdev/mw2nx).
+# aw-nx: Call of Duty: Advanced Warfare on the Nintendo Switch
 
-**No game data is included or ever committed.** You need your own AW Game Disc
-and Install Disc (USA/EUR 2014). The map packs and Exo Zombies need your own
-title update 17 and DLC packages, copied off the console they were bought on
-([docs/dlc.md](docs/dlc.md)).
+*Call of Duty: Advanced Warfare* (Xbox 360, 2014) running natively on a modded
+Nintendo Switch, recompiled from **your own discs**: the campaign, multiplayer
+(the disc's and title update 17's, with the map packs) and Exo Zombies, all from
+one Homebrew Menu entry. It is not an emulator: the console's code is translated
+ahead of time by [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) and
+compiled for the Switch, with a small runtime standing in for the Xbox 360
+(Vulkan graphics through Mesa's NVK, audio, controllers). It is the Switch
+sibling of the [Android port](https://github.com/yassinsolim/aw-recomp), and
+plays online with it through the same relay server.
 
-## Status
+**This is a test release.** It runs well, but few people have played it yet:
+read [Known limits](#known-limits) before you start, and
+[report what you find](#reporting-a-problem).
 
-| Area | State |
+> **Unofficial fan project.** Not affiliated with or endorsed by Activision,
+> Microsoft or Nintendo. This repository contains no game data, no executables
+> and no code made from them. You bring your own disc images; everything built
+> from them stays on your own devices. **Never upload or share the programs you
+> build (`aw.nro`, `awmp.nro`, `awmp17.nro`) or the game's files**: they contain
+> the game.
+
+Other games: [Advanced Warfare](https://github.com/yassinsolim/aw-recomp),
+[Modern Warfare 3](https://github.com/yassinsolim/mw3-recomp),
+[Modern Warfare 2](https://github.com/yassinsolim/mw2-recomp) and
+[Call of Duty 4](https://github.com/yassinsolim/cod4-recomp) on Android.
+
+## Quick start
+
+You need a Switch running [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere),
+both of your own *Advanced Warfare* discs as `.iso` files (the Game Disc and
+the Install Disc), and about 12 GB free on the SD card. The game is built from
+your discs once, on a PC or online.
+
+**With a PC** (Windows with WSL, or Linux):
+
+1. In Ubuntu 24.04 (on Windows: `wsl --install -d Ubuntu-24.04`, then open
+   Ubuntu):
+   ```sh
+   git clone https://github.com/yassinsolim/aw-nx
+   cd aw-nx
+   bash switch/setup.sh --game-iso "/mnt/c/Users/you/Downloads/AW Game Disc.iso" \
+                        --install-iso "/mnt/c/Users/you/Downloads/AW Install Disc.iso"
+   ```
+   Add `--dlc <folder>` with your title update and map packs if you have them
+   ([Map packs and Exo Zombies](#map-packs-and-exo-zombies)). It installs what
+   it needs, builds everything (about an hour on 8 cores) and puts the SD
+   card's files in `out/sd/`.
+2. Copy what is in `out/sd/` to the root of the SD card.
+
+**Without a PC**: GitHub builds it for you in a private repository of your own,
+from files the launcher prepares on the Switch. Follow
+[aw-nx-builder](https://github.com/yassinsolim/aw-nx-builder): you need a phone
+(or any browser), a free GitHub account and a way to copy files to and from the
+SD card.
+
+**Then, to play:** hold **R** while starting any game on the HOME menu. The
+Homebrew Menu opens in that game's place; choose **Call of Duty: Advanced
+Warfare**. (The Homebrew Menu from the album does not have enough memory for
+the game, and the launcher says so.)
+
+The launcher's main screen has **Campaign**, **Multiplayer** (it shows which
+version it starts), **Exo Zombies** (with title update 17), **Bots** (left and
+right: how many), **Settings** and **Help and tools**. The first time
+each level loads it compiles its shaders, which takes longer; they are kept in
+`sdmc:/aw-nx/cache/`, and later loads are quick.
+
+## Official downloads
+
+- The only official launcher (`aw-nx.nro`) is on this project's
+  [releases page](https://github.com/yassinsolim/aw-nx/releases). It contains
+  no game code.
+- The game's programs are never provided: you build them from your own discs.
+  Files re-uploaded elsewhere are not ours, contain the game, and we can't help
+  with them.
+- Help: our Discord, [yassin.app/discord](https://yassin.app/discord).
+- Privacy: what goes over the network, and what never does:
+  [PRIVACY.md](PRIVACY.md).
+
+## FAQ
+
+**Which consoles?** Any Switch that runs Atmosphère homebrew: developed and
+tested on an OLED (firmware 20.4.0, Atmosphère 1.10.2, emuMMC). The V2, Lite
+and OLED have the same chip and should run it the same way; the original 2017
+console has an older chip and is untested.
+
+**Which discs?** The 2014 USA/Europe *Advanced Warfare* for the Xbox 360: the
+Game Disc (the campaign and multiplayer) and the Install Disc (Exo Survival's
+and multiplayer's files). The build checks the executables and says so when a
+disc is another version.
+
+**Is multiplayer online?** Yes, through a relay server (by default the
+project's, `mw3.yassin.app`) that the Android and PC ports use too. In the
+game's **System Link** menu you see the games of everyone on it, and host or
+join. **Settings, Play with** chooses Online, LAN only or no network.
+
+**Do I need the title update or the map packs?** No. Without them you get the
+campaign, the disc's multiplayer and Exo Survival. With your own title update
+17 and map packs you also get the map packs' maps and Exo Zombies.
+
+**The SD card is FAT32. Is that a problem?** Only for putting an `.iso` on it
+(they are larger than 4 GB): the launcher's **Install from disc images** needs
+exFAT for that. A PC build (`setup.sh`) unpacks the discs for you, and the
+unpacked files are all small enough for FAT32.
+
+**It closed, froze or looks wrong.** Start the launcher again, then **Help and
+tools, Report a problem** ([Reporting a problem](#reporting-a-problem)).
+
+## What works
+
+| | |
 | --- | --- |
-| Boot, menus, Bink cutscenes | works, 60 fps in menus |
-| Campaign levels | playable; the first mission (Induction) was tested for minutes at a time |
-| Audio (XMA through FFmpeg, 5.1 to stereo via audout) | works |
-| Input (handheld Joy-Cons, controllers 1-4; positional: Switch B = Xbox A, Y = X) | works |
-| Launcher (`aw-nx.nro`) | the one Homebrew Menu entry: campaign, multiplayer, Exo Zombies, bots and settings |
-| Multiplayer, disc (`awmp`) | works: signs in to the relay server, System Link games with bots (Team Deathmatch on Retreat, 3 against 3) |
-| Multiplayer, title update 17 (`awmp17`) | works with the player's update and packs: the owned map packs are in Map Select (Atlas Gorge, Havoc, Supremacy, Reckoning); Sideshow with 6 bots |
-| Exo Zombies (`awmp17`) | works: the launcher's entry, Outbreak, round 1 at 55 to 58 fps (OC, adaptive) |
-| Campaign to multiplayer | the game closes with a notice; opening it again carries on in multiplayer with the campaign's launch data |
-| Crossplay with Android (relay server) | the Switch signs in to the same relay as the Android port and was heard by, and heard, another player's Android copy there (copies only meet with the same title and network version); a match between them is untested |
-| Handheld / docked | tested handheld; docked untested (clocks are re-applied when the system changes them) |
+| Campaign | playable; the first mission (Induction) was tested for long stretches, later missions less |
+| Multiplayer, the disc's | System Link and Xbox LIVE menus on the relay, matches with bots, unlock-all |
+| Multiplayer, title update 17 | with your update and packs: Atlas Gorge, Havoc, Supremacy and Reckoning's maps in Map Select |
+| Exo Zombies | Outbreak, with the update and packs: the launcher's **Exo Zombies** |
+| Exo Survival | in multiplayer's menu, from the Install Disc's files; less tested |
+| Bots | in matches this console hosts: how many, how well they play, which team |
+| Online with the Android and PC ports | the same relay server; you see and are seen by their players (same version only) |
+| Audio | music, speech and effects, 5.1 mixed to stereo |
+| Controllers | handheld Joy-Cons and up to four controllers; buttons by position (Switch B = Xbox A) |
+| Campaign to multiplayer | the game closes with a notice, and opening it again carries on in multiplayer |
 
-### Performance (Switch OLED, handheld)
+## Performance
 
-Averages over a whole run after its first minute, output at 1280x720, 60 fps
-cap. "Adaptive" (the default, the launcher's **Graphics** setting) draws the 3D
-scene at 92 down to 58% of its 1024x600 as the frame needs and lets a governor
-turn the sun's shadows off and on; the HUD and menus stay at full resolution.
-"Full quality" (`MW2_ADAPTIVE=0`) keeps the whole scene and the shadows. "OC" is
-CPU 1963.5 / GPU 1075.2 / memory 1600 MHz through Horizon-OC (see
-[Overclocking](#overclocking-optional)); "stock" is 1785 / 921.6 / 1600, the
-fastest rates of the console's own tables.
+Measured on an OLED, handheld, 1280x720, with the default **Graphics:
+Adaptive**: the 3D scene is drawn a little smaller and the sun's shadows left
+out while the console is behind, and distant models switch to simpler meshes
+sooner. The HUD and menus are always full resolution. "OC" is the optional
+[overclock](#overclocking-optional) (CPU 1963.5 / GPU 1075.2 MHz); "stock" is
+the console's own fastest rates (1785 / 921.6).
 
-| Scene | Stock, full quality | OC, full quality | Stock, adaptive | **OC, adaptive** |
-| --- | --- | --- | --- | --- |
-| Multiplayer, System Link on `mp_venus`, 6 bots | 40.3 | 44.6 | 56.0 | **55 to 57** |
-| Multiplayer (title update 17), `mp_sideshow` in a match, 6 bots | | | | **45.5** |
-| Campaign, Induction's opening (the heaviest scene tested) | 28.1 | | | **49.5** |
-| Exo Zombies (title update 17), Outbreak, round 1 | | | | **55 to 58** |
-| Menus, front end, virtual lobby | 60 | 60 | 60 | **60** |
+| Scene | Stock, Full quality | Stock, Adaptive | **OC, Adaptive** |
+| --- | --- | --- | --- |
+| Menus, front end, lobby | 60 | 60 | **60** |
+| Multiplayer, Venus, 6 bots | 40 | 56 | **55 to 57** |
+| Exo Zombies, Outbreak, round 1 | | | **55 to 58** |
+| Multiplayer (update 17), Sideshow, 6 bots | | | **about 45** |
+| Campaign, Induction's opening (the heaviest scene tested) | 28 | | **49.5** |
+
+A wider **Field of view** costs a few frames (90: 52 to 61 on Venus).
+**Frame rate limit: 30** gives an even 30 where a level is too much for 60.
+The original 2017 console tops out at the stock rates.
+
+## Known limits
+
+- **Not 60 everywhere yet.** Menus and most multiplayer maps are at or near 60;
+  the campaign's heaviest scenes are 45 to 50, and the largest maps (Sideshow)
+  about 45. This is being worked on.
+- **Start it by holding R on a game.** The album's Homebrew Menu has too little
+  memory (the game needs about 3.2 GB).
+- **The first load of each level is slow** (shaders are compiled); later loads
+  are quick.
+- **Docked play is untested.** It should work; tell us.
+- **A whole match between a Switch and an Android player is untested.** They
+  see each other on the relay. Players only meet on the same multiplayer
+  version (the disc's or title update 17).
+- **Switching between the disc's multiplayer and title update 17's** may show
+  "Your rank and unlocked items have been reset" once: the two versions keep
+  their stats differently. With **Unlock everything** on (the default)
+  everything stays unlocked.
+- **Overclocking** is optional; if you use Horizon-OC, keep its RAM overclock
+  off, which crashed the game ([Overclocking](#overclocking-optional)).
+
+## Map packs and Exo Zombies
+
+They come from your own Xbox 360, where you bought them: the title update 17
+package and the map packs' packages, the files in
+`Content/0000000000000000/41560914/` (folders `000B0000` and `00000002`) on the
+console's drive. Copy those files into `sdmc:/aw-nx/dlc/` (a PC build does it
+with `--dlc <folder>`). Title update 17 needs all six Compatibility Packs as
+well, which come with the packs. **Help and tools, Report a problem** lists
+what the launcher found. More: [docs/dlc.md](docs/dlc.md).
+
+**Settings, Multiplayer version** then picks title update 17 by itself
+(Automatic), or the disc's. Players on the other version cannot join your
+games.
+
+## Settings
+
+The launcher's **Settings** (up and down choose; left, right or **A** change,
+and **A** types a name or address; **B** goes back):
+
+| Setting | |
+| --- | --- |
+| Player name | the name others see; the console's user name until you change it |
+| Play with | Online (everyone on the relay), LAN (this network) or Off |
+| Relay server, Relay password | another relay server than `mw3.yassin.app`, if you run one |
+| Xbox LIVE sign-in | Automatic, Always or Never: signed in, the Xbox LIVE menu finds playlists and games on the relay |
+| Accept invitations | join a host's invitation at once, or ask |
+| Unlock everything | multiplayer's weapons, attachments and exo abilities from the start (on) |
+| Bots, Bot difficulty, Bot teams | computer players in matches this console hosts |
+| Multiplayer version | Automatic, title update 17 or the disc's |
+| Field of view | multiplayer and Exo Zombies, 65 (the console's) to 120 |
+| Frame rate limit | 60 or 30 |
+| Graphics | Adaptive (nearer 60) or Full quality (every pixel and shadow, 40 to 45 in a match) |
+| Clocks | overclocked where Horizon-OC is installed, or stock |
+| Log | the game's log in `sdmc:/aw-nx/aw.log` (on): what a bug report needs |
+
+Anything else the runtime takes can go in `sdmc:/aw-nx/.env`, one
+`MW2_NAME=value` a line ([docs/switches.md](docs/switches.md), and
+[For developers](#for-developers)).
+
+## Help and tools
+
+- **Report a problem** writes `sdmc:/aw-nx/report.txt`: the console's model,
+  firmware and Atmosphère, what is on the SD card (game, title update, packs),
+  and the end of the game's log and of `exit.txt` (how the game last ended). It
+  shows codes to scan for this project's issues page and the Discord.
+- **Install from disc images** unpacks the `.iso` files you put in
+  `sdmc:/aw-nx/` (the Game Disc into `aw-nx/game`, the Install Disc's content
+  into `aw-nx/dlc`), with progress. Stopped, it carries on where it stopped
+  the next time.
+- **Files for the online builder** writes the executables
+  [aw-nx-builder](https://github.com/yassinsolim/aw-nx-builder) needs into
+  `sdmc:/aw-nx/upload/`, named as it takes them.
+
+## Reporting a problem
+
+1. If the game crashed or froze, start the launcher again first.
+2. **Help and tools, Report a problem**.
+3. Copy `sdmc:/aw-nx/report.txt` off the SD card (a card reader, or FTP), and
+   [open an issue](https://github.com/yassinsolim/aw-nx/issues/new/choose) with
+   it attached, or post it in the Discord's aw-nx channel.
+
+For something you can make happen again, keep **Settings, Log** on (the
+default), make it happen, then make the report.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| "Too little memory" | Start it by holding **R** on a game, not from the album. |
+| "... default.xex is missing" | The game's files are not in `sdmc:/aw-nx/game/`: copy `out/sd/` again, or **Install from disc images**. |
+| "sdmc:/aw-nx/bin/aw.nro is missing" | The programs are not built or not copied: `setup.sh`, or the online builder's `aw-nx-sd.zip`. |
+| Multiplayer says DISC, and there is no Exo Zombies | Title update 17 needs the update, all six Compatibility Packs (in `sdmc:/aw-nx/dlc/`) and `awmp17.nro`: **Report a problem** lists what is there. |
+| A level takes long to load the first time | Its shaders are being compiled; the next time is quick. |
+| Slow, or hitching | **Graphics: Adaptive** and **Frame rate limit: 30** help; a [performance report](https://github.com/yassinsolim/aw-nx/issues/new?template=performance-report.yml) helps us. |
+| "Device lost" or 2520-0000 with Horizon-OC | Turn its RAM overclock off ([Overclocking](#overclocking-optional)). |
+| `setup.sh` stops at "Unsupported Advanced Warfare executable" | The disc image is another version, or damaged: it must be the 2014 USA/Europe Game Disc. |
+
+## Overclocking (optional)
+
+Everything above runs without it: at the stock rates a match is 56 fps with
+the adaptive default. With [Horizon-OC](https://github.com/Horizon-OC/Horizon-OC)
+(tested: 1.1.0 on Atmosphère 1.10.2, on a V2, Lite or OLED) the game asks its
+`hoc-clk` sysmodule for the CPU and GPU overclock through the same temporary
+override its overlay uses, and clears it at exit, so Horizon-OC's own caps,
+thermal and power limits still apply:
+
+1. Copy Horizon-OC's release to the SD card (`atmosphere/kips/hoc.kip`, the
+   `hoc-clk` contents, `config/horizon-oc/`, the overlay).
+2. Load the kip from hekate: a copy of your CFW entry in
+   `bootloader/hekate_ipl.ini` with `kip1=atmosphere/kips/hoc.kip` after its
+   `fss0=` line.
+3. **Turn its memory overclock off**: Mariko RAM max 1600 MHz
+   (`mariko_emc_max_clock=1600000`). With the loader's default 1866 MHz, or
+   even with it moved to 1600 within its own tables, the GPU faulted
+   mid-match (Vulkan device lost, error 2520-0000) in three of four
+   full-quality matches; with it off, none in many. Set it in Horizon-OC's
+   configurator. hoc-clk copies `config.ini` into the kip at boot when the
+   kip's CRC32 differs from the config's `crc32`, so if you edit the file by
+   hand, change both together. The game's log warns when the memory overclock
+   is on.
+4. In the hand, turn on the overlay's **Uncapped Clocks**: otherwise hoc-clk
+   holds the GPU at the handheld cap. The log warns when that happens.
+
+Measured on an OLED: the SoC peaked at 47 °C in a match. Battery life is
+shorter than a stock game's at either rate; `MW2_POWER_LOG=<seconds>` logs
+battery, charger and temperatures (every 60 s by default).
+
+Optional as well, for 11% more of the processor at any clocks: let homebrew use
+the fourth CPU core, which is otherwise the system's. Patch Atmosphère's
+`hbl.nsp`, keeping the original:
+
+```sh
+python3 switch/dev/hbl_core3.py hbl.nsp hbl_core3.nsp
+# sdmc:/atmosphere/hbl.nsp -> hbl.nsp.orig, hbl_core3.nsp -> sdmc:/atmosphere/hbl.nsp
+```
+
+It takes effect at the next title takeover, and the log's `switch: the process
+may run on cores 0xF` line confirms it.
+
+## For developers
+
+How it works: the game's PowerPC executables are statically recompiled to C++
+(XenonRecomp), compiled for the Switch's ARM cores and linked with a runtime
+that stands in for the Xbox 360's kernel, D3D9/Xenos GPU, audio and input. It
+is a fork of [aw-recomp](https://github.com/yassinsolim/aw-recomp), the Android
+port, with a Horizon/libnx platform layer (`runtime/switch/`, `switch/`). Mesa's
+NVK ([danfromtico/mesa-switch](https://github.com/danfromtico/mesa-switch) with
+[mw2nx](https://github.com/kyokoxdev/mw2nx)'s patches) is statically linked in
+as the Vulkan driver; `setup.sh` downloads it prebuilt from the
+[nvk-sdk release](https://github.com/yassinsolim/aw-nx/releases/tag/nvk-sdk-1a8c1a66d6f),
+and `--build-mesa` builds it from source (`switch/build_mesa.sh`, with
+`switch/install_deps.sh`'s packages). The Switch-side approach (guest memory
+window, NVK on Tegra X1) follows mw2nx.
+
+### Building by hand
+
+`switch/setup.sh --help` lists its options. Underneath, `switch/build.sh` runs
+`switch/recomp.sh` (once), `switch/build_ppc.sh` and the CMake/Ninja build of
+`switch/CMakeLists.txt`, for one program at a time:
+
+```sh
+TITLE=aw ISO="<Game Disc>.iso" NVK_SDK=out/nvk-sdk bash switch/build.sh   # out/switch-aw/aw.nro
+TITLE=awmp ...                                    # the disc's multiplayer, out/switch-awmp/awmp.nro
+TITLE=awmp17 DLC=<folder> ...                     # with title update 17, out/switch-awmp17/awmp17.nro
+cmake -S switch/launcher -B out/switch-launcher -G Ninja \
+      -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake
+ninja -C out/switch-launcher                      # out/switch-launcher/aw-nx.nro
+```
+
+After the first build, `ninja -C out/switch-aw` rebuilds the runtime alone.
+
+| On the SD card | From |
+| --- | --- |
+| `sdmc:/switch/aw-nx/aw-nx.nro` | `out/switch-launcher/aw-nx.nro` (the Homebrew Menu's entry) |
+| `sdmc:/aw-nx/bin/aw.nro`, `awmp.nro`, `awmp17.nro` | `out/switch-<title>/<title>.nro` |
+| `sdmc:/aw-nx/game/` | the Game Disc's files (`python3 tools/xdvdfs.py "<Game Disc>.iso" <folder>`) |
+| `sdmc:/aw-nx/dlc/` | the Install Disc's `content/` folder, the title update and the packs |
+| `sdmc:/aw-nx/.env` | written by the launcher; more `MW2_...=value` lines can be added |
+| `sdmc:/aw-nx/cache/` | shaders and pipelines, made by the game |
+
+The online builder's workflow is kept in `switch/builder/` and published as
+[aw-nx-builder](https://github.com/yassinsolim/aw-nx-builder). A tag
+`vX.Y.Z` matching `switch/VERSION` publishes the launcher
+(`.github/workflows/release.yml`); the changes are in
+[CHANGELOG.md](CHANGELOG.md).
+
+### Runtime switches
+
+`sdmc:/aw-nx/.env` takes one `NAME=value` per line. The full list is in
+[docs/switches.md](docs/switches.md). The ones that matter most on the Switch:
+
+| Switch | Default | |
+| --- | --- | --- |
+| `MW2_POST=full\|light\|off` | `light` | the title's post effects: `light` turns off depth of field, glow, lens veil, chromatic aberration and distortion |
+| `MW2_NO_MSAA=0\|1` | `1` | `0` multisamples the title's MSAA surfaces |
+| `MW2_SHADOWS=0\|1` | `1` | `0`: no sun shadows (~4 ms of GPU) |
+| `MW2_ADAPTIVE=0\|1` | `1` | the launcher's Graphics setting: `1` (Adaptive) draws the scene smaller under load, lets the shadows go and sets `MW2_LOD_BIAS=4`; `0` (Full) keeps all three |
+| `MW2_LOD_BIAS=<1 to 8>` | `4` with Adaptive | how many times nearer than on the console models change to their coarser meshes; never draws fewer models |
+| `MW2_SCENE_SHARE=<percent>` | | a fixed smaller 3D scene, HUD and text stay sharp |
+| `MW2_FPS_LIMIT=30` | 60 | an even 30 fps |
+| `MW2_FOV=<degrees>` | | multiplayer's field of view (the launcher's setting) |
+| `MW2_CLOCKS=oc\|stock\|0` | `oc` | the launcher's Clocks setting: `oc` asks Horizon-OC for CPU 1963.5 / GPU 1075.2 MHz and falls back to the stock rates without it; `stock` is 1785 / 921.6; `0` leaves the system's. The memory is 1600 in both. The system's are put back at exit |
+| `MW2_CPU_MHZ`, `MW2_GPU_MHZ`, `MW2_EMC_MHZ` | | a rate of one's own for one clock |
+| `MW2_LOG_FILE=sdmc:/aw-nx/aw.log` | set by the launcher's Log | the runtime's log |
+
+### Where the frame time goes
 
 By the size of the frame (OC, adaptive): about 56 fps at 1,000 draws, 53.5 at
 1,500 and 50.5 at 2,000; Sideshow's 2,500 to 3,000-draw views are 36 to 44.
@@ -80,136 +382,7 @@ so nothing disappears sooner and a match is the same on every device.
 launcher's Graphics setting of **Full** keeps the whole scene, the shadows and
 the console's meshes.
 
-The OLED is not a slower console: it has the same Mariko chip (T210B01) as the
-V2 and the Lite and gets the same clocks. A Lite's power limit is lower, so it
-may hold the overclock for less long. The original 2017 console (Erista) tops
-out at the stock rates: there the game runs at those, which is the "stock"
-column.
-
-## Requirements
-
-- A Switch running Atmosphere (developed on an OLED, Atmosphere 1.10.2, firmware
-  20.4.0, emuMMC). The game needs ~3.2 GB, so it must run as an application
-  (**hold R while starting a game** to open hbmenu in title takeover), not from
-  the album applet.
-- About 12 GB free on the SD card.
-- A PC with Ubuntu 24.04 (WSL2 works) for the build.
-- The two disc images.
-
-## Building
-
-In Ubuntu or WSL as root:
-
-```sh
-# Host packages (LLVM 18, Meson, Rust for NVK's compiler, ...); devkitPro
-# (devkitA64, libnx, switch-zlib/expat/zstd) is installed separately.
-bash switch/install_deps.sh
-
-# Recompile, build NVK, build the recompiled code and the runtime:
-ISO="/path/to/Call of Duty - Advanced Warfare (Game Disc).iso" bash switch/build.sh
-```
-
-`switch/build.sh` runs `switch/recomp.sh` (once), `switch/build_mesa.sh` (once),
-`switch/build_ppc.sh` and the CMake/Ninja build of `switch/CMakeLists.txt`. The
-result is `out/switch-aw/aw.nro`. After the first build, `ninja -C out/switch-aw`
-rebuilds the runtime alone.
-
-The multiplayer is a program of its own, built the same way with `TITLE=awmp`
-(the disc's `default_mp.xex`, to `out/switch-awmp/awmp.nro`) or `TITLE=awmp17`
-(the same executable with title update 17 applied at its start, for the map
-packs and Exo Zombies, to `out/switch-awmp17/awmp17.nro`). The launcher, the
-homebrew menu's one entry, is a small libnx program:
-
-```sh
-cmake -S switch/launcher -B out/switch-launcher -G Ninja \
-      -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake
-ninja -C out/switch-launcher            # out/switch-launcher/aw-nx.nro
-```
-
-## Installing
-
-```sh
-# The Game Disc's files, and the Install Disc's content/ folder:
-python3 tools/xdvdfs.py "<Game Disc>.iso" stage/game
-python3 tools/xdvdfs.py "<Install Disc>.iso" stage/dlc content/
-```
-
-| On the SD card | From |
-| --- | --- |
-| `sdmc:/switch/aw-nx/aw-nx.nro` | `out/switch-launcher/aw-nx.nro` (the homebrew menu's entry) |
-| `sdmc:/aw-nx/bin/aw.nro` | `out/switch-aw/aw.nro` (the campaign) |
-| `sdmc:/aw-nx/bin/awmp.nro` | `out/switch-awmp/awmp.nro` (multiplayer, the disc's) |
-| `sdmc:/aw-nx/bin/awmp17.nro` | `out/switch-awmp17/awmp17.nro` (optional: multiplayer with title update 17) |
-| `sdmc:/aw-nx/game/` | `stage/game/` (default.xex, default_mp.xex, the .ff and .bik files) |
-| `sdmc:/aw-nx/dlc/` | `stage/dlc/`, and any map packs, Compatibility Packs and the title update (below) |
-| `sdmc:/aw-nx/.env` | the launcher writes it; more `MW2_...=value` lines can be added, see below |
-
-Copy them with the card in a reader, or over the network with
-`switch/dev/stage.py` (resumable, through nxdev). The first start of a level
-compiles its shaders and pipelines; they are cached in `sdmc:/aw-nx/cache/`, and
-later starts are quick.
-
-Optional, for 11% more of the processor at any clocks: let homebrew use the
-fourth CPU core, which is otherwise the system's. Patch Atmosphere's
-`hbl.nsp`, keeping the original:
-
-```sh
-python3 switch/dev/hbl_core3.py hbl.nsp hbl_core3.nsp
-# sdmc:/atmosphere/hbl.nsp -> hbl.nsp.orig, hbl_core3.nsp -> sdmc:/atmosphere/hbl.nsp
-```
-
-It takes effect at the next title takeover, and the log's `switch: the process
-may run on cores 0xF` line confirms it.
-
-## Settings
-
-`sdmc:/aw-nx/.env` takes one `NAME=value` per line. The full list is in
-[docs/switches.md](docs/switches.md). The ones that matter most on the Switch:
-
-| Switch | Default | |
-| --- | --- | --- |
-| `MW2_POST=full\|light\|off` | `light` | the title's post effects (see above) |
-| `MW2_NO_MSAA=0\|1` | `1` | `0` multisamples the title's MSAA surfaces |
-| `MW2_SHADOWS=0\|1` | `1` | `0`: no sun shadows (~4 ms of GPU) |
-| `MW2_ADAPTIVE=0\|1` | `1` | the launcher's Graphics setting: `1` (Adaptive) draws the scene smaller under load, lets the shadows go and sets `MW2_LOD_BIAS=4`; `0` (Full) keeps all three |
-| `MW2_LOD_BIAS=<1 to 8>` | `4` with Adaptive | how many times nearer than on the console models change to their coarser meshes; never draws fewer models |
-| `MW2_SCENE_SHARE=<percent>` | | a fixed smaller 3D scene, HUD and text stay sharp |
-| `MW2_FPS_LIMIT=30` | 60 | an even 30 fps |
-| `MW2_CLOCKS=oc\|stock\|0` | `oc` | the launcher's Clocks setting: `oc` asks Horizon-OC for CPU 1963.5 / GPU 1075.2 MHz and falls back to the stock rates without it; `stock` is 1785 / 921.6; `0` leaves the system's. The memory is 1600 in both. The system's are put back at exit |
-| `MW2_CPU_MHZ`, `MW2_GPU_MHZ`, `MW2_EMC_MHZ` | | a rate of one's own for one clock |
-| `MW2_LOG_FILE=sdmc:/aw-nx/aw.log` | off | the runtime's log |
-
-## Overclocking (optional)
-
-Everything above runs without it: at the stock rates a match is 56 fps with
-the adaptive default. With [Horizon-OC](https://github.com/Horizon-OC/Horizon-OC)
-(tested: 1.1.0 on Atmosphere 1.10.2) the game asks its `hoc-clk` sysmodule for
-the CPU and GPU overclock through the same temporary override its overlay uses,
-and clears it at exit, so Horizon-OC's own caps, thermal and power limits still
-apply:
-
-1. Copy Horizon-OC's release to the SD card (`atmosphere/kips/hoc.kip`, the
-   `hoc-clk` contents, `config/horizon-oc/`, the overlay).
-2. Load the kip from hekate: a copy of your CFW entry in
-   `bootloader/hekate_ipl.ini` with `kip1=atmosphere/kips/hoc.kip` after its
-   `fss0=` line.
-3. **Turn its memory overclock off**: Mariko RAM max 1600 MHz
-   (`mariko_emc_max_clock=1600000`). With the loader's default 1866 MHz, or
-   even with it moved to 1600 within its own tables, the GPU faulted
-   mid-match (Vulkan device lost, error 2520-0000) in three of four
-   full-quality matches; with it off, none in many. Set it in Horizon-OC's
-   configurator. hoc-clk copies `config.ini` into the kip at boot when the
-   kip's CRC32 differs from the config's `crc32`, so if you edit the file by
-   hand, change both together. The game's log warns when the memory overclock
-   is on.
-4. In the hand, turn on the overlay's **Uncapped Clocks**: otherwise hoc-clk
-   holds the GPU at the handheld cap. The log warns when that happens.
-
-Measured on an OLED: the SoC peaked at 47 °C in a match. Battery life is
-shorter than a stock game's at either rate; `MW2_POWER_LOG=<seconds>` logs
-battery, charger and temperatures (every 60 s by default).
-
-## Development loop (`switch/dev/`)
+### Development loop (`switch/dev/`)
 
 | Tool | What it does |
 | --- | --- |
@@ -218,7 +391,7 @@ battery, charger and temperatures (every 60 s by default).
 | `stage.py` | Pushes a folder to the SD card through nxdev, resumably. |
 | `bot.py` | sys-botbase client (TCP 6000): screenshots and button presses. |
 | `recover.py` | Hands-free recovery after a run: HOME menu, close the title, hbmenu by title takeover, nxdev back by nxlink, every step checked against a screenshot. |
-| `hbl_core3.py` | Patches `hbl.nsp`'s NPDM so homebrew may use core 3 (see Installing). |
+| `hbl_core3.py` | Patches `hbl.nsp`'s NPDM so homebrew may use core 3 (see [Overclocking](#overclocking-optional)). |
 
 A test cycle writes `.env`, pushes the NRO if it changed, launches, drives the
 game with sys-botbase, records the screen with SysDVR (RTSP), recovers, and
@@ -239,7 +412,7 @@ Diagnostics on the Switch (all in [docs/switches.md](docs/switches.md)):
 - Exits, aborts and faults leave `sdmc:/aw-nx/exit.txt` / `crash.txt` with a
   backtrace.
 
-## Notes for other NVK/Horizon ports
+### Notes for other NVK/Horizon ports
 
 - NVK on the Switch reported `timestampPeriod` in the wrong unit, so GPU timings
   read low. The runtime corrects for it (`runtime/gpu/vulkan/gpu_time.cpp`).
@@ -277,13 +450,32 @@ Diagnostics on the Switch (all in [docs/switches.md](docs/switches.md)):
 ## Credits
 
 [aw-recomp](https://github.com/yassinsolim/aw-recomp) and the recompilation
-projects it builds on, [mw2nx](https://github.com/kyokoxdev/mw2nx) (the Switch
-approach and the Mesa patches in `switch/patches/`),
+projects it builds on (see its [credits](https://github.com/yassinsolim/aw-recomp#credits)),
+[mw2nx](https://github.com/kyokoxdev/mw2nx) by kyokoxdev (the Switch approach
+and the Mesa patches in `switch/patches/`),
 [danfromtico/mesa-switch](https://github.com/danfromtico/mesa-switch) (NVK on
 Horizon), [XenonRecomp](https://github.com/hedge-dev/XenonRecomp),
-[devkitPro/libnx](https://github.com/switchbrew/libnx), Atmosphere,
-sys-botbase and SysDVR. See [THIRD_PARTY.md](THIRD_PARTY.md).
+[devkitPro and libnx](https://github.com/switchbrew/libnx),
+[Atmosphère](https://github.com/Atmosphere-NX/Atmosphere),
+[Horizon-OC](https://github.com/Horizon-OC/Horizon-OC),
+[sys-botbase](https://github.com/olliz0r/sys-botbase),
+[SysDVR](https://github.com/exelix11/SysDVR) and
+[QR Code generator](https://github.com/nayuki/QR-Code-generator) by Project
+Nayuki. The licences: [THIRD_PARTY.md](THIRD_PARTY.md).
 
-## License
+## Licence
 
-GPL-3.0, matching aw-recomp and mw2nx.
+The code in this repository is licensed under the
+[GNU General Public License v3.0](LICENSE), as the projects it derives from
+are. Third-party components keep their own licences
+([THIRD_PARTY.md](THIRD_PARTY.md)).
+
+## Disclaimer
+
+This is an unofficial fan project. It is not affiliated with, endorsed by or
+sponsored by Activision, Sledgehammer Games, High Moon Studios, Microsoft or
+Nintendo. *Call of Duty* and *Call of Duty: Advanced Warfare* are trademarks of
+Activision Publishing, Inc.; *Xbox 360* and *Xbox LIVE* are trademarks of
+Microsoft; *Nintendo Switch* is a trademark of Nintendo. No game content is
+distributed here: you need your own legally obtained copy of the game, and what
+you build from it is for your own use only.
