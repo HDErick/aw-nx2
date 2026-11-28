@@ -48,6 +48,19 @@ namespace
 
     constexpr uint32_t AlignDown(uint64_t value) { return uint32_t(value & ~uint64_t(kChunk - 1)); }
     constexpr uint64_t AlignUp(uint64_t value) { return (value + kChunk - 1) & ~uint64_t(kChunk - 1); }
+    // A host address rounded up to a chunk. A 2 MB block of the space whose
+    // address and memory are both 2 MB-aligned is mapped by the kernel with one
+    // page-table entry instead of 512 4 KB ones, and the processor's TLB then
+    // covers the guest's few hundred megabytes in use instead of missing every
+    // few megabytes: a miss costs as much as the memory access itself on these
+    // cores (100 to 170 ns). So the space, each range's heap backing and its
+    // alias all start on a chunk. Before, the space and the aliases were found
+    // with virtmem's guard, which is no alignment, and the backings were
+    // aligned to a page: every access went through 4 KB pages.
+    void* AlignedChunk(void* at)
+    {
+        return at ? reinterpret_cast<void*>((uintptr_t(at) + kChunk - 1) & ~uintptr_t(kChunk - 1)) : nullptr;
+    }
 
     // A real handle to this process: the code-memory calls refuse the
     // CUR_PROCESS_HANDLE pseudo-handle. hbloader passes one; anything else that
@@ -99,7 +112,7 @@ namespace
     // each view, start among them. Whole chunks only.
     bool MapRange(uint32_t start, uint32_t size, std::initializer_list<uint32_t> views)
     {
-        void* backing = memalign(0x1000, size);
+        void* backing = memalign(kChunk, size);
         if (!backing)
         {
             LOGE("guest memory: no %u MB in the heap for %08X", size >> 20, start);
@@ -109,7 +122,8 @@ namespace
         std::memset(backing, 0, size);
 
         virtmemLock();
-        void* alias = virtmemFindCodeMemory(size, 0x1000);
+        // A chunk more than the range, so it can start on a chunk inside it.
+        void* alias = AlignedChunk(virtmemFindCodeMemory(size + kChunk, 0x1000));
         Result rc = alias ? svcMapProcessCodeMemory(g_process, uintptr_t(alias), uintptr_t(backing), size)
                           : MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
         virtmemUnlock();
@@ -227,7 +241,7 @@ uint8_t* guest::Initialise()
     }
 
     virtmemLock();
-    void* space = virtmemFindAslr(kSpace, 0x1000);
+    void* space = AlignedChunk(virtmemFindAslr(kSpace + kChunk, 0x1000));
     VirtmemReservation* reservation = space ? virtmemAddReservation(space, kSpace) : nullptr;
     virtmemUnlock();
     if (!reservation)
@@ -236,7 +250,7 @@ uint8_t* guest::Initialise()
         return nullptr;
     }
     g_base = static_cast<uint8_t*>(space);
-    LOGI("guest base %p", g_base);
+    LOGI("guest base %p, on 2 MB blocks", g_base);
 
     const uint32_t image = uint32_t(PPC_IMAGE_BASE);
     const uint32_t tableBase = uint32_t(PPC_IMAGE_BASE + PPC_IMAGE_SIZE);
