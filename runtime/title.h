@@ -78,6 +78,10 @@
 #define T_D3D_Present          82119608   // the disc's, instruction for instruction (2096 bytes)
 #define T_D3D_ArenaWait        8210D670   // the same (180 bytes)
 #define T_D3D_GpuWaitPoll      82119F00   // the disc's sub_8210EFD8, instruction for instruction
+// The shaders handed to the renderer as the title loads them
+// (shader_preload.cpp), as in the disc's multiplayer and the campaign below.
+#define T_D3D_InitPixelShader  82110F58   // the same eleven stores as the campaign's sub_820DB2B8
+#define T_D3D_PatchVertexFetches 8211F818 // the only function with the four immediates
 // XModelGetLodForDist(model, distance for the meshes, distance for the cull)
 // -> which of the model's meshes, or -1 (model_detail.cpp). The disc's
 // sub_8235C988 in other code: bltlr and mulli where the disc branches and shifts.
@@ -350,6 +354,10 @@
 // without a change). Its seven callers include the arena wait above and
 // the fence wait (sub_821039A8), a seventh of the render thread spinning.
 #define T_D3D_GpuWaitPoll      8210EFD8
+// The shaders handed to the renderer as the title loads them
+// (shader_preload.cpp), as in the campaign below.
+#define T_D3D_InitPixelShader  82105DD0   // the same eleven stores as the campaign's sub_820DB2B8
+#define T_D3D_PatchVertexFetches 821148B0 // the only function with the four immediates
 // XModelGetLodForDist (model_detail.cpp): the campaign's sub_824D7188 word for word
 #define T_XModelGetLodForDist  8235C988
 #define T_DEV_PresentInterval  14000u     // the flip packet writer, sub_8210D9A0, is the campaign's word for word
@@ -581,6 +589,15 @@
 // The poll every one of D3D's waits on the GPU calls between checks
 // (multiplayer's sub_8210EFD8 instruction for instruction; seven callers).
 #define T_D3D_GpuWaitPoll      820DF6B0
+// The shaders handed to the renderer as the title loads them
+// (shader_preload.cpp), so they compile during the level's load and not at
+// its first draws: without them a new player's first visit to each place
+// compiled every shader in play. MW2's sub_820B8B58 store for store -- the
+// 40-byte resource header cleared, type 7, one reference, the program at +24.
+#define T_D3D_InitPixelShader  820DB2B8
+// MW2's sub_820B6B10 and MW3's sub_820A4468: the only function with their
+// four large immediates (22413312, 3145728, -1077542912, -1077936128).
+#define T_D3D_PatchVertexFetches 820E54C0
 // XModelGetLodForDist(model, distance for the meshes, distance for the cull)
 // -> which of the model's meshes, or -1 (model_detail.cpp). Its callers pass
 // the distance to the view times the two scales R_RegisterDvars' r_clampLodScale
