@@ -172,15 +172,10 @@ public:
         // a relaunch of the title with the message as launch data, without end. So with no guest network (the SDK's
         // default) its sockets are the SDK's offline ones (port 55), on every host.
         if (!REXCVAR_QUERY(bool, guest_network)) rex::cvar::SetFlagByName("net_offline_sockets", "true");
-        // aw-nx (2026-11-29): the title works its exposure out on the processor from a 16x16 float resolve it reads
-        // from the texture's memory (aw-recomp's AW-BRINGUP, "The exposure"); with nothing written back the level is
-        // a white wash. So the emulated GPU reads resolves back unless the settings say otherwise, and only those of
-        // a page or less: the luminance one (4096 bytes written), not the frame's megabytes.
-        if (!rex::cvar::HasNonDefaultValue("readback_resolve")) {
-            rex::cvar::SetFlagByName("readback_resolve", "fast");
-            if (!rex::cvar::HasNonDefaultValue("readback_resolve_max_bytes"))
-                rex::cvar::SetFlagByName("readback_resolve_max_bytes", "4096");
-        }
+        // aw-nx (2026-11-29): the emulated GPU needs `--readback_resolve=fast --d3d12_readback_resolve=true
+        // --readback_resolve_max_bytes=4096 --render_target_path_d3d12=rov` for this title (the exposure, and the
+        // black picture after Seoul's fall; docs/aw-ultimate-notes.md). Setting them here by name was tried and did
+        // not take effect (run final1: the white wash, then black), so they stay command-line options for now.
 #if REX_PLATFORM_SWITCH
         // Before the Vulkan device exists (the graphics system creates it after this). Mesa's own disk cache
         // (fossilize file on the SD card) duplicates the renderer's pipeline cache file, and on the console its

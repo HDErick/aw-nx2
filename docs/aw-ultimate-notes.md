@@ -188,3 +188,49 @@ SDK's loader already takes.
 1. **Black after Seoul's fall** (`seoul2`, `seoul4`): the cause is not known.
 2. `tools/run_pc_verify.ps1`, the CG-13 census and the other censuses: not run yet (gameplay is there now).
 3. R3: [aw-renut-hooks.md](aw-renut-hooks.md).
+
+## After R2: the black picture, R3's second pass, the first console build (2026-11-29, later)
+
+**Black after Seoul's fall: the host's render target formats.** What was tried, each a run of the same pad script
+(`out/pc_runs/<name>`, not committed):
+
+| Run | Options | After the fall |
+|---|---|---|
+| `diag1`, `lim3` | readback of every resolve; a log line of what the title reads | black; the two luminance resolves (4096 bytes each, at `1E542000` / `1E543000`) hold no NaN or infinity, and read about 5.0 in every texel from the moment of the black (below 1 before) |
+| `lim4` | `readback_resolve_max_bytes=4096` (new: only the luminance resolves are written back, 2 instead of about 12 a frame) | black: the readback's megabytes over guest memory were not the cause |
+| `rov2` | the same and `render_target_path_d3d12=rov` | **plays on**: the city from the hotel floor, the weapon in hand and firing (the battery counts 30, 25, 22), the objective marker, to the run's end at 595 s, 260 s after the fall |
+
+So the fault is in the D3D12 path that keeps the console's render targets in the host's own formats; the path that
+keeps their bits exactly is right. Which format or blend it is was not narrowed. The four options (`--readback_resolve=fast
+--d3d12_readback_resolve=true --readback_resolve_max_bytes=4096 --render_target_path_d3d12=rov`) are command-line
+options: setting them by name in the app's `OnPreSetup` did not take effect (`final1`, no options: the white wash,
+then black at the same place, so the black needs no readback either). Earlier reading
+"the run without the readback options did not go black" was wrong: that run (`seoul3`) had not reached the place.
+The Install Disc's movies (`D:\english\drop_pod_glass_*.bik`, `seoul_load.bik`) are not found on the PC: the folder
+given as `renut_dlc_folder` holds extracted files, which the DLC reader leaves alone ("is not an Xbox 360 package").
+
+**R3** is in [aw-renut-hooks.md](aw-renut-hooks.md): the layout is in, 281 of 369 hook lines are placed, the build
+with the hooks on links. Renut has not drawn a frame: the game draws through command buffers, which are not bound.
+
+**The Switch build (R5's start).** Built in WSL (`/root/nx/aw-rebase`, a copy of this tree; devkitA64 r29, the NVK
+SDK of aw-nx, SPIRV-Cross and the tree's uam built for Linux, `glslangValidator` from apt, Python `xxhash`):
+`-DREXGLUE_SWITCH_NVK=ON -DKATAMARI_RENUT_HOOKS=OFF`, 62.6 MB. The shader cache source is made on Windows
+(`tools/renut_switch_shader_cache.py --pc app/out/pc`: no game shader yet, R4) and its path rewritten for WSL.
+Deployed with nxdev to `sdmc:/switch/aw-rebase/` with a `katamari.toml` (`gpu_plugin = "xenos"`,
+`banjo_renderer = "emulated"`, the pad script), the game from `sdmc:/aw-nx/game`, a profile of its own (no save of
+the player's touched).
+
+| | Seen on the console (OLED, in the hand, 98 % battery; the boot entry was **not** checked: the clocks are the log's) |
+|---|---|
+| Clocks read back | CPU 1020.0 MHz, GPU 460.8 MHz (the `apm` profile the base asks for; 307.2 before), memory 1331.2 MHz, 4 cores (mask 0xF) |
+| Runs | the title starts, 13 guest threads, the Bink threads decode, sound is mixed |
+| Frames | **9.4 a second, the picture black**: `VulkanPresenter: Failed to acquire the swapchain image` every 107 ms for the whole run (300 s); the profile's "window queue 0.0" |
+| A frame | 79 draws, 35 screens of scissor area, 2 submits; fences waited 27 times a second for 968 ms in all |
+| Threads, % of one core | sound mix 6.9, two Bink threads 5.3 and 5.2, GPU commands 3.5, a guest thread 3.4, main 3.2; CPU total 40 % of 400 |
+
+Not Seoul and not a frame time to compare: the emulated GPU's presenter does not get a swapchain image on NVK in
+this build (the base says of `banjo_renderer = "emulated"`: PC only), and each failed acquire costs a tenth of a
+second. The console's first real numbers need Renut on deko3d (R3's command buffers, then R4's shaders), or that
+presenter mended as a stopgap. `game_data_root` in the settings file comes too late (the folder is asked for before
+the file is read): the first launch ended with "--game_data_root was not provided"; the app now takes
+`sdmc:/aw-nx/game` when nothing names one.
