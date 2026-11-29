@@ -438,7 +438,10 @@ recompiled code (no address above 2 % of a thread's samples); what is not guest 
 of its samples in the event's mutex inside `NtSetEvent` (`PosixEvent::Set`), 3.9 % in the object table's mutex
 (`ObjectTable::LookupObject`) and 1.7 % in `NtClearEvent`'s, the Server 4.7 %, 2.6 % and 3.4 %: Horizon hands a
 released mutex to the thread that waits for it, which has no core yet. `thread_event_noop_lockfree` (a Set of a
-signalled event and a Reset of an unsignalled one take no mutex) is in the tree, not yet measured on the console.
+signalled event and a Reset of an unsignalled one take no mutex) is in the tree, off by default: it compiles for the
+console but has not run there yet (the A/B is staged: `hw/bins_ab/aw-rebase-ab.nro` and `hw/loop/loop_ab.json`, which
+installs under `sdmc:/switch/aw-rebase-ab`, with `--set thread_event_noop_lockfree=true` against `false`, and
+`--set global_lock_spin=2000` for the object table's lock).
 The render thread's own top is the vertex conversion (`ExpandElement<2>`, `ConvertVertices`, `memcpy`,
 `PagesClean`: about 34,000 draws in 10 s convert their range again because the stream was "written lately", and
 15,000 to 137,000 copies in 10 s are refused at the stream cache's cap, at 128 and at 384 MB alike).

@@ -123,6 +123,11 @@ REXCVAR_DEFINE_BOOL(thread_signal_skip_idle, true, "Threading",
                     "condition variable's notify (on Horizon always a syscall, svcSignalProcessWideKey, even with "
                     "nobody waiting): the waiters of each condition are counted under its own mutex. false = notify "
                     "on every signal, as before");
+REXCVAR_DEFINE_BOOL(thread_event_noop_lockfree, false, "Threading",
+                    "aw-nx (off until a console run has measured it): setting an event that is signalled already, "
+                    "or resetting one that is not, takes no mutex (nothing changes). false = the event's mutex on "
+                    "every Set and Reset, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // renut-ultimate (2026-11-20, port 192): TFU-nx's of 2026-11-13, as S4ep1-nx carries it (github.com/FurryLilManChild/
 // S4ep1-nx, GPL-3.0, 0.5.1). TFU's Switch test 8 had 11 % of the game's main thread inside NtReleaseSemaphore (the host
 // mutex and notify_all) in the scenes that missed 30 fps: notify_all woke every thread blocked on the semaphore for each
@@ -836,6 +841,14 @@ class PosixCondition<Event> : public PosixConditionBase {
   virtual ~PosixCondition() = default;
 
   bool Signal() override {
+    // aw-nx (2026-11-29, thread_event_noop_lockfree): a Set of an event that is signalled already changes nothing
+    // (nobody is blocked on a signalled event: a wait takes the signal or returns at once), so it takes no mutex.
+    // On Horizon a released mutex is handed to the thread waiting for it, which may have no core yet: Advanced
+    // Warfare's main thread stood 11 % of its samples in this mutex inside NtSetEvent (the console's sampler, Seoul),
+    // the Server 5 %. As if the Set had come just before the next wait; a Reset of an unsignalled event likewise.
+    if (NoopLockfreeOn() && __atomic_load_n(&signal_, __ATOMIC_ACQUIRE)) {
+      return true;
+    }
 #if defined(__SWITCH__)
     // sasrt-nx (2026-11-10; port 65, thread_event_address_wait): the blocked threads sleep on address_'s word; an
     // auto-reset Set that finds one blocked releases it (a grant), a manual-reset Set every one blocked now.
@@ -868,6 +881,9 @@ class PosixCondition<Event> : public PosixConditionBase {
   }
 
   void Reset() {
+    if (NoopLockfreeOn() && !__atomic_load_n(&signal_, __ATOMIC_ACQUIRE)) {
+      return;  // aw-nx (thread_event_noop_lockfree): not signalled already
+    }
     auto lock = std::unique_lock<std::mutex>(mutex_);
     signal_ = false;
   }
@@ -965,6 +981,10 @@ class PosixCondition<Event> : public PosixConditionBase {
     if (!manual_reset_) {
       signal_ = false;
     }
+  }
+  static bool NoopLockfreeOn() {
+    static const bool on = REXCVAR_GET(thread_event_noop_lockfree);
+    return on;
   }
   bool signal_;
   const bool manual_reset_;
