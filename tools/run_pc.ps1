@@ -10,7 +10,10 @@
 # (a fresh profile: an empty folder); -License N passes --license_mask=N (an XBLA game: 1 the full game, 0 the
 # trial; the SDK's default is 0). Not given: not passed.
 param([int]$Seconds = 90, [string]$Name = "run", [int]$Every = 15, [string]$Extra = "", [switch]$Visible,
-      [string]$Game = "D:/beautifulkatamari/game", [int]$License = -1, [string]$UserData = "")
+      [string]$Game = $env:AW_GAME, [int]$License = -1, [string]$UserData = "")
+# aw-nx: the game is the extracted Game Disc's folder or its .iso (sdk: Runtime::SetupVfs mounts a file as a disc
+# image); -Game, or AW_GAME in the environment.
+if (-not $Game) { Write-Error "run_pc: give -Game <folder or .iso> or set AW_GAME"; exit 2 }
 $root = Split-Path -Parent $PSScriptRoot
 $dir = Join-Path $root "app\out\pc"
 $exe = Join-Path $dir "renut.exe"

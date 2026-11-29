@@ -1,3 +1,21 @@
+<h1 align=center>aw-nx, branch <code>rebase</code></h1>
+
+Call of Duty: Advanced Warfare's Nintendo Switch port being rebuilt on
+[renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) by **ChanseyIsTheBest** (GPL-3.0):
+the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) by Tom Clay (BSD-3-Clause) with StevensND's Horizon layer, and
+the Renut renderer on deko3d. **Renut used with the author's permission (ChanseyIsTheBest).** The released port is
+branch `main` (v0.3.0); this branch replaces it only once it is faster at stock clocks. Nothing here contains the game or
+code generated from it: the player's own discs are the input.
+
+- What is done and how far it runs: [docs/aw-ultimate-notes.md](docs/aw-ultimate-notes.md)
+- The inventory and the order of work: [docs/ultimate-rebase-plan.md](docs/ultimate-rebase-plan.md)
+- The base commit this tree is at: [docs/ultimate-sync.md](docs/ultimate-sync.md)
+- Credits and licences: the base's own, below, and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+The base's README follows unchanged.
+
+---
+
 <h1 align=center>renut_nx_ultimate_base</h1>
 
 <p align=center>The Renut renderer for Nintendo Switch ports of Xbox 360 games, with every universal fix and optimisation of the ports so far in one place.</p>
