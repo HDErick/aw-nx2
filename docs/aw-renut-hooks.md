@@ -6,7 +6,7 @@ Renut stands at Beautiful Katamari's XDK 2.0.5632, 369 hook lines. No tree of a 
 which compare two generated trees, have no reference: the hooks are placed from this executable alone, each with its
 evidence, and their argument registers are read by hand.
 
-State on 2026-11-29: **229 of the 369 hook lines placed** (222 state functions, 7 by hand), 140 unhooked. Nothing
+State on 2026-11-29: **230 of the 369 hook lines placed** (222 state functions, 8 by hand), 139 unhooked. Nothing
 is registered yet: the build still has `KATAMARI_RENUT_HOOKS=OFF`, and the PC runs use `--gpu_plugin=xenos
 --banjo_renderer=emulated`.
 
@@ -52,13 +52,21 @@ Renut's hooks number the render states 10 to 100 and the sampler states 0 to 19,
 records before ZEnable, and all 222 state hooks are placed. Not yet checked: the hooks' bodies
 (`d3d_native_state.cpp` reads Katamari's table address and device offsets: the next step).
 
-## Placed by hand: 7
+## Placed by hand: 8
 
 In `tools/renut_hook_map_aw.txt`, each with its evidence: `D3DDevice_Swap`, `D3DDevice_SetRingBufferParameters` and
 `D3D_CDevice_Uninitialize` by the imports they call; `D3DBaseTexture_GetLevelCount`, `D3DResource_GetType`,
 `D3DArrayTexture_UnlockRect` and `D3D_BlockSizeOfGpuFormat` by exact signature in both tables and their code read.
-The three found by imports have their **arguments unchecked**: LTCG drops constant arguments (Sonic 4's and Asura's
-CreateDevice and Present take none or one, `docs/xdk-notes.md`).
+The three found by imports keep the registers their handlers take (the entries' instructions are in the map file):
+Swap (device, front buffer, parameters), SetRingBufferParameters (device, parameters), Uninitialize (device). LTCG
+dropped none of these; it does drop constant arguments elsewhere (Sonic 4's and Asura's CreateDevice and Present take
+none or one, `docs/xdk-notes.md`), so every further hook gets the same check.
+
+`Direct3D_CreateDevice` is `820DFAB0`: the one function of the library that allocates 24832 bytes; it aligns the
+block to 128 and zeroes 24704 bytes, so **the device is 0x6080 bytes** here (Katamari 0x5700; Asura's 2.0.20871 and
+rehatched-nx's 2.0.9407 are 0x6080 too, `docs/xdk-notes.md`). Its entry reads r4, r6, r7 and r8, the handler's type,
+flags, parameters and out pointer in the handler's order. `d3d.h`'s `kDeviceAllocSize` is still Katamari's: step 1
+below.
 
 ## Next, in order
 

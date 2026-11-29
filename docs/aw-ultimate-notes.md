@@ -125,19 +125,66 @@ functions registered.
 |---|---|---|
 | `boot1` | The disc image mounted; both Install Disc packages registered and read in place ("DLC: 2 package(s) read in place ... (nothing unpacked)"); the instruction forms self-check "44534 of 44534 results as expected"; five guest threads; `SetInterruptCallback(820DF010, ...)`; then **"Call to invalid or unregistered function at guest address 0x826578E0"** (lr `826576A0`, a virtual call) | 1.0 s of log |
 | `boot2`, after the fixpoint | Past that: 13 guest threads, the audio endpoint opened and "render driver client 0 registered (callback 8266DAD0)", two notification listeners, the fastfile loads begin (`update:\...` paths fail as no update device is mounted; no failure is logged for the disc's own). Then the title calls **`XamLoaderLaunchTitle '\Device\Harddisk0\Partition1\default.xex'` with 1016 bytes of launch data** and the PC host ends ("Execution complete") | 0.5 s after the first guest thread; no frame presented, **no screenshot** |
+| `boot3` | The relaunch carried across on the PC (below) and its launch data logged: **"Error during initialization: WARNING: Couldn't allocate IP port"**. A fatal `Com_Error`, so the title relaunched itself without end | `[loader] launch data head ... text:` |
+| `boot5` | With `--net_offline_sockets=true` past that; then the process ended with no log line: `std::abort` from `ppc_longjmp` (the next `Com_Error`), its stack in `boot5/crash.txt` | post-codegen bug, below |
+| `boot6` | **The title screen** ("Press START") at 30 s, the attract movie at 80 s | `boot6/captura_003_0030s.png`, `captura_008_0080s.png` |
+| `menu8` | From an empty profile by `--input_script`: Brightness, Safe Area Adjustment, **the main menu**, Campaign, New Game, the autosave notice, Select Difficulty, Seoul's loading movie, the Exo Type card, **Seoul's drop pod** | `menu8/sheet.jpg`, `sheet_b.jpg` |
+| `seoul1` | In Seoul: "Tap X to Pull Lever" (failed twice, "You failed to save your Squad Mate", then passed), the harness, "Press RS to Open Hatch" (the script had no stick click yet). The picture is washed white: the exposure (below). `savegame.svg` (1,181,497 bytes) is in the profile after it, and the next runs' logs open it at the menu (`[save] open 'savegame.svg' (root save0)`) | `seoul1/sheet_a.jpg`, `sheet.jpg` |
+| `seoul2` (`--readback_resolve=fast`), `seoul4` (`full`) | The exposure right; the hatch opens, **Seoul's skyline**, the fall through the building; then the picture is **black (every pixel 0) to the end of the run**, 150 s, with no error in the log and the title still reading its files | `seoul2/sheet_a.jpg`, `seoul4/sheet.jpg` |
 
-So the PC run does not reach a picture yet.
+**What was wrong, and what was changed:**
+
+1. **The relaunch was a fatal error, not a hand-over.** An IW engine's fatal `Com_Error` writes its message as launch
+   data and launches its own executable again, to show the message at the next start. The message was the network
+   start-up's: `socket()` fails with the SDK's default `guest_network = false`. aw-recomp's runtime never met it
+   because its sockets always open (`runtime/kernel/net.cpp`). Fixed in the app (`renut_app.h`, `OnPreSetup`): without
+   `guest_network` the title gets the SDK's offline sockets (`net_offline_sockets`, port 55), on every host.
+2. **The relaunch itself on the PC host** (`sdk/src/kernel/xam/xam_info.cpp`): as on the Switch, the launch data goes
+   to `relaunch.bin` beside the program, the same command line is started as a new process, and this one ends; the
+   next start's `XamLoaderGetLaunchData` answers from the file. The Switch path is unchanged. `tools/run_pc.ps1`
+   follows the new process and leaves none behind. The launch data's head and printable runs are logged at every
+   `XamLoaderLaunchTitle`. The real use, the campaign's hand-over to the multiplayer's executable, is another program
+   and is not built yet (R6).
+3. **`ppc_longjmp` aborted** (`tools/leaf_dead_stores.py`): the generator's `ppc_setjmp` / `ppc_longjmp` are not
+   `name(ctx, base)` calls, so the liveness passes took them to read nothing and `tools/dead_ctx_defs.py` left out
+   the load of the buffer's address into r3 before `longjmp`. The host map had no such buffer: `std::abort`. Both
+   now read every register. A bug of the base's tool for a title with `setjmp_address`.
+4. **Diagnosis kept:** `app/src/aw/engine_log.cpp` logs `Com_Error` and the Lua library's errors (aw-recomp's
+   addresses); the PC crash report (`logs/crash.txt`) also takes `abort()`; `input_script` knows the stick clicks
+   `LS` and `RS`.
+
+**The first-run screens by script.** Brightness shows "Press A to continue" only after the brightness was moved, and
+Safe Area Adjustment after a stick move (the d-pad moves the first, not the second); `A` is ignored for a few seconds
+after each. What works from an empty profile, whatever the timing: `START`, then every 7 s `LSLEFT@0.8`, `LSRIGHT@0.8`
+(2 s later), `A` (2.5 s after that), until the loading movie.
+
+**The exposure** (aw-recomp's AW-BRINGUP, "The exposure"): the title reads its scene luminance back from a resolved
+16x16 float texture. The SDK's emulated GPU answers with `--readback_resolve=fast --d3d12_readback_resolve=true`
+(`seoul2`); without them Seoul is a white wash (`seoul1`). Renut needs its own answer (R3 / R5).
+
+**`update:`.** The title update's package (`tu00000015_00000000`), as R0 extracted it, holds the two patches,
+`default.xexp` and `default_mp.xexp`, and nothing else. The campaign's generated code is of the disc's `default.xex`,
+as aw-recomp's campaign was (its hooks' addresses are that image's), so `update:` stays unmounted for this program:
+the SDK applies a patch it finds at `update:\default.xexp` (`user_module.cpp`), and a patched image under code
+generated from the unpatched one cannot run [INFERENCE: not tried]. The `update:\*.ff` opens in the log fail and the
+title goes on to `D:\`, as it must on a console with no update [INFERENCE]. Title update 17 is the multiplayer's
+third program (R7): generated from the patched image, with `--update_data_root` on the update's folder, which the
+SDK's loader already takes.
+
+**The kernel checklist** (ultimate-rebase-plan.md), against these runs:
+
+| | State |
+|---|---|
+| 1. The imported kernel variables | passed by running: the device is made (`VdHSIOCalibrationLock` around `VdRetrainEDRAM`) and frames are presented |
+| 2. `NtCreateSemaphore` with four arguments | the SDK's has four (`xboxkrnl_threading.cpp`); XAudio2 starts ("render driver client 0 registered") |
+| 3. The XAudio2 callback handed the address of its context word | the SDK wraps the argument as Xenia does (`audio_system.cpp`, `wrapped_callback_arg`); sound itself not checked: the runs are muted |
+| 4. `XamUserGetDeviceContext` failing for players not signed in | the SDK fails for users other than 0 (`xam_input.cpp`); the menus take the pad's input |
+| 5. The imports list | the only stubs logged in any run: `XamVoiceSetMicArrayIdleUsers` (4 times) and `XamBackgroundDownloadSetMode` (twice) |
+| 6. Kernel objects' lock under load, the sound thread, sockets off the game threads | not measured (a performance item: R8) |
+| 7. Checkpoints to the save | a save is written in Seoul and opened again by the next run; whether Resume Game was the entry the script chose was not looked at. Later checkpoints, the hand-over to the multiplayer and the "corrupt Content Pack" notice not reached |
 
 **Next blockers, in order:**
 
-1. **The title's relaunch of itself.** 1016 bytes is the 0x3F8-byte launch data aw-recomp's notes describe
-   (`XamLoaderGetLaunchData`). The SDK carries a self-relaunch across on the Switch only (`xam_relaunch_self`, port
-   205: `relaunch.bin` and the homebrew loader); on the PC `XamLoaderLaunchTitle` terminates. Needed: why the campaign
-   relaunches at once (aw-recomp's runtime booted this executable without it [UNVERIFIED which answer differs: the
-   sign-in state, the installed packages, a missing file]), and a PC form of the relaunch for the cases that are real
-   (the campaign-to-multiplayer hand-over is one).
-2. **`update:`**: mount the title update's files (`--update_data_root`) or confirm the title only probes it.
-3. The kernel checklist of ultimate-rebase-plan.md: every import on the list exists in the SDK by name (grep of
-   `sdk/src/kernel`; `XamBackgroundDownloadSetMode` and the six ducker calls as stubs). Seen at run time so far only:
-   `XamVoiceSetMicArrayIdleUsers` logged as a stub four times. None of the seven items is tested yet.
-4. `tools/run_pc_verify.ps1`, the CG-13 census and the other censuses need gameplay: not run.
+1. **Black after Seoul's fall** (`seoul2`, `seoul4`): the cause is not known.
+2. `tools/run_pc_verify.ps1`, the CG-13 census and the other censuses: not run yet (gameplay is there now).
+3. R3: [aw-renut-hooks.md](aw-renut-hooks.md).

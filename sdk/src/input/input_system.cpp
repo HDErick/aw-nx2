@@ -45,7 +45,8 @@ REXCVAR_DEFINE_STRING(input_backend, "sdl", "Input", "Input backend: sdl, xinput
 REXCVAR_DEFINE_BOOL(guide_button, false, "Input", "Enable guide button pass-through");
 REXCVAR_DEFINE_STRING(input_script, "", "Input",
                       "Test automation: button presses for user 0 as 'seconds:button,...' counted from the first input "
-                      "poll (buttons A B X Y START BACK UP DOWN LEFT RIGHT LB RB), each held 0.2 s, or as long as "
+                      "poll (buttons A B X Y START BACK UP DOWN LEFT RIGHT LB RB, the stick clicks LS RS), each held "
+                      "0.2 s, or as long as "
                       "'@seconds' after the name says; the sticks pushed all the way with LSUP LSDOWN LSLEFT LSRIGHT "
                       "and RSUP RSDOWN RSLEFT RSRIGHT (e.g. '30:LSUP@2.5'), the triggers pulled all the way with LT RT "
                       "(e.g. '90:RT@300'). While set, user 0 always has a pad "
@@ -394,7 +395,9 @@ std::vector<ScriptedPress> ParseInputScript(const std::string& text) {
       static const std::pair<const char*, uint16_t> kButtons[] = {
           {"UP", 0x0001},    {"DOWN", 0x0002}, {"LEFT", 0x0004}, {"RIGHT", 0x0008}, {"START", 0x0010},
           {"BACK", 0x0020},  {"LB", 0x0100},   {"RB", 0x0200},   {"A", 0x1000},     {"B", 0x2000},
-          {"X", 0x4000},     {"Y", 0x8000}};
+          {"X", 0x4000},     {"Y", 0x8000},
+          // aw-nx (2026-11-29): the stick clicks (Advanced Warfare's "Press RS to Open Hatch").
+          {"LS", 0x0040},    {"RS", 0x0080}};
       for (const auto& [button, bits] : kButtons)
         if (name == button) out.push_back({seconds, bits, hold});
       static const struct {

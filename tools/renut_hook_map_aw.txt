@@ -6,9 +6,11 @@
 # hand here, as no reference tree of this XDK exists).
 #
 # Found by the imports they alone call (app/generated, `__imp__Vd*(ctx, base)`):
-D3DDevice_Swap                     820D9030 the only caller of VdSwap (also VdGetSystemCommandBuffer, VdPersistDisplay); aw-recomp's T_D3D_Present. Arguments not checked yet
-D3DDevice_SetRingBufferParameters  820DF1F0 the only caller of VdInitializeRingBuffer (and of VdEnableRingBufferRPtrWriteBack). Arguments not checked yet
-D3D_CDevice_Uninitialize           820ECF70 calls VdShutdownEngines and VdSetGraphicsInterruptCallback, as Katamari's (the other VdShutdownEngines caller, 820ECBF8, sets no callback). Arguments not checked yet
+D3DDevice_Swap                     820D9030 the only caller of VdSwap (also VdGetSystemCommandBuffer, VdPersistDisplay); aw-recomp's T_D3D_Present. Its entry keeps r3, r4 and r5 (mr r31,r3; mr r28,r4; mr r21,r5), the hook's (device, front buffer, parameters), and copies 24 bytes from r4 + 28
+D3DDevice_SetRingBufferParameters  820DF1F0 the only caller of VdInitializeRingBuffer (and of VdEnableRingBufferRPtrWriteBack). Its entry keeps r3 and r4 (mr r31,r3; mr r27,r4), the hook's (device, parameters)
+D3D_CDevice_Uninitialize           820ECF70 calls VdShutdownEngines and VdSetGraphicsInterruptCallback, as Katamari's (the other VdShutdownEngines caller, 820ECBF8, sets no callback). Its entry reads r3 only (the device; fields up to +24592), the hook's (device)
+# Found by what it allocates:
+Direct3D_CreateDevice              820DFAB0 the only function of the library that asks for 24832 bytes (li r3,24832): it aligns the block to 128, zeroes 24704 bytes (the device, 0x6080) and stores 0 through r8 first. Its entry keeps r4, r6, r7 and r8, the hook's (adapter, type r4, unused, flags r6, parameters r7, the device's address out r8); d3d.h's kDeviceAllocSize is still Katamari's 0x5700
 # Found by tools/xdk_sigmatch.py with both tables (Katamari 2.0.5632, Poker Smash 2.0.6534): one hit each, the same
 # address from both, the code read (out/renut_map/sigfind_*.txt). None reads the device.
 D3DBaseTexture_GetLevelCount       820D1AA8 exact signature in both tables; ((word at +44 >> 6) & 15) + 1
