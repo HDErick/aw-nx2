@@ -73,6 +73,13 @@ else()
     # The Linux binary finds libdxcompiler next to it.
     set(RENUT_DXC env "LD_LIBRARY_PATH=${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/lib/x64" "${RENUT_DXC_BIN_DIR}/dxc-linux")
 endif()
+# aw-nx (2026-11-29): a Switch build on a Linux host: the tool takes one path and sets the library path itself
+# (the three-word command above was three arguments to it).
+if(CMAKE_HOST_WIN32)
+    set(RENUT_DXC_PROGRAM "${RENUT_DXC}")
+else()
+    set(RENUT_DXC_PROGRAM "${RENUT_DXC_BIN_DIR}/dxc-linux")
+endif()
 
 # renut_host_shader(<target> <stem> <profile>) compiles gpu/shaders/host/<stem>.hlsl
 # to SPIR-V (always) and DXIL (Windows), as headers exposing
@@ -120,7 +127,7 @@ function(renut_host_shader TARGET STEM PROFILE)
         add_custom_command(
             OUTPUT "${out}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${RENUT_GPU_GEN_DIR}/host_shaders"
-            COMMAND "${PYTHON_EXECUTABLE}" "${tool}" --dxc ${RENUT_DXC} --spirv-cross "${BANJO_DEKO3D_SPIRV_CROSS}"
+            COMMAND "${PYTHON_EXECUTABLE}" "${tool}" --dxc "${RENUT_DXC_PROGRAM}" --spirv-cross "${BANJO_DEKO3D_SPIRV_CROSS}"
                     --uam "${BANJO_DEKO3D_UAM}" --profile ${PROFILE} --stem ${STEM} --src "${src}" --out "${out}"
             DEPENDS "${src}" ${host_includes} "${tool}" "${CMAKE_SOURCE_DIR}/../tools/deko3d_glsl.py"
             COMMENT "Compiling host shader ${STEM}.hlsl (${PROFILE}, deko3d)"

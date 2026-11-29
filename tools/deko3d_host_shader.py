@@ -34,9 +34,14 @@ def main():
         spv = os.path.join(tmp, a.stem + '.spv')
         vk = os.path.join(tmp, a.stem + '.vk.glsl')
         dksh = os.path.join(tmp, a.stem + '.dksh')
+        # aw-nx (2026-11-29): the vendored Linux DXC finds libdxcompiler.so in dxc-bin/lib/x64, beside its bin/x64.
+        env = dict(os.environ)
+        if os.name != 'nt':
+            lib = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(a.dxc)))), 'lib', 'x64')
+            env['LD_LIBRARY_PATH'] = lib + os.pathsep + env.get('LD_LIBRARY_PATH', '')
         r = subprocess.run([a.dxc, '-T', a.profile, '-E', 'main', '-HV', '2021', '-all-resources-bound',
                             '-Wno-ignored-attributes', '-spirv', '-fvk-use-dx-layout', '-DBANJO_DEKO3D', a.src, '-Fo', spv],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, env=env)
         if r.returncode != 0:
             sys.exit(f'deko3d_host_shader: DXC failed for {a.src}:\n{r.stdout}{r.stderr}')
         r = subprocess.run([a.spirv_cross, spv, '--version', '460', '--vulkan-semantics', '--relax-nan-checks',
