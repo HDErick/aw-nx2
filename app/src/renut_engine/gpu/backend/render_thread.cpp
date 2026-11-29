@@ -1502,6 +1502,11 @@ uint64_t FramesDone() {
   return g_frames_done;
 }
 
+uint64_t FramesQueued() {
+  std::lock_guard lock(g_mutex);
+  return g_frames_queued;
+}
+
 void Drain() {
   BeforePush();  // vivapinata-nx (2026-11-11): nothing waits on work still held back
   FlushRunIfOwner();  // ssasr-nx (the thread batch F3): this thread's open run published (Drain waits for it)

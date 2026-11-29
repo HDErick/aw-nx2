@@ -719,6 +719,8 @@ u32 LockResource(u32 resource, u32 mip_lock, u32 base_address, u32 mip_address, 
       RGPU_INFO("[katamari] texture lock: resource {:08X} type {} address {:08X} size {} flags {:X}", resource,
                 common & 0xF, address, size, flags);
   }
+  if ((common & 0xF) == 3 && (flags & 0x10))  // aw-nx (2026-11-29): the CPU reads a texture a resolve wrote
+    detail::DeliverResolveReadbackAtLock(address & 0x1FFFF000u);
   u32 fenced = resource;
   if ((common & 0xF) == 4 && (common & 0x40000000u) && u32(r[6]))
     fenced = r[6];  // a texture level: its texture

@@ -468,6 +468,11 @@ bool UnleashedCensusOn();
 void NoteHookResource(u32 header, u8 kind);
 void ForgetHookResource(u32 header);
 void NoteResourceLock(u32 resource, u32 bytes);
+// aw-nx (2026-11-29, aw_renut_readback_at_lock): a read-only lock of the texture at this physical address, on the
+// game thread: the resolve read back for it (draw.cpp, ResolveReadback) is written to guest memory now.
+namespace detail {
+void DeliverResolveReadbackAtLock(u32 guest_pa);
+}
 void NoteCommandBufferRun(const void *recording, u32 draws, uint64_t swap);
 std::string UnleashedCensusReport();
 std::string FastCensusReport();  // banjo-nx (2026-10-26, banjo_renut_diag_fast_census)

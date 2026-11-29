@@ -57,6 +57,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
 #include "renut_engine/gpu/render/textures.h"
 #include "renut_engine/gpu/render/vertex_format.h"
 #include "renut_engine/gpu/backend/video_internal.h"
+#include "renut_engine/gpu/backend/render_thread.h"  // aw-nx (2026-11-29): FramesDone / FramesQueued (the readbacks)
 #include "renut_engine/gpu/banjo_renut_tuning.h"
 #include "renut_engine/gpu/sasrt_gpu_round.h"  // sasrt-nx (2026-11-08): the GPU round
 #include "renut_engine/gpu/ultimate.h"
@@ -17016,6 +17017,7 @@ struct ResolveReadback {
   u32 width, height;
   u32 pitch_texels;
   bool tiled;
+  uint64_t frame;  // aw-nx: the game's frame the resolve is of (the frames the render thread had done when it ran)
 };
 constexpr u32 kReadbackMaxSide = 16;
 constexpr u32 kReadbackRowTexels = 64;  // D3D12: 256-byte rows
@@ -17023,6 +17025,39 @@ constexpr u32 kReadbackStride = kReadbackMaxSide * kReadbackRowTexels * 4, kRead
 std::vector<ResolveReadback> g_resolve_readbacks[kFramesInFlight];
 plume::RenderBuffer *g_resolve_readback_buffer[kFramesInFlight] = {};  // kept until exit
 uint64_t g_resolve_readbacks_done = 0;
+
+// aw-nx (2026-11-29, aw_renut_readback_at_lock; the owner: "heavy flicker"): written to guest memory when the slot's
+// fence was waited, a readback reached the game at whatever age the render thread's pace gave it, and while the game
+// was reading: Advanced Warfare locks its two 16x16 luminance textures in turn, a frame each, and its exposure
+// swung every frame or two when the render thread ran behind (docs/aw-ultimate-notes.md, "The flicker"). Now the
+// texels wait here, and the game thread's read-only lock of the texture (d3d/hooks/resource.cpp) writes the newest
+// that is kReadbackLockAge frames old or older: the slot of that frame was waited before the game thread could be
+// in this one (rr6_frames_ahead 0 or 1), so every lock gets the resolve of the same number of frames ago, whatever
+// the two threads' pace, and nothing is written under a read.
+constexpr uint64_t kReadbackLockAge = kFramesInFlight + 1;
+constexpr size_t kReadbackResultsKept = 32;  // a title that never locks them keeps this many (1 KB each)
+struct ReadbackResult {
+  ResolveReadback what;
+  u32 texels[kReadbackMaxSide * kReadbackMaxSide];  // rows of what.width
+};
+std::mutex g_readback_results_mutex;
+std::deque<ReadbackResult> g_readback_results;  // oldest first
+std::atomic<uint64_t> g_readback_locks_served{0};
+
+void WriteReadbackToGuest(const ResolveReadback &r, const u8 *texels, u32 row_texels) {
+  for (u32 y = 0; y < r.height; ++y) {
+    for (u32 x = 0; x < r.width; ++x) {
+      u32 texel;
+      std::memcpy(&texel, texels + (y * row_texels + x) * 4, 4);
+      const u32 place = r.tiled ? TiledOffset2D(x, y, r.pitch_texels, 2) : (y * r.pitch_texels + x) * 4;
+      if (u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa + place)) {
+        const u32 big = __builtin_bswap32(texel);
+        std::memcpy(guest, &big, 4);
+      }
+    }
+  }
+}
+
 
 bool ReadbackDestination(const HostTexture *dest) {
   return banjo::renut_gpu::ResolveReadbackOn() && dest && dest->width >= 1 && dest->height >= 1 &&
@@ -17044,7 +17079,8 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
     return;
   const u32 offset = u32(list.size()) * kReadbackStride;
   const bool one_texel = dest->width == 1 && dest->height == 1;
-  ResolveReadback readback{dest->base_page << 12, offset, dest->width, dest->height, 32, false};
+  ResolveReadback readback{dest->base_page << 12, offset, dest->width, dest->height, 32, false,
+                           render_thread::FramesDone()};
   if (!one_texel) {
     // The texture's first fetch constant word (the header's +0x1C): the pitch in 32-texel units, bits 22-30; tiled, 31.
     const auto *header = GuestPtr<const be_u32>(dest_texture_va);
@@ -17120,16 +17156,17 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
     for (const ResolveReadback &r : list) {
       u32 bits;
       std::memcpy(&bits, data + r.offset, 4);
-      for (u32 y = 0; y < r.height; ++y) {
-        for (u32 x = 0; x < r.width; ++x) {
-          u32 texel;
-          std::memcpy(&texel, data + r.offset + (y * kReadbackRowTexels + x) * 4, 4);
-          const u32 place = r.tiled ? TiledOffset2D(x, y, r.pitch_texels, 2) : (y * r.pitch_texels + x) * 4;
-          if (u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa + place)) {
-            const u32 big = __builtin_bswap32(texel);
-            std::memcpy(guest, &big, 4);
-          }
-        }
+      if (banjo::renut_gpu::ReadbackAtLockOn() && render_thread::FramesQueued()) {
+        ReadbackResult result;
+        result.what = r;
+        for (u32 y = 0; y < r.height; ++y)
+          std::memcpy(result.texels + y * r.width, data + r.offset + y * kReadbackRowTexels * 4, r.width * 4);
+        std::lock_guard lock(g_readback_results_mutex);
+        if (g_readback_results.size() >= kReadbackResultsKept)
+          g_readback_results.pop_front();
+        g_readback_results.push_back(result);
+      } else {
+        WriteReadbackToGuest(r, data + r.offset, kReadbackRowTexels);
       }
       // S4ep2-XBLA-nx: every one in and after a capture frame (the value the CPU gets, by guest address).
       if (g_resolve_readbacks_done++ < 4 || (g_resolve_readbacks_done & 0x3FF) == 0 || s4cap::g_active ||
@@ -17143,6 +17180,36 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
     buffer->unmap();
   }
   list.clear();
+}
+
+// aw-nx (2026-11-29, aw_renut_readback_at_lock): the game thread's read-only lock of the texture at `guest_pa`.
+void DeliverResolveReadbackAtLock(u32 guest_pa) {
+  if (!banjo::renut_gpu::ReadbackAtLockOn())
+    return;
+  const uint64_t now = render_thread::FramesQueued();
+  ReadbackResult found;
+  {
+    std::lock_guard lock(g_readback_results_mutex);
+    auto newest = g_readback_results.end();
+    for (auto it = g_readback_results.begin(); it != g_readback_results.end(); ++it)
+      if (it->what.guest_pa == guest_pa && it->what.frame + kReadbackLockAge <= now)
+        newest = it;  // oldest first: the last match is the newest
+    if (newest == g_readback_results.end())
+      return;
+    found = *newest;
+    std::erase_if(g_readback_results, [&](const ReadbackResult &r) {
+      return r.what.guest_pa == guest_pa && r.what.frame <= found.what.frame;
+    });
+  }
+  WriteReadbackToGuest(found.what, reinterpret_cast<const u8 *>(found.texels), found.what.width);
+  const uint64_t served = g_readback_locks_served.fetch_add(1, std::memory_order_relaxed);
+  if (served < 8 || (served & 0x3FF) == 0) {
+    float v;
+    std::memcpy(&v, found.texels, 4);
+    RGPU_INFO("[renut] resolve readback at the lock {}: guest {:08X} locked in frame {} gets frame {}'s resolve "
+              "(first texel {}) (aw_renut_readback_at_lock)",
+              served + 1, guest_pa, now, found.what.frame, v);
+  }
 }
 
 void CompleteMemExportsLocked(uint32_t slot) {

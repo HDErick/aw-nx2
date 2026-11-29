@@ -90,6 +90,7 @@ uint64_t QueueFrame(std::function<void()> work);
 void InstallLateInput();
 std::string LateInputReport();
 uint64_t FramesDone();
+uint64_t FramesQueued();  // aw-nx (2026-11-29): the frames the game thread has handed over (0: no render thread)
 
 // Waits until everything queued so far has run.
 void Drain();

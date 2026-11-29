@@ -287,6 +287,13 @@ REXCVAR_DEFINE_BOOL(sasrt_renut_resolve_readback, true, "Banjo/Enhancements",
                     "to its guest memory when its frame's GPU work is done, where the game's CPU locks and reads it (Sonic "
                     "Transformed's glow scales by it). Off: the CPU reads what the memory held (0 there: every glow 20x too dark)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// aw-nx (2026-11-29).
+REXCVAR_DEFINE_BOOL(aw_renut_readback_at_lock, true, "Banjo/Enhancements",
+                    "aw-nx: a resolve read back for the CPU (sasrt_renut_resolve_readback) reaches guest memory at the "
+                    "game's read-only lock of the texture, always the resolve of three frames before, instead of "
+                    "whenever its frame's GPU work was waited for (Advanced Warfare's exposure flickered with the "
+                    "render thread's pace). Off: as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // sasrt-nx (2026-10-21).
 REXCVAR_DEFINE_BOOL(sasrt_renut_exports_held, true, "Banjo/Enhancements",
@@ -586,6 +593,10 @@ bool ConstantF4PendingOn() {
 }
 bool ResolveReadbackOn() {
   static const bool on = REXCVAR_GET(sasrt_renut_resolve_readback);
+  return on;
+}
+bool ReadbackAtLockOn() {
+  static const bool on = REXCVAR_GET(aw_renut_readback_at_lock);
   return on;
 }
 bool ExportsHeldOn() {
