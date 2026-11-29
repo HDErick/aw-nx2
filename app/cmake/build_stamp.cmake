@@ -7,15 +7,28 @@
 # (sdk/src/ui/switch_crash_hooks.c), and the app logs it at start, so each log is tied to its NRO and ELF.
 execute_process(COMMAND git -C "${ROOT}" rev-parse --short=10 HEAD
                 OUTPUT_VARIABLE _commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE _r1)
+# aw-nx (2026-11-29): a tree copied without its .git (the Switch build's copy in WSL) takes the commit and its date
+# from RENUT_BUILD_COMMIT / RENUT_BUILD_DATE; the date (the commit's, so a build with nothing changed still relinks
+# nothing) is on the stamp, which the Switch build shows on screen at start (renut_engine/Fps.h).
 if(NOT _r1 EQUAL 0 OR _commit STREQUAL "")
     set(_commit "no-git")
+    if(NOT "$ENV{RENUT_BUILD_COMMIT}" STREQUAL "")
+        set(_commit "$ENV{RENUT_BUILD_COMMIT}")
+    endif()
+    set(_date "$ENV{RENUT_BUILD_DATE}")
+else()
+    execute_process(COMMAND git -C "${ROOT}" log -1 --format=%cs
+                    OUTPUT_VARIABLE _date OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+endif()
+if(NOT _date STREQUAL "")
+    set(_date " ${_date}")
 endif()
 execute_process(COMMAND git -C "${ROOT}" status --porcelain --untracked-files=no
                 OUTPUT_VARIABLE _dirty OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 if(NOT _dirty STREQUAL "")
     string(APPEND _commit "+changes")
 endif()
-set(_text "#define RENUT_BUILD_STAMP \"${NAME} ${KIND} build ${_commit}\"\n")
+set(_text "#define RENUT_BUILD_STAMP \"${NAME} ${KIND} build ${_commit}${_date}\"\n")
 set(_old "")
 if(EXISTS "${OUT}")
     file(READ "${OUT}" _old)

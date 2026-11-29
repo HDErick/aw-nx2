@@ -14,6 +14,7 @@ REXCVAR_DECLARE(bool, deadpool_fps_overlay_skip_empty);  // renut_engine/FPS.cpp
 inline double cpuMS;
 inline double gpuMS;
 inline int flock;
+extern "C" const char* RexAppBuildStamp(void);  // src/build_stamp.cpp
 
 class FPSCounter {
 public:
@@ -58,7 +59,14 @@ public:
     FPSManager* fpsManager = nullptr;
 
     // blur-nx (2026-11-18, #27): only while the counter shows.
-    bool WantsFrame() const override { return fpsManager && fpsManager->showFPS; }
+    // aw-nx (2026-11-29, the owner: which build is this?): and for the first kStampSeconds, the build stamp's line
+    // (the title screen and the main menu), whether the counter shows or not.
+    static constexpr int kStampSeconds = 120;
+    const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    bool StampShows() const {
+        return std::chrono::steady_clock::now() - started < std::chrono::seconds(kStampSeconds);
+    }
+    bool WantsFrame() const override { return (fpsManager && fpsManager->showFPS) || StampShows(); }
 
     void OnDraw(ImGuiIO& io) override {
 
@@ -66,8 +74,19 @@ public:
         if(flock > 120){ flock = 0;}
         else{ flock++; }
 
-        if (!fpsManager || !fpsManager->showFPS) return;
         if (!AppImGuiReady()) return;  // renut-ultimate (port 66)
+        const bool stamp = StampShows();
+        if (stamp) {
+            ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y - 10.0f), ImGuiCond_Always,
+                                    ImVec2(0.5f, 1.0f));
+            ImGui::SetNextWindowBgAlpha(0.55f);
+            ImGui::Begin("##BuildStamp", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs);
+            ImGui::TextUnformatted(RexAppBuildStamp());
+            ImGui::End();
+        }
+        if (!fpsManager || !fpsManager->showFPS) return;
 
         // deadpool-nx (2026-11-19, v1.0.0): no window when there is nothing to show in it (no counter yet, no host or
         // generated rate): an empty dark box in the corner otherwise.
