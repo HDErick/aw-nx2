@@ -234,3 +234,59 @@ second. The console's first real numbers need Renut on deko3d (R3's command buff
 presenter mended as a stopgap. `game_data_root` in the settings file comes too late (the folder is asked for before
 the file is read): the first launch ended with "--game_data_root was not provided"; the app now takes
 `sdmc:/aw-nx/game` when nothing names one.
+
+## Renut on deko3d on the console: the first Seoul numbers (29 November 2026)
+
+The NRO (67.7 MB: Renut's hooks on, deko3d only, the 4,209 captured shaders as GLSL inside) was run with
+`tools/switch/loop.sh hw campaign` (branch `switch-dev-loop`, `PORT_KIND=renut`, `--bins`, the pad script by `--set
+input_script=`). The loop's 310 s end before Seoul is in play on this build (its first start also registered the two
+Install Disc packages), so the Seoul figures are from one more run of 520 s started by hand with the same files
+(`D:\recomp\SwitchRebase\hw\run5`: `main.log`, `rex_profile.log`, three screenshots). The Install Disc's packages
+have to lie in `dlc/` beside the NRO (`sdmc:/switch/aw-rebase/dlc/...`): with `renut_dlc_folder =
+"sdmc:/aw-nx/dlc"` (the old runtime's folder of unpacked files) nothing was registered and the menu said "Insert
+Install Disc".
+
+**Provisional: the boot entry was not chosen for the run** (the owner had not confirmed the stock entry; `hoc.kip` is
+in `atmosphere/kips`, which entry was booted could not be read). The clocks are the log's.
+
+| | Seen (OLED, in the hand) |
+|---|---|
+| Clocks read back | CPU 1020.0 MHz, GPU 460.8 MHz, memory 1331.2 MHz, 4 cores |
+| Title and menus | 60.0 fps; the render thread 1.1 ms and the GPU 2.0 ms a frame, 35 draws |
+| Seoul (the drop pod and the fall), a cold cache | 21 to 26 fps: the render thread 18 to 30 ms a frame, the GPU 17 to 29 ms, 1,000 to 1,650 draws a frame; 16 fps and 4.6 fps in the ten seconds where most shaders were first seen |
+| Shaders compiled on the console in the run | 828 by uam, 262 ms each on average, 0 failures |
+| Threads in Seoul, % of one core (total 307 of 400) | Renut's render thread (core 1) 59, the game's main thread 45, "Server" 43, Worker2 32, Worker1 25, Worker0 25, the game's Backend 17, two Bink threads 11 each |
+
+So in Seoul the GPU at 460.8 MHz and Renut's render thread are each over a 60 fps frame's 16.6 ms, the GPU by more;
+no game thread is at a whole core. Not a measurement against v0.3.0 yet: one run, a cold cache, a broken picture.
+
+### What this build is, and what is open
+
+A first run of Renut on deko3d, not a build to play. The owner's report of this run: the picture badly wrong, 1 to 15
+fps at times, rumble always at full strength.
+
+1. **The picture** (the same on the PC under Renut, so not deko3d's): models and props black, red-tinted or with
+   coloured noise (`hw/run5/s520.jpg`, `out/pc_runs/rn9/sheet.jpg`), about a capture in five black on the PC. To
+   look at first: (a) the constants the model draws write into the stream (`draw.cpp`, DirectConstants): the
+   capture may read the device after the scope put its bytes back (the submit worker's setter log), and a group
+   that is partly written takes the device's other registers; (b) texture formats first seen in Seoul (guest format
+   24, DXN, DXT3A, DXT5A, 8_8) and the "Resolve through a view of format 06 ... not carried over" warning; (c) the
+   lit pass's inputs that come from resolves the CPU never reads; (d) the black frames: a Swap whose front buffer
+   was not the frame's resolve. Method: lockstep captures of both renderers on the PC (`--banjo_renderer=emulated`
+   with the four options against `renut`), one draw group at a time.
+2. **Speed**: (a) the 1 to 15 fps are the console compiling shaders at first sight (uam, 262 ms each): make the DKSH
+   cache on the PC from the run's `pipeline_list.bin` (`tools/deko3d_variant_cache.py`) and ship it beside the NRO;
+   (b) then measure warm at the stock entry; with these figures the GPU (17 to 29 ms) is the first limit, the render
+   thread the second: the resolution and the passes of the frame (shadow maps 1024x2048, the 256x150 targets) before
+   CPU work.
+3. **Shaders** (R4): only what PC runs captured (4,210). The fastfile finder for both discs is not written; one
+   vertex shader fails in DXC (`vs_67984546499D1B2A`, the start-up screen's).
+4. **Rumble**: not touched. The game's left and right motor values (0 to 65535) are to scale the HD rumble
+   amplitudes (low band from the left motor, high band from the right, fixed sensible frequencies), with the Android
+   fix's behaviour (mw3-android's rumble fix: a held strength renewed, decreases applied, a pause cancels, a 10 s
+   cut-off) and a log line of requested against sent values.
+5. **The loop**: `run_hw_renut` stops when a log on the card is open for writing (FTP 450; `NX_FTP_PORT=1` in the
+   loop's settings makes it fetch through nxdev), its campaign scenario's 310 s are too short for this build, and
+   its pad script is the old runtime's (console commands): a scenario for the base's build is needed.
+6. **The PC defaults** (the four options of the emulated path): not made defaults; that path is now only the
+   reference for item 1.
