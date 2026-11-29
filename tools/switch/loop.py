@@ -747,7 +747,13 @@ def run_hw_renut(scenario, arguments, extra, label):
         nx.simple(f"DEL {sd}/logs")
         say("deployed in", f"{time.monotonic() - began:.0f} s;", nx.simple(f"LAUNCH {remote} {remote}"))
         nx.s.close()
-        time.sleep(seconds)
+        # A picture a few seconds before the measured part: what the window was measured in.
+        before = max(0, scenario.window("hw")[0] - 8)
+        time.sleep(before)
+        pad = bot.Bot(host)
+        recover.Screen(pad).grab().save(folder / "play.jpg", quality=85)
+        pad.close()
+        time.sleep(seconds - before)
         # The base has no run length of its own: the game is closed from the HOME menu, which
         # recover does on its way back to nxdev; with sys-ftpd-light the logs come while it runs.
         ftp = ftp_card()
@@ -793,6 +799,8 @@ def pairs(text):
 
 def command_run(arguments):
     scenario = scenarios.named(arguments.scenario)
+    if S["PORT_KIND"] == "renut" and arguments.layer != "pc":
+        scenario = scenario.for_base()   # no console script there: the menus and the level's prompts by the pad
     layer = arguments.layer
     extra = {}
     for item in arguments.set or []:

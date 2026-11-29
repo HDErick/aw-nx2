@@ -7,7 +7,7 @@ pad script (`MW2_INPUT_SCRIPT`) on the game's own clock, and a length
 is the same run every time. The times are the console's, which loads slowest;
 a faster machine reaches each screen earlier and waits there.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import os
 import sys
 
@@ -47,6 +47,9 @@ class Scenario:
     measure: int = 60
     # Or, for a mode that ends by itself, (from, to) in seconds after the level is in play.
     after_play: tuple = None
+    # The same scenario for a build on renut_nx_ultimate_base, which has no console script: (seconds, the pad
+    # script through the menus and the level's own prompts, play_from, measure). See for_base.
+    base: tuple = None
 
     def timing(self, layer):
         if layer != "hw" and self.fast:
@@ -56,6 +59,14 @@ class Scenario:
     def window(self, layer):
         seconds, _ = self.timing(layer)
         return seconds - 2 - self.measure, seconds - 2
+
+    def for_base(self):
+        """The scenario as the base's build runs it on the console (PORT_KIND=renut): by the pad alone."""
+        if not self.base:
+            raise SystemExit(f"{self.name} has no pad script for a build on the base yet (loop_scenarios.py, base=)")
+        seconds, inputs, play_from, measure = self.base
+        return replace(self, seconds=seconds, inputs=inputs, play_from=play_from, measure=measure, console="",
+                       combat_from=play_from, fast=None, fast_inputs=None)
 
     def switches(self, layer):
         seconds, play_from = self.timing(layer)
@@ -79,13 +90,37 @@ _TO_LEVEL = "8:start,11:start,14:start,17:start,20:start,24:start,28:start," + "
 # entry twice, the map from ui_mapname at 45 s, then A through the team and class menus.
 _PC_MATCH = "20:down:0.07,22:down:0.07,24:a,38:down:0.07,40:a,54:a,100:a,106:a,112:a"
 
+
+def _base_campaign(seconds):
+    """The campaign by the pad alone, from an empty profile or one with a save (docs/aw-ultimate-notes.md of the
+    rebase): START at the title; the stick left and right and A every 7 s (Brightness, Safe Area, then the menus'
+    first entries: Campaign, New Game or Resume Game, the difficulty); from 200 s the drop pod's prompts whenever
+    they come (X tapped for the lever, the triggers for the harness, the right stick's click for the hatch), kept up
+    to the end beside the walk: a slower load only moves the prompts later."""
+    steps = [f"{at}:start" for at in range(14, 120, 15)]
+    at = 18.0
+    while at < 200:
+        steps += [f"{at:g}:lx-:0.8", f"{at + 2:g}:lx+:0.8", f"{at + 4.5:g}:a"]
+        at += 7
+    at = 200.0
+    while at + 4 <= seconds:
+        steps += [f"{at + k * 0.4:g}:x" for k in range(4)]
+        steps += [f"{at + 1.6:g}:rt:0.6", f"{at + 2.4:g}:lt:0.6", f"{at + 3:g}:rs"]
+        at += 4
+    return ",".join(steps)
+
+
 SCENARIOS = [
     # On the console the title's console is up 129 s after the start and Seoul in play 88 s
     # after that (29 November 2026).
+    # On the base's build (Renut on deko3d, 29 November 2026, a warm shader cache) the pod's hatch opens about
+    # 300 s in and the player has his weapon on the hotel floor about 330 s in on the PC; the console loads slower,
+    # so the walk starts at 420 s and the last 100 s (438 to 538) are measured.
     Scenario("campaign", "aw", "default.xex", 310,
              "40:set ui_autoContinue 1;42:devmap seoul;100:god", _TO_LEVEL, 110,
              "Campaign, Induction (Seoul): the drop and the street", reached=r"level: seoul", combat_from=110,
-             options={"MW2_NO_CHECKPOINT_WRITE": "1", "MW2_NETWORK": "none"}, fast=(180, 110)),
+             options={"MW2_NO_CHECKPOINT_WRITE": "1", "MW2_NETWORK": "none"}, fast=(180, 110),
+             base=(540, _base_campaign(540), 420, 100)),
     # Title update 17's System Link match, through its menus as a player goes (the console's
     # measured run of 28 November): Sideshow, six bots from MW2_BOTS, a walk from the spawn.
     Scenario("tdm", "awmp17", "default_mp.xex", 215,

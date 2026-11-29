@@ -30,7 +30,7 @@ _MODE = re.compile(r"console in (handheld|docked) mode")
 _BUTTONS = {"a": "A", "b": "B", "x": "X", "y": "Y", "start": "START", "back": "BACK", "up": "UP", "down": "DOWN",
             "left": "LEFT", "right": "RIGHT", "lb": "LB", "rb": "RB", "lt": "LT", "rt": "RT",
             "ly+": "LSUP", "ly-": "LSDOWN", "lx+": "LSRIGHT", "lx-": "LSLEFT",
-            "ry+": "RSUP", "ry-": "RSDOWN", "rx+": "RSRIGHT", "rx-": "RSLEFT"}
+            "ry+": "RSUP", "ry-": "RSDOWN", "rx+": "RSRIGHT", "rx-": "RSLEFT", "ls": "LS", "rs": "RS"}
 
 
 def input_script(ours):
