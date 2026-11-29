@@ -79,6 +79,7 @@ namespace
     std::atomic<bool> g_clocksSet{ false };
     u64 g_clockCheck = 0;
     bool g_overclock = true;
+    bool g_leave = false;      // MW2_CLOCKS=0: no clock is asked for; they are read for the log
 
     u32 WantedMhz(const Clock& clock)
     {
@@ -174,14 +175,15 @@ namespace
     // keeps the override itself; what it does with it is only logged.
     void KeepClocks()
     {
-        if (!g_clocksSet.load(std::memory_order_relaxed)) return;
+        if (!g_clocksSet.load(std::memory_order_relaxed) && !g_leave) return;
         const u64 now = armGetSystemTick();
         if (g_powerEvery && now - g_powerLast >= g_powerEvery)
         {
             g_powerLast = now;
             LogPower();
         }
-        if (now - g_clockCheck < armNsToTicks(2000000000ull)) return;
+        // MW2_CLOCKS=0: the clocks are the system's to set; they are only read, for the log.
+        if (g_leave || now - g_clockCheck < armNsToTicks(2000000000ull)) return;
         g_clockCheck = now;
         for (Clock& clock : g_clocks)
         {
@@ -286,16 +288,19 @@ void horizon::ApplyDefaults()
 void horizon::SetClocks()
 {
     // MW2_CLOCKS: unset or oc, the overclocked rates (the stock ones where
-    // the console has no overclock); stock, the stock ones; 0, the system's.
+    // the console has no overclock); stock, the stock ones; 0, the system's:
+    // none is asked for, and the log still says what they are (the first
+    // line here, and every power line), which is what a measurement needs.
     const char* setting = std::getenv("MW2_CLOCKS");
-    if ((setting && setting[0] == '0') || g_clocksSet.load()) return;
+    if (g_clocksSet.load() || g_leave) return;
+    g_leave = setting && setting[0] == '0';
     g_overclock = !(setting && std::strcmp(setting, "stock") == 0);
     if (R_FAILED(clkrstInitialize()))
     {
         LOGW("clocks: clkrst is not available; the system's clocks stay");
         return;
     }
-    g_hocOpen = HasService("hoc:clk") && R_SUCCEEDED(smGetService(&g_hoc, "hoc:clk"));
+    g_hocOpen = !g_leave && HasService("hoc:clk") && R_SUCCEEDED(smGetService(&g_hoc, "hoc:clk"));
     char line[200];
     int at = 0;
     for (Clock& clock : g_clocks)
@@ -303,6 +308,7 @@ void horizon::SetClocks()
         if (R_FAILED(clkrstOpenSession(&clock.session, clock.module, 3))) continue;
         clock.open = true;
         clkrstGetClockRate(&clock.session, &clock.before);
+        if (g_leave) continue;
         clock.wanted = WantedMhz(clock) * 1000000u;
         if (g_hocOpen)
             HocOverride(clock, clock.wanted);
@@ -338,9 +344,10 @@ void horizon::SetClocks()
         at += std::snprintf(line + at, sizeof line - size_t(at), "%s%s %.1f -> %.1f MHz", at ? ", " : "",
                             clock.name, clock.before / 1e6, now / 1e6);
     }
-    g_clocksSet.store(true);
+    g_clocksSet.store(!g_leave);
     g_clockCheck = armGetSystemTick();
-    LOGI("clocks: %s (%s, %s rates%s)", line, Docked() ? "docked" : "handheld", g_overclock ? "overclocked" : "stock",
+    LOGI("clocks: %s (%s, %s rates%s)", line, Docked() ? "docked" : "handheld",
+         g_leave ? "the system's own" : g_overclock ? "overclocked" : "stock",
          g_hocOpen ? ", asked of Horizon-OC's hoc-clk" : "");
     if (g_hocOpen)
     {

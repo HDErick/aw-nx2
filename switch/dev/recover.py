@@ -7,7 +7,7 @@ confirming button is pressed, so a misstep cannot start driving a real game:
   HOME menu -> close the running title -> hold R + A on the first tile
   (hbmenu title takeover) -> Y (netloader) -> nxlink nxdev.nro -> wait for 5555
 """
-import binascii, io, os, socket, subprocess, sys, time
+import binascii, io, os, shlex, socket, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bot import Bot  # noqa: E402
@@ -16,8 +16,11 @@ from PIL import Image  # noqa: E402
 HOST = os.environ.get("NX_HOST", "192.168.1.242")
 HERE = os.path.dirname(os.path.abspath(__file__))
 REF = os.path.join(HERE, "ref")
-NXDEV_NRO = os.path.join(HERE, "nxdev", "nxdev.nro")
-NXLINK = os.path.join(os.environ.get("DEVKITPRO", "/opt/devkitpro"), "tools", "bin", "nxlink")
+# NXDEV_NRO and NXLINK say where they are on another machine: from Windows nxlink is WSL's
+# (NXLINK="wsl -d Ubuntu-24.04 -u root -- /opt/devkitpro/tools/bin/nxlink", and the NRO's path as WSL sees it).
+NXDEV_NRO = os.environ.get("NXDEV_NRO") or os.path.join(HERE, "nxdev", "nxdev.nro")
+NXLINK = shlex.split(os.environ.get("NXLINK", "")) or [
+    os.path.join(os.environ.get("DEVKITPRO", "/opt/devkitpro"), "tools", "bin", "nxlink")]
 SHOTS = os.environ.get("NX_SHOTS", "/tmp")
 
 
@@ -178,7 +181,7 @@ def recover(nro=NXDEV_NRO):
         # as the client, reads EOF and errors out ("Error getting name length").
         log("nxlink", os.path.basename(nro), "attempt", attempt)
         try:
-            r = subprocess.run([NXLINK, "-a", HOST, nro], capture_output=True, text=True, timeout=90)
+            r = subprocess.run(NXLINK + ["-a", HOST, nro], capture_output=True, text=True, timeout=90)
             msg = (r.stdout + r.stderr).strip().splitlines()
             log("  nxlink rc", r.returncode, msg[-1] if msg else "")
         except subprocess.TimeoutExpired:

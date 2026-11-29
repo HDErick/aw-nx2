@@ -222,9 +222,22 @@ void platform::PrintBacktrace(const char* why)
     std::fflush(stderr);
 }
 
-// No thread clocks the report could read across threads, and no load figures.
-uintptr_t platform::ThreadClock() { return 0; }
-bool platform::ThreadTime(uintptr_t, uint64_t&) { return false; }
+// A thread's processor time is the kernel's count of its ticks, read through
+// its handle, which any thread of the process may use (the report's sampler
+// does, once a second with MW2_REPORT=1). The kernel adds a running thread's
+// time when it is switched out, so a thread that keeps its core is counted a
+// little late, and whole over a run. There is no figure for the whole
+// processor: the idle time can be asked for the calling thread's core alone.
+uintptr_t platform::ThreadClock() { return uintptr_t(threadGetCurHandle()); }
+
+bool platform::ThreadTime(uintptr_t clock, uint64_t& nanoseconds)
+{
+    u64 ticks = 0;
+    if (!clock || R_FAILED(svcGetInfo(&ticks, InfoType_ThreadTickCount, Handle(clock), UINT64_MAX))) return false;
+    nanoseconds = armTicksToNs(ticks);
+    return true;
+}
+
 bool platform::ThreadReadyTime(uint32_t, uint64_t&) { return false; }
 bool platform::ProcessorLoad(Load&) { return false; }
 

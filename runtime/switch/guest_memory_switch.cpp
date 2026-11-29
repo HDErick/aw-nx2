@@ -273,6 +273,26 @@ uint8_t* guest::Initialise()
         g_base = nullptr;
         return nullptr;
     }
+    // MW2_COMMIT=<first>-<end>[,...] (guest addresses, hexadecimal): ranges committed now rather
+    // than by the exception handler at their first touch. For an emulator that does not hand a
+    // program its own faults (Ryujinx: tools/switch/loop.sh emu sets it); the console needs none.
+    if (const char* ranges = std::getenv("MW2_COMMIT"))
+    {
+        while (*ranges)
+        {
+            char* end = nullptr;
+            const uint64_t first = std::strtoull(ranges, &end, 16);
+            if (end == ranges || *end != '-') break;
+            const uint64_t last = std::strtoull(end + 1, &end, 16);
+            uint32_t chunks = 0;
+            for (uint64_t at = AlignDown(first); at < last && at < kSpace; at += kChunk)
+                chunks += CommitOnTouch(g_base + at) ? 1 : 0;
+            LOGI("guest memory: MW2_COMMIT committed %u blocks of %08llX..%08llX", chunks,
+                 (unsigned long long)first, (unsigned long long)last);
+            ranges = *end == ',' ? end + 1 : end;
+            if (*end != ',' ) break;
+        }
+    }
 
     u64 total = 0, used = 0;
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
