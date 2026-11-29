@@ -51,8 +51,11 @@
 // hardening: the host adds every row a shader does not read as a zero-stream input, render/vertex_format.cpp, so the
 // rows on by default would give every pipeline three more attributes); a port whose shaders read them defines it 1
 // (then rebuild the shader cache and the host).
+// aw-nx (2026-11-29): 1 here. Advanced Warfare's memory-export copy shader (vs_67984546499D1B2A: eight float4 a vertex,
+// POSITION0-7, written out through eM0-eM3 twice) reads them; without the rows DXC refuses it ("partial explicit stage
+// input location assignment") and every draw with it was dropped.
 #ifndef RENUT_VERTEX_INPUTS_POSITION5_7
-#define RENUT_VERTEX_INPUTS_POSITION5_7 0
+#define RENUT_VERTEX_INPUTS_POSITION5_7 1
 #endif
 #if !defined(RENUT_VERTEX_INPUTS_MORPH) && RENUT_VERTEX_INPUTS_POSITION5_7
 #define RENUT_VERTEX_INPUTS_29_31(X) \
