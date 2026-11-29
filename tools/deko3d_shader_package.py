@@ -31,7 +31,9 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ZSTD = r'C:\devkitPro\msys2\usr\bin\zstd.exe'
+# aw-nx (2026-11-29): ZSTD in the environment, or the host's own zstd, where devkitPro's msys2 is not (a Linux host).
+ZSTD = os.environ.get('ZSTD') or (r'C:\devkitPro\msys2\usr\bin\zstd.exe' if os.name == 'nt' else shutil.which('zstd')
+                                 or 'zstd')
 # dmc_devil-nx (4858b474, Phase 3: its 35,734-shader package): the zstd runs of 300 files each, up to 8 at a time instead
 # of one after another. Each file is compressed alone with the same dictionary into a file of its own, so every frame,
 # and the package, is the same. DMC_PACKAGE_PARALLEL=0: one run at a time, as before. (The port's in-memory `zstandard`

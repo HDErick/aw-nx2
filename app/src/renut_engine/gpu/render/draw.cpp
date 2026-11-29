@@ -17006,21 +17006,32 @@ void ReleaseCacheCopiesLocked(uint32_t slot) {
 // small readback buffer after the resolve and written to its guest memory (big-endian, as the CPU's lfs reads it) when the
 // slot's fence is waited, a frame or two later, with the slot's memexport results: the game locks a texture of its ring a
 // frame behind.
+// aw-nx (2026-11-29): up to 16x16 texels. Advanced Warfare's exposure comes from a 16x16 k_32_FLOAT resolve its CPU
+// reads (docs/aw-ultimate-notes.md: without it the level is a white wash); each texel goes to its place in the guest
+// texture (tiled or not, by the texture's fetch constant, at its pitch). A larger one than 1x1 is always copied by
+// the copy engine (texel_readback_cs reads one texel).
 struct ResolveReadback {
   u32 guest_pa;
   u32 offset;
+  u32 width, height;
+  u32 pitch_texels;
+  bool tiled;
 };
-constexpr u32 kReadbackStride = 512, kReadbackCount = 16;  // D3D12: 512-byte placement, 256-byte rows
+constexpr u32 kReadbackMaxSide = 16;
+constexpr u32 kReadbackRowTexels = 64;  // D3D12: 256-byte rows
+constexpr u32 kReadbackStride = kReadbackMaxSide * kReadbackRowTexels * 4, kReadbackCount = 16;  // (512-byte placement)
 std::vector<ResolveReadback> g_resolve_readbacks[kFramesInFlight];
 plume::RenderBuffer *g_resolve_readback_buffer[kFramesInFlight] = {};  // kept until exit
 uint64_t g_resolve_readbacks_done = 0;
 
 bool ReadbackDestination(const HostTexture *dest) {
-  return banjo::renut_gpu::ResolveReadbackOn() && dest && dest->width == 1 && dest->height == 1 &&
+  return banjo::renut_gpu::ResolveReadbackOn() && dest && dest->width >= 1 && dest->height >= 1 &&
+         dest->width <= kReadbackMaxSide && dest->height <= kReadbackMaxSide &&
          dest->host_format == plume::RenderFormat::R32_FLOAT;
 }
 
-void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level) {
+void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice, uint32_t z, u32 level,
+                                u32 dest_texture_va) {
   if (!ReadbackDestination(dest) || !dest->texture || slice || z || level || !dest->base_page)
     return;
   std::vector<ResolveReadback> &list = g_resolve_readbacks[s.frame];
@@ -17032,12 +17043,25 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
   if (!buffer)
     return;
   const u32 offset = u32(list.size()) * kReadbackStride;
+  const bool one_texel = dest->width == 1 && dest->height == 1;
+  ResolveReadback readback{dest->base_page << 12, offset, dest->width, dest->height, 32, false};
+  if (!one_texel) {
+    // The texture's first fetch constant word (the header's +0x1C): the pitch in 32-texel units, bits 22-30; tiled, 31.
+    const auto *header = GuestPtr<const be_u32>(dest_texture_va);
+    if (!header)
+      return;
+    const u32 word = header[7];
+    readback.pitch_texels = ((word >> 22) & 0x1FF) << 5;
+    readback.tiled = (word >> 31) != 0;
+    if (readback.pitch_texels < dest->width)
+      return;
+  }
 #if defined(PLUME_DEKO3D)
   // sasrt-nx (2026-11-08, sasrt_gpu_texel_readback_compute; the GPU round): the texel by texel_readback_cs on the 3D
   // engine, from the texture as the resolve left it (in the read layout): a wait for the 3D engine and the L2 written back
   // for the CPU (Deko3DFlushL2) instead of the copy layout's full barriers on both sides of a copy-engine copy. The
   // same 32 bits land at the same place.
-  if (IsDeko3D() && s.texel_readback_pipeline && dest->slot != UINT32_MAX && dest->texture &&
+  if (one_texel && IsDeko3D() && s.texel_readback_pipeline && dest->slot != UINT32_MAX && dest->texture &&
       sasrt::gpu_round::On(sasrt::gpu_round::kTexelReadback)) {
     std::unique_ptr<plume::RenderDescriptorSet> &set = s.texel_readback_set[s.frame];
     if (!set || s.texel_readback_set_buffer[s.frame] != buffer) {
@@ -17067,7 +17091,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
         sasrt::gpu_round::Count(sasrt::gpu_round::kFenceFlush);
       else
         banjo::renut_gpu::record::FlushL2(cmd);
-      list.push_back({dest->base_page << 12, offset});
+      list.push_back(readback);
       sasrt::gpu_round::Count(sasrt::gpu_round::kTexelReadback);
       g_bound.pipeline = nullptr;
       g_bound.framebuffer = nullptr;
@@ -17076,12 +17100,13 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
   }
 #endif
   TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
-  const plume::RenderBox box(0, 0, 1, 1);
+  const plume::RenderBox box(0, 0, int32_t(dest->width), int32_t(dest->height));
   s.command_list->copyTextureRegion(
-      plume::RenderTextureCopyLocation::PlacedFootprint(buffer, plume::RenderFormat::R32_FLOAT, 1, 1, 1, 64, offset),
+      plume::RenderTextureCopyLocation::PlacedFootprint(buffer, plume::RenderFormat::R32_FLOAT, dest->width,
+                                                        dest->height, 1, kReadbackRowTexels, offset),
       plume::RenderTextureCopyLocation::Subresource(dest->texture.get()), 0, 0, 0, &box);
   TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
-  list.push_back({dest->base_page << 12, offset});
+  list.push_back(readback);
   g_bound.framebuffer = nullptr;  // the copy ends any render pass
 }
 
@@ -17095,9 +17120,16 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
     for (const ResolveReadback &r : list) {
       u32 bits;
       std::memcpy(&bits, data + r.offset, 4);
-      if (u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa)) {
-        const u32 big = __builtin_bswap32(bits);
-        std::memcpy(guest, &big, 4);
+      for (u32 y = 0; y < r.height; ++y) {
+        for (u32 x = 0; x < r.width; ++x) {
+          u32 texel;
+          std::memcpy(&texel, data + r.offset + (y * kReadbackRowTexels + x) * 4, 4);
+          const u32 place = r.tiled ? TiledOffset2D(x, y, r.pitch_texels, 2) : (y * r.pitch_texels + x) * 4;
+          if (u8 *guest = GuestPhysicalPtr<u8>(r.guest_pa + place)) {
+            const u32 big = __builtin_bswap32(texel);
+            std::memcpy(guest, &big, 4);
+          }
+        }
       }
       // S4ep2-XBLA-nx: every one in and after a capture frame (the value the CPU gets, by guest address).
       if (g_resolve_readbacks_done++ < 4 || (g_resolve_readbacks_done & 0x3FF) == 0 || s4cap::g_active ||
@@ -20534,7 +20566,7 @@ static void ResolveTargetsLockedImpl(const u32 *targets, u32 flags, const ClearR
             BumpTexturePage(dest->base_page);
           }
         }
-        detail::QueueResolveReadbackLocked(s, dest, slice, z, dest_level);  // sasrt-nx (2026-10-30)
+        detail::QueueResolveReadbackLocked(s, dest, slice, z, dest_level, dest_texture_va);  // sasrt-nx (2026-10-30)
         if (dest->extra_levels && LazyResolveMipsOn()) {
           // banjo-nx (2026-10-28, banjo_renut_lazy_resolve_mips; from sa2-nx): made where they are read
           // (FlushResolveMipsLocked), or before level 0 is written another way. Every way a draw takes a texture's words
