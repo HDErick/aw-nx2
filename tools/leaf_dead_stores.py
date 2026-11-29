@@ -300,6 +300,14 @@ def parse_function(lines):
                     if line.startswith('if'):
                         skip_to = hook_block(chunk, k, node, targets)
                     continue
+                # aw-nx (2026-11-29): the generator's setjmp / longjmp (setjmp_address, longjmp_address) are not
+                # `name(ctx, base)` calls, so they read nothing here: the buffer's address in r3 before
+                # `ppc_longjmp(ctx.r3.u32, ctx.r4.s32)` was left out as dead, the host map had no such buffer, and
+                # Advanced Warfare's first Com_Error ended in std::abort. setjmp copies the whole context (`env =
+                # ctx`), so both read everything. (A statement of its own: tools/reg_liveness.py rewrites the test
+                # below by its text.)
+                if 'ppc_setjmp' in line or 'ppc_longjmp' in line:
+                    node.use = ALL
                 if 'REX_CALL_INDIRECT' in line or 'REX_PROMOTED' in line or 'ppc_trap' in line:
                     node.use = ALL
                 for m in OTHER_CALL.finditer(line):
