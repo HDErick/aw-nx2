@@ -290,3 +290,84 @@ fps at times, rumble always at full strength.
    its pad script is the old runtime's (console commands): a scenario for the base's build is needed.
 6. **The PC defaults** (the four options of the emulated path): not made defaults; that path is now only the
    reference for item 1.
+
+## The picture, the shaders of the whole disc, rumble (29 November 2026, later)
+
+**The coloured noise: one shader that did not compile.** `vs_67984546499D1B2A` is the Direct3D library's memory-export
+copy (eight float4 a vertex, POSITION0-7, written out through eM0-eM3 twice): the title moves the blocks of its
+streamed-image pool with it (aw-recomp's AW-BRINGUP, "The textures"). DXC refused it (POSITION5-7 had no input
+location), so every draw with it was dropped: "DRAWS NOT DRAWN ... no host shader" 4,000 to 15,000 in ten seconds of
+Seoul, and the textures at a block's new place were whatever memory held. `RENUT_VERTEX_INPUTS_POSITION5_7` is 1 here
+(`shader_common.h`). PC: `out/pc_runs/rn9/sheet.jpg` before, `rn10/sheet.jpg` after (no noise, 0 "DRAWS NOT DRAWN").
+
+**Direct shader constants** (`draw.cpp`, DirectConstants): the values the model draws write into the stream now stay
+in force until the device sends its own for the group, as the GPU's register file keeps them; before, the draw after
+the first ran with the device's stale registers. The pod's soldiers are lit in more captures (`rn11`), but still
+darker in some than the emulated path's (`out/pc_runs/ref1/sheet.jpg`): open.
+
+**The flicker** (consecutive presented frames: `--banjo_video_s=215 --banjo_video_frames=240`, `out/strip.py`):
+
+| Run (PC, the pod) | Seen |
+|---|---|
+| `rn13`, `rn16` (as built, 60 fps) | a frame in 20 to 40 differs for one present (a brighter picture of the scene, or black): `rn13/strip_0.jpg` |
+| `rn17` (the same with `banjo_renut_store_cards_verify` and `banjo_renut_fetch_cache_verify`, which slow the render thread; both report 0 differences) | **every frame or two the lighting changes** (the pod's walls lit cyan, then dark red): `rn17/strip_0.jpg`. What the owner saw |
+| `rn18` (that and `sasrt_renut_resolve_readback=false`) | steady, but the white wash of no exposure |
+| `rn19` (that and `rr6_frames_ahead=0`) | steady at 26 fps, three single frames differ in 240 |
+| `rn14` (`banjo_renut_snapshot_deltas=false`), `rn15` (`banjo_fence_waits_exports=true`, `rr6_frames_ahead=0`) | the single frames still differ |
+
+So the heavy flicker is the exposure: the 16x16 luminance resolve reaches guest memory when its frame slot is waited
+for (two frames in flight), and with the game a frame ahead of a slow render thread the title reads its two
+luminance textures (locked in turn, read-only, `BE56E000` / `BE56F000`) at changing ages. It is not the shadow maps
+(their resolves are in order: the two 1024x1024 halves of the 1024x2048 depth destination, never made again). Not
+fixed: the fix is to have the read wait for that one readback (the lock of a texture with a readback pending settles
+it on the render thread), or `rr6_frames_ahead=0` at its cost. The single differing frames (with every option above)
+are not explained. Two front buffers are swapped in turn and each Swap finds its texture.
+
+**R4: the fastfile finder.** `tools/aw_fastfile_shaders.py --iso <Game Disc> --out out/aw_ff_shaders` (its LZX step:
+`tools/aw_xmem_lzx.c`, built with `-DLZXD_XMEM_STREAM`): 1,714 fastfiles, 5.5 GB of zones, 130,379 containers,
+**20,009 shaders** (1,098 vertex, 18,911 pixel) in 27 s; 4,193 of the 4,210 containers captured in runs are among
+them (the others: the library's two and 15 pixel shaders whose asset head the finder does not recognise). A zone's
+shaders are all created at its load, so a level's set is its fastfiles'. The format is in the tool's header. Not yet
+done with it: the 20,009 through XenosRecomp, uam and the package (the build below still carries the 4,210).
+
+**Rumble.** What the title asks (PC, `--input_rumble_trace=true`, `rn11`): in the drop pod the heavy motor at 65535
+for most of the shaking with the light motor falling from 32767, a new pair every frame; so "always at full" was in
+part the title's own request, held through the console's stalls. `sdk/include/rex/input/rumble_shaper.h` (mw3-android's
+RumbleMotor for two motors: a rise at once, a fall at most every 50 ms, a held speed sent again every 120 ms, let go
+10 s after the title last changed it, at rest out of focus) now stands between the title and `hidSendVibrationValues`
+on the rumble thread; the amplitude is the speed over 65535 times `input_rumble_gain` (1.0). The log has a line every
+10 s of the speeds asked and the amplitudes sent, and every send with `input_rumble_trace`. Test:
+`tools\run_sdk_tests.bat rumble_shaper` (0 failed).
+
+### The console after it (OLED, in the hand; the boot entry not confirmed: provisional)
+
+`tools/switch/loop.sh hw campaign` (branch `switch-dev-loop` at `d4d096e9`: the scenario for the base's build, by the
+pad alone, 540 s, the last 100 s measured, a picture 8 s before them) now measures Seoul in play: the hotel floor with
+the weapon in hand, the walk and the firing. The DKSH cache was made ahead of the run in WSL
+(`tools/deko3d_variant_cache.py --generic --list <the PC's and the console's pipeline lists>`: 19,746 variants, 0
+failed, 237 s, 192 MB) and put beside the NRO.
+
+| Run | Picture | Window 438 to 538 s | uam compiles in the whole run |
+|---|---|---|---|
+| `r5warm1` (20261129-132215): the NRO's shader table still without the copy shader (`tools/renut_switch_shader_cache.py` not run again) | coloured noise on buildings and soldiers, "DRAWS NOT DRAWN" up to 2,447 in 10 s (`hw/r5/console_before_play.jpg`) | 20.2 fps, GPU 15.1 ms, render thread 68 ms a frame | 300 (389 ms each), 66 draws waited 30.0 s in all |
+| `r5warm2` (20261129-133528): the table made again | **right** (`hw/r5/console_after_play.jpg`), 0 "DRAWS NOT DRAWN" | **22.8 fps** (median 24, slowest tenth 17), GPU 15.3 ms, render thread 23.9 ms a frame, 1,321 draws | 94 (702 ms each), 16 draws waited 5.0 s in all |
+
+Clocks read back in both: CPU 1020.0 MHz, GPU 460.8 MHz, memory 1331.2 MHz, 4 cores. Threads in `r5warm2`'s window,
+% of one core (total 302 of 400): the game's main thread 53, "Server" 44, Renut's render thread 43, Worker2 24,
+Worker1 21, Worker0 18, Database 17, sound mix 15, XMA 13, Backend 12, two Bink threads 10 each.
+
+So first-sight compiles are **not** 0 yet: the cache has every generic variant (3,149 stages drew with theirs while
+their own was read or built in the background) but not the specialised variants of pipelines no list had, and 16
+draws still waited for a compile. The console adds what it compiles to the cache and to its pipeline list: a list
+taken after a run and put through the tool again closes it for the places played. With the picture right, the GPU
+(15.3 ms) is under a 60 fps frame at 460.8 MHz and the render thread (23.9 ms) is the first limit.
+
+Rumble on the console (`input_rumble_trace`): "asked heavy 65535 light 32767; sent low band 1.000 high band 0.500",
+"asked heavy 29365 light 15523; sent 0.448 / 0.237", "asked heavy 0 light 2928; sent 0.000 / 0.045": 2,892 sends in
+`r5warm2`, in proportion.
+
+**Open, in order:** (1) the exposure flicker (above); (2) the specialised variants (a second pass of the cache tool
+with the console's list; then the 20,009 shaders through the package for the other levels); (3) the render thread's
+23.9 ms: its per-draw cost at 1,321 draws a frame; (4) the stock boot entry for a measurement that counts, and docked;
+(5) the models' lighting against the emulated path in the pod; (6) the loop's report says "names no clocks" for the
+base's log (its reader does not find the profile's clocks line).
