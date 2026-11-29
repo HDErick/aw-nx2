@@ -545,4 +545,8 @@ void EndExport(Device device, u32 index, u32 resource, u32 flags);
 u32 QueryBlockPhysical(u32 pointer);
 bool AnswerOcclusionQuery(u32 query);
 
+// aw-nx (2026-11-29; d3d/hooks/draw.cpp, DirectConstants): a recording begins or ends on `device`, on the calling
+// thread: none of the shader constants written straight into an earlier stream are in force in the next.
+void ResetDirectConstants(u32 device);
+
 }  // namespace renut::gpu::native

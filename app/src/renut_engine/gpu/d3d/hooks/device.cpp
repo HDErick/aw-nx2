@@ -757,6 +757,7 @@ u32 D3DDevice_BeginCommandBuffer_hook(u32 device_va, u32 command_buffer, u32 fla
                                       u32 inherit_tags, u32 tiling_rects, u32 tile_count) {
   // A Begin*Vertices draw recorded into the previous buffer.
   FlushDeferredVertices(device_va);
+  native::ResetDirectConstants(device_va);  // aw-nx
   native::Device d = native::DeviceAt(device_va);
   auto *buffer = GuestPtr<be_u32>(command_buffer);
   if (!d || !buffer)
@@ -882,6 +883,7 @@ u32 D3DDevice_BeginCommandBuffer_hook(u32 device_va, u32 command_buffer, u32 fla
 // buffer until the next Begin.
 u32 D3DDevice_EndCommandBuffer_hook(u32 device_va) {
   FlushDeferredVertices(device_va);
+  native::ResetDirectConstants(device_va);  // aw-nx
   native::Device d = native::DeviceAt(device_va);
   if (!d)
     return 0;

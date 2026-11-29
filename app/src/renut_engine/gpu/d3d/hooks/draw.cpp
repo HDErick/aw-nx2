@@ -128,11 +128,11 @@ bool ReadVector4(u32 va, float out[4]) {
 // bones from c64, the world matrix at c4) after clearing the registers' dirty bits in m_Pending, so the device's own
 // copy of them is never sent over the packet. The device's constants (what the draws here capture, by the groups
 // m_Pending marks dirty) do not hold these values.
-// Here the call returns scratch memory of the calling thread. The values are kept at the thread's next call or draw,
-// and a draw of that device runs with them laid over the device's constants and their groups marked dirty, so the
-// capture takes them as it takes the game's inline writes; afterwards the device's bytes are put back (the game sets
-// the dirty bits again later to have its own values sent). A group that is dirty at the draw keeps the device's
-// values: the library sends those after the packet.
+// Here the call returns scratch memory of the calling thread. The values are kept at the thread's next call or draw
+// and stay in force as they do in the GPU's register file: every draw of that device runs with them laid over the
+// device's constants and their groups marked dirty, so the capture takes them as it takes the game's inline writes;
+// afterwards the device's bytes are put back. A group that is dirty at a draw takes the device's values from then on
+// (the library sends those after the packet), and so ends the direct values of its four registers.
 constexpr u32 kDirectConstantsScratchSize = 64u << 10;
 constexpr u32 kDirectVertexF = u32(offsetof(d3d::Device, m_Constants) + offsetof(d3d::Constants, VertexShaderF));
 constexpr u32 kDirectPixelF = u32(offsetof(d3d::Device, m_Constants) + offsetof(d3d::Constants, PixelShaderF));
@@ -144,8 +144,13 @@ struct DirectConstants {
   u32 device = 0;
   u32 scratch = 0;         // guest memory the game writes the open entry's values into
   bool open = false;       // the last entry's values are still in the scratch only
-  std::vector<Entry> entries;
+  std::vector<Entry> entries;  // written since the last draw
   std::vector<u8> bytes;
+  // In force: the registers whose last value came over a direct packet (bit 63 - reg % 64 of word reg / 64), and
+  // those values.
+  u64 have[2][4] = {};
+  u8 values[2][256 * 16];
+  bool any = false;
 
   // The open entry's values, as the game left them.
   void Seal() {
@@ -157,10 +162,24 @@ struct DirectConstants {
     const u8 *source = GuestPtr<const u8>(scratch);
     bytes.insert(bytes.end(), source, source + e.count * 16u);
   }
+  // The writes since the last draw, in force from now on.
+  void Merge() {
+    Seal();
+    for (const Entry &e : entries) {
+      std::memcpy(values[e.bank] + e.first * 16u, bytes.data() + e.data, e.count * 16u);
+      for (u32 reg = e.first; reg < e.first + e.count; ++reg)
+        have[e.bank][reg / 64] |= u64(1) << (63 - reg % 64);
+      any = true;
+    }
+    entries.clear();
+    bytes.clear();
+  }
   void Clear() {
     open = false;
     entries.clear();
     bytes.clear();
+    std::memset(have, 0, sizeof(have));
+    any = false;
   }
 };
 thread_local DirectConstants t_direct_constants;
@@ -170,9 +189,6 @@ u32 BeginDirectConstants(u32 device, u32 bank, u32 first, u32 count) {
   if (!d.scratch && !(d.scratch = records::AllocPhysicalBlock(kDirectConstantsScratchSize)))
     return 0;
   if (d.device != device) {
-    if (!d.entries.empty())
-      RGPU_WARN("Direct shader constants of device {:08X} dropped: {} writes with no draw after them", d.device,
-                d.entries.size());
     d.Clear();
     d.device = device;
   }
@@ -191,37 +207,57 @@ u32 BeginDirectConstants(u32 device, u32 bank, u32 first, u32 count) {
   return d.scratch;
 }
 
-// Around one draw of `device`: the thread's direct constants over the device's own.
+} // namespace
+
+void renut::gpu::native::ResetDirectConstants(u32 device) {
+  DirectConstants &d = t_direct_constants;
+  if (d.device == device)
+    d.Clear();
+}
+
+namespace {
+
+// Around one draw of `device`: the direct constants in force over the device's own.
 class DirectConstantsScope {
  public:
   explicit DirectConstantsScope(u32 device) {
     DirectConstants &d = t_direct_constants;
-    if (d.entries.empty() || d.device != device) [[likely]]
+    if (d.device != device || (!d.any && d.entries.empty())) [[likely]]
       return;
     device_ = GuestPtr<d3d::Device>(device);
     if (!device_)
       return;
-    d.Seal();
+    d.Merge();
     u8 *bytes = reinterpret_cast<u8 *>(device_);
-    const u64 dirty[2] = {u64(device_->m_Pending[0]), u64(device_->m_Pending[1])};
-    for (const DirectConstants::Entry &e : d.entries) {
-      const u32 base = e.bank ? kDirectPixelF : kDirectVertexF;
-      for (u32 i = 0; i < e.count; ++i) {
-        const u32 reg = e.first + i, group = reg / 4;
-        const u64 bit = u64(1) << (63 - group);
-        if (dirty[e.bank] & bit)
-          continue;
-        if (!(set_[e.bank] & bit)) {
-          set_[e.bank] |= bit;
-          Saved saved{e.bank, group, {}};
-          std::memcpy(saved.bytes, bytes + base + group * 64u, 64);
-          saved_.push_back(saved);
+    bool left = false;
+    for (u32 bank = 0; bank < 2; ++bank) {
+      const u64 dirty = u64(device_->m_Pending[bank]);
+      const u32 base = bank ? kDirectPixelF : kDirectVertexF;
+      for (u32 word = 0; word < 4; ++word) {
+        // The device's own values go out for a dirty group (16 groups of four registers a word).
+        const u16 dirty_groups = u16(dirty >> (48 - word * 16));
+        u64 have = d.have[bank][word];
+        for (u16 groups = dirty_groups; groups && have; groups &= u16(groups - 1))
+          have &= ~(u64(0xF) << (60 - 4 * (15 - std::countr_zero(groups))));
+        d.have[bank][word] = have;
+        left |= have != 0;
+        for (u64 rest = have; rest;) {
+          const u32 reg = word * 64 + u32(std::countl_zero(rest));
+          const u32 group = reg / 4;
+          const u64 group_bit = u64(1) << (63 - group);
+          if (!(set_[bank] & group_bit)) {
+            set_[bank] |= group_bit;
+            Saved saved{bank, group, {}};
+            std::memcpy(saved.bytes, bytes + base + group * 64u, 64);
+            saved_.push_back(saved);
+          }
+          std::memcpy(bytes + base + reg * 16u, d.values[bank] + reg * 16u, 16);
+          rest &= ~(u64(1) << (63 - reg % 64));
         }
-        std::memcpy(bytes + base + reg * 16u, d.bytes.data() + e.data + i * 16u, 16);
       }
+      device_->m_Pending[bank] = dirty | set_[bank];
     }
-    for (u32 bank = 0; bank < 2; ++bank)
-      device_->m_Pending[bank] = dirty[bank] | set_[bank];
+    d.any = left;
   }
   ~DirectConstantsScope() {
     if (!device_)
@@ -230,17 +266,12 @@ class DirectConstantsScope {
     for (const Saved &s : saved_)
       std::memcpy(bytes + (s.bank ? kDirectPixelF : kDirectVertexF) + s.group * 64u, s.bytes, 64);
     // A draw that captured nothing (it returned early) left the groups dirty: they are not the device's values, so
-    // the marks go and the constants wait for the next draw.
-    bool taken = true;
+    // the marks go (the next draw lays the direct values over again).
     for (u32 bank = 0; bank < 2; ++bank) {
       const u64 now = u64(device_->m_Pending[bank]);
-      if (now & set_[bank]) {
-        taken = false;
+      if (now & set_[bank])
         device_->m_Pending[bank] = now & ~set_[bank];
-      }
     }
-    if (taken)
-      t_direct_constants.Clear();
   }
   DirectConstantsScope(const DirectConstantsScope &) = delete;
   DirectConstantsScope &operator=(const DirectConstantsScope &) = delete;
