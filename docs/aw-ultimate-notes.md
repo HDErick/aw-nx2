@@ -371,3 +371,79 @@ with the console's list; then the 20,009 shaders through the package for the oth
 23.9 ms: its per-draw cost at 1,321 draws a frame; (4) the stock boot entry for a measurement that counts, and docked;
 (5) the models' lighting against the emulated path in the pod; (6) the loop's report says "names no clocks" for the
 base's log (its reader does not find the profile's clocks line).
+
+## Vibration strength, the exposure at the lock, every shader of the disc, and where the frame goes (29 November 2026, evening)
+
+**Vibration** (the owner: far too aggressive, and audible). `input_rumble_strength` (a percentage of the motor speeds
+the game asks for, applied on every host in `input_system.cpp`; default 30) is the game menu's **Vibration strength**:
+Off 0, Low 15, Medium 30, High 60 (the file takes any 0 to 100; 100 is the game's own), saved like the other rows.
+On the Switch the high band (320 Hz, the one that is heard) gets a quarter of the light motor and the light motor
+goes mostly to the low band (`RumbleShaper::BandsOf`): the pod's full shake (65535 / 32767 asked) is low band 0.375,
+high band 0.0375, where it was 1.0 and 0.5. `input_rumble_trace` logs asked against passed on: PC `s6a` (45 %:
+"asks heavy 65535 light 32767 ... heavy 29491 light 14745 to the pads", ratio 0.4497 to 0.4502 over 5,590 pairs),
+`fl1` (100 %: unchanged); console `r6a` at 45 % before the bands: "asked heavy 29491 light 14745; sent low band 0.450
+high band 0.225". Test: `tools\run_sdk_tests.bat rumble_shaper`.
+
+**The flicker: fixed** (`aw_renut_readback_at_lock`). The 16x16 luminance readback no longer goes to guest memory when
+its frame slot is waited for; its texels wait, and the game thread's read-only lock of the texture writes the resolve
+of exactly three frames before (the newest whose slot is certain to have been waited: two frames in flight and one
+frame ahead), so the age is the same whatever the two threads' pace and nothing is written under the read. Log: "guest
+1E56F000 locked in frame 5036 gets frame 5033's resolve", the same distance at lock 10,241 on the console. PC, the pod,
+the render thread slowed by the two verify keys: `out/pc_runs/rn17/strip_0.jpg` before (every frame or two the walls
+cyan, then dark red), `fl1/strip_0.jpg` after (steady; two single frames in 96 still differ: the unexplained single
+frames of the section above, not the exposure). Not looked at on the console frame by frame (a screenshot a run).
+
+**Every shader of the disc.** The 20,009 containers of the fastfile finder with the 17 only runs had captured (20,026)
+went through XenosRecomp (PC build 521 s, 0 recompile failures; SPIR-V for deko3d 555 s), SPIRV-Cross and uam in WSL
+(20,022 compiled; 4 pixel shaders fail in SPIRV-Cross, "Maximum compilation loops detected", e.g.
+`ps_30C6144222B6E8B2`), the optimiser and the package (86 MB of GLSL; the NRO is 202 MB), and the DKSH cache
+(`--generic` and the PC's and the console's pipeline lists: 43,937 variants, 0 failed, 569 s, 529 MB beside the NRO).
+uam compiles in a whole run of the loop's Seoul scenario: 94 (16 draws waited 5.0 s) with the 4,210 before; 66 (7)
+with the same package and one more list; **17 (4 draws, 1.5 s)** in the first run with the full package; **6 (0 draws
+waited)** in the second. Not 0: three pipelines' variants were still new in the second run (the console adds them to
+its cache and list).
+
+**Textures: nothing wrong with their decoding was found.** The formats the level uses all have a host format in the
+console's log (8_8_8_8, 8, DXT1, DXT2_3, DXT4_5, DXN, DXT5A, DXT3A, format 24) and no texture is refused or failed;
+the same view on the console (`r6e-full/play.jpg`) and the PC (`out/pc_runs/tx3/captura_027_0326s.png`) shows the
+same surfaces. What differs from the emulated path (`ref2/captura_030_0360s.png`): Renut's picture is darker with
+harder contrast (the buildings' and the soldiers' shaded sides near black, the hotel's interior walls black on the
+PC), which is tone and exposure, not textures; and on the console the first seconds on the roof have the floor at
+its low mips (`r6a/play.jpg`, the game's own streaming from the card). The samplers are the game's own (2:1
+anisotropy at most). No change made.
+
+### Seoul, warm, on the console (OLED, in the hand; boot entry not confirmed: provisional)
+
+`loop.sh hw campaign`, window 438 to 538 s. Clocks read back in every run: CPU 1020.0, GPU 460.8, memory 1331.2 MHz.
+
+| Run | fps (median, slowest tenth) | GPU ms | render thread ms | draws | uam compiles (draws that waited) |
+|---|---|---|---|---|---|
+| `r5warm2` (the section above) | 22.8 (24, 17) | 15.3 | 23.9 | 1,321 | 94 (16) |
+| `r6a` (vibration strength, the exposure at the lock) | 24.6 (25, 18) | 14.0 | 21.5 | 1,066 | 66 (7) |
+| `r6b` (`banjo_renut_stream_cache_mb=384`) | 22.5 (21.5, 15) | 16.2 | 25.6 | 1,536 | 38 (2) |
+| `r6c` (`banjo_system_core=2`: the game's threads on core 3 too) | 23.2 (21.5, 17) | 17.9 | 28.0 | 1,347 | |
+| `r6e` (the full package, first run) | 26.4 (25.5, 20) | 15.1 | 20.0 | 1,143 | 17 (4) |
+| **`r6f` (the same, warm)** | **25.2 (25.5, 19)** | **14.4** | **20.6** | **1,280** | **6 (0)** |
+
+The scenario does not play the same frames twice (1,066 to 1,536 draws in the window), so differences of 2 fps
+between runs are not a result. Threads in `r6f`'s last intervals, % of one core: main 52 to 56, Server 32 to 48,
+Renut's render thread 39 to 44, the three Workers 15 to 24 each, Backend 19, Database 16; all four cores 252 to
+312 % of 400, core 3 (the system core) half idle.
+
+**Where the frame goes** (`r6d`, `switch_profile_stacks=true`). At 24 fps a frame is 42 ms, of which the GPU works
+14 to 15 and the render thread is on a core 38 % of the time (16 ms; 62 % of its samples wait in the kernel): the
+game thread waits for the renderer 3 to 6 ms a second. The frame is the game's own: the main thread (52 to 56 % of a
+core, 22 ms a frame) and Server (46 %, 19 ms), whose busy time adds up to the frame. Both are flat over the
+recompiled code (no address above 2 % of a thread's samples); what is not guest code: the main thread stands 11.2 %
+of its samples in the event's mutex inside `NtSetEvent` (`PosixEvent::Set`), 3.9 % in the object table's mutex
+(`ObjectTable::LookupObject`) and 1.7 % in `NtClearEvent`'s, the Server 4.7 %, 2.6 % and 3.4 %: Horizon hands a
+released mutex to the thread that waits for it, which has no core yet. `thread_event_noop_lockfree` (a Set of a
+signalled event and a Reset of an unsignalled one take no mutex) is in the tree, not yet measured on the console.
+The render thread's own top is the vertex conversion (`ExpandElement<2>`, `ConvertVertices`, `memcpy`,
+`PagesClean`: about 34,000 draws in 10 s convert their range again because the stream was "written lately", and
+15,000 to 137,000 copies in 10 s are refused at the stream cache's cap, at 128 and at 384 MB alike).
+
+**Open toward 60, in order:** (1) the game's two threads: 41 ms of main and Server a frame against 16.6; the
+mutexes above first, then the recompiled code itself (2.5 times too slow at 1020 MHz, flat); (2) the render thread's
+vertex conversion of streams written every frame; (3) the picture's tone against the emulated path, and the single
+differing frames; (4) the four shaders SPIRV-Cross refuses; (5) a run on the stock boot entry, and docked.
