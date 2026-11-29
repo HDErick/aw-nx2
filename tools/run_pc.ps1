@@ -34,14 +34,38 @@ $style = if ($Visible) { "Normal" } else { "Minimized" }
 $p = Start-Process -FilePath $exe -ArgumentList $args -WorkingDirectory $dir -PassThru -WindowStyle $style `
      -RedirectStandardError (Join-Path $logs "stderr.txt") -RedirectStandardOutput (Join-Path $logs "stdout.txt")
 Write-Output "started pid $($p.Id)"
+# aw-nx (2026-11-29): a title that starts itself again (XamLoaderLaunchTitle of its own executable; the SDK starts
+# the same command line as a new process and ends) is followed: when the process ends, another renut.exe from this
+# folder that started after this run began is taken as the run's process.
+$began = $p.StartTime
 $deadline = (Get-Date).AddSeconds($Seconds)
-while ((Get-Date) -lt $deadline -and -not $p.HasExited) { Start-Sleep -Seconds 2 }
+while ((Get-Date) -lt $deadline) {
+    if ($p.HasExited) {
+        Start-Sleep -Milliseconds 500
+        $next = Get-Process renut -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -eq $exe -and $_.StartTime -ge $began -and $_.Id -ne $p.Id } |
+                Sort-Object StartTime | Select-Object -Last 1
+        if (-not $next) { break }
+        Write-Output "exited pid $($p.Id); following the relaunched pid $($next.Id)"
+        $p = $next
+    }
+    Start-Sleep -Seconds 2
+}
 if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; Write-Output "stopped pid $($p.Id) after $Seconds s" }
-else { Write-Output "exited by itself with code $($p.ExitCode)" }
+else { Write-Output "exited by itself" }
+# A title that fails at every start relaunches itself without end (an IW engine's fatal error is a relaunch with the
+# message as launch data): nothing started by this run is left behind.
+for ($i = 0; $i -lt 20; $i++) {
+    $left = @(Get-Process renut -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and $_.StartTime -ge $began })
+    if (-not $left) { break }
+    $left | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 100
+}
+Remove-Item (Join-Path $dir "relaunch.bin") -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 1
 # The captures land next to the executable (nfsmw_nativo_captura.cpp); move this run's into its folder.
-Get-ChildItem $dir -Filter "*.png" -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $p.StartTime } |
+Get-ChildItem $dir -Filter "*.png" -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $began } |
     Move-Item -Destination $logs -Force -ErrorAction SilentlyContinue
 Get-ChildItem (Join-Path $dir "capturas") -Filter "*.png" -ErrorAction SilentlyContinue |
-    Where-Object { $_.LastWriteTime -gt $p.StartTime } | Move-Item -Destination $logs -Force -ErrorAction SilentlyContinue
+    Where-Object { $_.LastWriteTime -gt $began } | Move-Item -Destination $logs -Force -ErrorAction SilentlyContinue
 if (Test-Path $log) { Get-Content $log -Tail 25 }

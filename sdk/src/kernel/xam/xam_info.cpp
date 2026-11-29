@@ -27,6 +27,8 @@
 #if REX_PLATFORM_WIN32
 #include <windows.h>
 #endif
+#include <cstdio>
+#include <string>
 
 #include <fmt/format.h>
 #include <fmt/xchar.h>
@@ -51,12 +53,21 @@ REXCVAR_DEFINE_BOOL(xam_relaunch_self, true, "Kernel",
                     "data (relaunch.bin beside the NRO; the homebrew loader's next load) instead of ending");
 
 namespace {
+// aw-nx (2026-11-29): beside the executable on Windows too (the working folder is not always the executable's).
 std::string RelaunchFile() {
 #if defined(__SWITCH__)
   if (__system_argv && __system_argv[0]) {
     std::string path = __system_argv[0];
     const size_t slash = path.find_last_of('/');
     if (slash != std::string::npos) return path.substr(0, slash + 1) + "relaunch.bin";
+  }
+#elif REX_PLATFORM_WIN32
+  char path[MAX_PATH];
+  const DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
+  if (n && n < MAX_PATH) {
+    std::string s(path, n);
+    const size_t slash = s.find_last_of("\\/");
+    if (slash != std::string::npos) return s.substr(0, slash + 1) + "relaunch.bin";
   }
 #endif
   return "relaunch.bin";
@@ -339,6 +350,20 @@ void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
   }
   REXKRNL_INFO("[loader] XamLoaderLaunchTitle '{}' flags {:08X}, {} bytes of launch data", loader_data.launch_path,
                uint32_t(flags), loader_data.launch_data_present ? loader_data.launch_data.size() : 0);
+  // aw-nx (2026-11-29): what the launch data says. An IW-engine title leaves its reason there (a fatal error's text,
+  // or the mode the other executable is to open), so the head in hexadecimal and the printable runs go to the log.
+  if (loader_data.launch_data_present && !loader_data.launch_data.empty()) {
+    const auto& d = loader_data.launch_data;
+    std::string hex, text;
+    for (size_t i = 0; i < d.size() && i < 32; ++i) hex += fmt::format("{:02X}", d[i]);
+    size_t run = 0;
+    for (size_t i = 0; i <= d.size() && text.size() < 400; ++i) {
+      if (i < d.size() && d[i] >= 32 && d[i] < 127) { ++run; continue; }
+      if (run >= 4) text += fmt::format("[+{:X}] {} ", i - run, std::string(d.begin() + (i - run), d.begin() + i));
+      run = 0;
+    }
+    REXKRNL_INFO("[loader] launch data head {} text: {}", hex, text);
+  }
 
 #if defined(__SWITCH__)
   // Port 205: the title's own executable again (not another XEX, not the dashboard): leave the launch data beside the
@@ -370,6 +395,35 @@ void XamLoaderLaunchTitle_entry(mapped_string raw_name_ptr, u32 flags) {
     REXKRNL_INFO("[loader] paused {} threads, loading the NRO again", paused);
     rex::FlushLogging();
     _exit(0);
+  }
+#elif REX_PLATFORM_WIN32
+  // aw-nx (2026-11-29): the same on the PC host. The title's own executable again: the launch data waits in
+  // relaunch.bin beside the program, the same command line is started as a new process, and this one ends at once
+  // (as on the Switch: guest threads still run, so nothing is torn down). The earlier runtime did the same between
+  // its two programs (runtime/install: SetNextTitle and the launch data handed to the next start).
+  const auto* exe = REX_KERNEL_STATE()->GetExecutableModule().get();
+  const bool own = raw_name_ptr && exe &&
+                   rex::string::utf8_find_name_from_guest_path(loader_data.launch_path) ==
+                       rex::string::utf8_find_name_from_guest_path(exe->path());
+  if (own && REXCVAR_GET(xam_relaunch_self)) {
+    bool written = false;
+    if (FILE* f = std::fopen(RelaunchFile().c_str(), "wb")) {
+      if (loader_data.launch_data_present && !loader_data.launch_data.empty()) {
+        std::fwrite(loader_data.launch_data.data(), 1, loader_data.launch_data.size(), f);
+      }
+      written = std::fclose(f) == 0;
+    }
+    std::wstring command = GetCommandLineW();
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (written && CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+      REXKRNL_INFO("[loader] started this program again as process {}", uint32_t(pi.dwProcessId));
+      rex::FlushLogging();
+      TerminateProcess(GetCurrentProcess(), 0);
+    }
+    REXKRNL_ERROR("[loader] could not start this program again (relaunch.bin written: {}, error {})", written,
+                  uint32_t(GetLastError()));
   }
 #endif
 
