@@ -6,10 +6,10 @@ Renut stands at Beautiful Katamari's XDK 2.0.5632, 369 hook lines. No tree of a 
 which compare two generated trees, have no reference: the hooks are placed from this executable alone, each with its
 evidence, and their argument registers are read by hand.
 
-State on 2026-11-29, second pass: **281 of the 369 hook lines placed** (222 state functions, 59 by hand), 88
-unhooked; the device layout is in (`d3d.h`, `d3d_native.h` and the hooks' private offsets). `tools/post_codegen.py`
-ran in full after the placement and `tools/hook_bypass_check.py` reads "311 hooked addresses, 0 bypassed". Whether a
-build with `KATAMARI_RENUT_HOOKS=ON` draws is in "The state of a build with the hooks on" below.
+State on 2026-11-29, third pass: **298 of 379 hook lines placed** (222 state functions, 76 by hand; ten lines were
+added for this XDK's forms), 81 unhooked; `tools/post_codegen.py` ran in full and `tools/hook_bypass_check.py` reads
+"328 hooked addresses, 0 bypassed". **Renut draws the title, the menus and Seoul on the PC** with
+`--banjo_renderer=renut` (`out/pc_runs/rn9/sheet.jpg`); what is still wrong in its picture is in "The third pass" below.
 
 ## How a hook is placed
 
@@ -135,3 +135,38 @@ and one function calls `DrawIndexedVertices` (825D64F0). It was not read.
    device's deltas for those).
 4. Renut on the PC behind `--banjo_renderer=renut`, against the Xenos picture; then the signature table for this XDK
    (`tools/xdk_sigmatch.py hooks ... --xdk 2.0.21256`) for the multiplayer's executable and title update 17.
+
+## The third pass: the command buffers, the wrappers, what the game calls besides
+
+`out/callers.py` lists the library's functions called from outside it; 43 were unhooked. Each was read; the ones that
+matter are bound (`tools/renut_hook_map_aw.txt`, third pass), the rest run as the game's own code on the device Renut
+keeps (state setters that write the device and set a dirty tag, getters, the query's Create and Issue, InsertFence,
+the clear and resolve thunks).
+
+| What | How |
+|---|---|
+| Command buffers | Begin `820E01D8` keeps pPersistTags (seven arguments: a wrapper), End `820E0748`, Run `820E0B80`. The game creates one hardware device and 32 recording devices (`825ABD18`) and records with no flags and no tags |
+| Locks | `D3D_LockResource` `820D23B0` (7 arguments), `D3D_LockSurface` `820D1358` and `D3D_Lock2DSurface` `820D1410` without the array index: wrappers in `resource.cpp` |
+| `D3DDevice_BeginIndexedVertices` `820D9DF8` | asura-nx's raw form fits as it is |
+| `D3DVertexShader_Bind` `820E6CB0` | the five-argument form |
+| Shader constants written into the stream | `820E1DF8` reserves a SET_SHADER_CONSTANTS packet and the model draws fill it themselves (the bones, the world matrix), after clearing the registers' dirty bits. The hook hands out scratch memory; a draw runs with those values over the device's constants and puts the device's back (`draw.cpp`, DirectConstants) |
+| Queries | GetData `820E25A8` answers through the base's AnswerOcclusionQuery |
+| The swap callback | `820D9888` stores it at +0x4230; the library's swap interrupt calls it, and the game counts shown frames there. Renut's Swap calls it and counts the swaps shown (+0x4250), which `D3DDevice_QuerySwapStatus` reads |
+| A declaration read from a file | the start-up screen sets a D3DVertexDeclaration it loaded itself: taken from guest memory (`render/draw.cpp`, GuestDeclarationLocked) |
+| Memory | Renut's own blocks (the record heap, the devices, the sinks) come from the guest's virtual heap: the game takes 16 + 428.5 MiB of physical memory and 3.5 MiB were left |
+| Exposure | the 16x16 `k_32_FLOAT` resolve is read back to guest memory (the base read back 1x1 only) |
+
+Seen on the PC (D3D12, 62 fps at the frame cap, the render thread 4 to 5.6 ms a frame, about 1,700 draws a frame in
+Seoul): the title, the menus, the loading film, the drop pod and the fall into the city. Wrong still: the soldiers and
+some props are black or carry coloured noise, a capture in five is black, and the pad script loses the pod's
+button prompts (its timing is the emulated run's). Not compared frame by frame with the emulated path.
+
+## R4: the shaders
+
+No fastfile finder yet: the shaders are the ones Renut captured in PC runs (the title, the menus, Seoul's start),
+4,210 containers. XenosRecomp translates them in 79 s (DXIL and SPIR-V); one fails (`vs_67984546499D1B2A`, the first
+shader the game makes: "partial explicit stage input location assignment via vk::location(X) unsupported") and is
+left out. For the Switch: SPIR-V per shader in 73 s, then in WSL SPIRV-Cross, `deko3d_glsl.py` and uam: **4,209 of
+4,209 compile, 0 failures, no uam warning**, 98 s on 28 jobs; `deko3d_glsl_opt.py` 19 s; the package 13.8 MB
+(158 MB of GLSL), the DKSH of the default variants 68 MB (vertex median 3.3 KB, pixel median 15.9 KB, largest 125 KB).
+No DKSH cache from a pipeline list was made: the console compiles at first use.
