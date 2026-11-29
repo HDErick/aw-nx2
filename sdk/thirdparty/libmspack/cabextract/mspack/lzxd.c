@@ -466,12 +466,16 @@ int lzxd_decompress(struct lzxd_stream *lzx, off_t out_bytes) {
       /* initialise new block, if one is needed */
       if (lzx->block_remaining == 0) {
         /* realign if previous block was an odd-sized UNCOMPRESSED block */
+        /* aw-nx (2026-11-29): not with LZXD_XMEM_STREAM defined (tools/aw_xmem_lzx.c): the fastfiles' XMemCompress
+         * streams carry no byte there (10 of the Game Disc's 1,714 fastfiles have such a block and fail with it). */
+#ifndef LZXD_XMEM_STREAM
         if ((lzx->block_type == LZX_BLOCKTYPE_UNCOMPRESSED) &&
             (lzx->block_length & 1))
         {
           READ_IF_NEEDED;
           i_ptr++;
         }
+#endif
 
         /* read block type (3 bits) and block length (24 bits) */
         READ_BITS(lzx->block_type, 3);
