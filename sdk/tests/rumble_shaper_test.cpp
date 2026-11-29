@@ -81,7 +81,7 @@ void TestProportion() {
   CHECK(std::fabs(RumbleShaper::AmplitudeOf(32768) - 0.5f) < 0.001f, "half is %f", RumbleShaper::AmplitudeOf(32768));
   CHECK(std::fabs(RumbleShaper::AmplitudeOf(6553) - 0.1f) < 0.001f, "a tenth is %f", RumbleShaper::AmplitudeOf(6553));
   // The player's vibration strength: in proportion to what the title asks, 0 is rest, 100 is the title's own speed.
-  for (int percent : {0, 25, 45, 75, 100})
+  for (int percent : {0, 15, 30, 60, 100})
     for (uint32_t s : {0u, 1u, 100u, 6553u, 32767u, 65535u}) {
       const uint16_t got = RumbleShaper::AtStrength(uint16_t(s), percent);
       CHECK(std::abs(int(got) - int(s * uint32_t(percent) / 100)) <= 1, "%u at %d %% is %u", s, percent, got);
@@ -95,6 +95,18 @@ void TestProportion() {
       CHECK(false, "strength not monotonic at %u", s);
       break;
     }
+  // The bands: the high (audible) one a quarter of the light motor at most, the low one the heavy motor and half the
+  // light one, at most 1; rest is rest; both follow the speeds.
+  for (uint32_t l : {0u, 1000u, 19660u, 65535u})
+    for (uint32_t r : {0u, 1000u, 9830u, 32767u, 65535u}) {
+      const RumbleShaper::Bands b = RumbleShaper::BandsOf({uint16_t(l), uint16_t(r)});
+      CHECK(b.high <= 0.25f * RumbleShaper::AmplitudeOf(uint16_t(r)) + 1e-6f, "high band %f for light %u", b.high, r);
+      CHECK(b.low >= RumbleShaper::AmplitudeOf(uint16_t(l)) && b.low <= 1.0f, "low band %f for heavy %u", b.low, l);
+      CHECK((b.low == 0 && b.high == 0) == (l == 0 && r == 0), "rest only at rest (%u, %u)", l, r);
+    }
+  CHECK(std::fabs(RumbleShaper::BandsOf({19660, 9830}).low - 0.375f) < 0.001f, "the default's full shake, low band");
+  CHECK(std::fabs(RumbleShaper::BandsOf({19660, 9830}).high - 0.0375f) < 0.001f, "the default's full shake, high band");
+  CHECK(RumbleShaper::BandsOf({0, 20000}).low > RumbleShaper::BandsOf({0, 10000}).low, "the light motor is felt");
   for (uint32_t s = 1; s <= 65535; ++s)
     if (RumbleShaper::AmplitudeOf(uint16_t(s)) < RumbleShaper::AmplitudeOf(uint16_t(s - 1))) {
       CHECK(false, "not monotonic at %u", s);

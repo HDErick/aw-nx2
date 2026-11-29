@@ -45,6 +45,20 @@ class RumbleShaper {
     return uint16_t(scaled || !speed || !p ? scaled : 1);
   }
 
+  // The two bands of a pad whose actuator has a low and a high resonance (HD rumble: about 160 and 320 Hz) for the two
+  // motors. The high band is what is heard (the owner: "he can hear it"), so the light motor goes mostly to the low
+  // band (kLightInLow of its amplitude, added to the heavy motor's) and only kLightInHigh of it to the high band:
+  // the high band is never above a quarter of what the light motor asks, and both still follow the speeds.
+  static constexpr float kLightInLow = 0.5f;
+  static constexpr float kLightInHigh = 0.25f;
+  struct Bands {
+    float low = 0, high = 0;
+  };
+  static Bands BandsOf(const Speeds& speeds) {
+    const float heavy = AmplitudeOf(speeds.left), light = AmplitudeOf(speeds.right);
+    return {std::min(1.0f, heavy + kLightInLow * light), kLightInHigh * light};
+  }
+
   // The title's speeds at `now`.
   void Set(int64_t now, uint16_t left, uint16_t right) {
     const Speeds asked{left, right};

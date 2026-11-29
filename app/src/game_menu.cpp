@@ -410,7 +410,7 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   // aw-nx (2026-11-29, the owner: "vibration far too aggressive"): the strength, not only on and off; a percentage of
   // what the game asks for (input_rumble_strength; the file takes any 0 to 100, and input_rumble = false still stops it).
   add(T_RUMBLE, "input_rumble_strength", false,
-      {C(Tr(C_OFF), "0", "0"), C(Tr(C_LOW), "25", "25"), C(Tr(C_MEDIUM), "45", "45"), C(Tr(C_HIGH), "75", "75")}, 2,
+      {C(Tr(C_OFF), "0", "0"), C(Tr(C_LOW), "15", "15"), C(Tr(C_MEDIUM), "30", "30"), C(Tr(C_HIGH), "60", "60")}, 2,
       Tr(H_RUMBLE));
   add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
   // katamari-nx (2026-11-24, the user: "Make sure 4xmsaa is on by default"): Katamari's default is 4x (its toml and

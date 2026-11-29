@@ -514,11 +514,13 @@ REXCVAR_DEFINE_BOOL(input_switch_rumble_thread, true, "Input",
 
 namespace {
 HidVibrationValue RumbleValue(uint16_t left, uint16_t right) {
-  // XInput's left motor is the heavy low-frequency one, the right motor the light high-frequency one.
+  // XInput's left motor is the heavy low-frequency one, the right motor the light high-frequency one. The high band
+  // (320 Hz) is the audible one: RumbleShaper::BandsOf keeps it low.
+  const RumbleShaper::Bands bands = RumbleShaper::BandsOf({left, right});
   HidVibrationValue value{};
-  value.amp_low = RumbleShaper::AmplitudeOf(left);
+  value.amp_low = bands.low;
   value.freq_low = 160.0f;
-  value.amp_high = RumbleShaper::AmplitudeOf(right);
+  value.amp_high = bands.high;
   value.freq_high = 320.0f;
   return value;
 }

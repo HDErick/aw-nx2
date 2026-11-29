@@ -79,9 +79,9 @@ REXCVAR_DEFINE_BOOL(input_rumble, true, "Input",
                     "Controller vibration: the game's own rumble (on by default). false = controllers only get zero "
                     "vibration");
 // aw-nx (2026-11-29, the owner: "vibration far too aggressive"): the game's motor speeds times this, on every host
-// (the game menu's Vibration strength: Off 0, Low 25, Medium 45, High 75; the file takes any 0 to 100). 100 is the
+// (the game menu's Vibration strength: Off 0, Low 15, Medium 30, High 60; the file takes any 0 to 100). 100 is the
 // game's own strength.
-REXCVAR_DEFINE_INT32(input_rumble_strength, 45, "Input",
+REXCVAR_DEFINE_INT32(input_rumble_strength, 30, "Input",
                      "aw-nx: vibration strength, a percentage of the motor speeds the game asks for (0 = off, 100 = "
                      "the game's own)")
     .range(0, 100);
