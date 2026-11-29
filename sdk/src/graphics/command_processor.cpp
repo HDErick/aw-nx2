@@ -59,6 +59,14 @@ REXCVAR_DEFINE_BOOL(readback_resolve_half_pixel_offset, false, "GPU",
                     "scaled block during resolve readback downscale")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
+// aw-nx (2026-11-29): the readback copies every resolve's whole written range from the GPU's copy of guest memory back
+// over the guest's own, the frame's 4 MB scene copies included. A title that only reads a small one (Advanced
+// Warfare's 16x16 luminance) needs, and should get, that one alone.
+REXCVAR_DEFINE_INT32(readback_resolve_max_bytes, 0, "GPU",
+                     "With readback_resolve on, read back only resolves whose written range is at most this many "
+                     "bytes (0: every resolve)")
+    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
 REXCVAR_DEFINE_BOOL(readback_memexport, true, "GPU",
                     "Enable CPU readback of shader memexport writes for guest memory "
                     "coherency (can reduce correctness issues, but may add GPU/CPU sync cost)")

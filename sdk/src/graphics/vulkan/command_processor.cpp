@@ -4479,6 +4479,10 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
   if (!written_length) {
     return true;
   }
+  if (const int32_t max_bytes = REXCVAR_GET(readback_resolve_max_bytes);
+      max_bytes > 0 && written_length > uint32_t(max_bytes)) {
+    return true;
+  }
 
   if (!memory_->TranslatePhysical(written_address)) {
     return true;

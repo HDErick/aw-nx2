@@ -172,6 +172,15 @@ public:
         // a relaunch of the title with the message as launch data, without end. So with no guest network (the SDK's
         // default) its sockets are the SDK's offline ones (port 55), on every host.
         if (!REXCVAR_QUERY(bool, guest_network)) rex::cvar::SetFlagByName("net_offline_sockets", "true");
+        // aw-nx (2026-11-29): the title works its exposure out on the processor from a 16x16 float resolve it reads
+        // from the texture's memory (aw-recomp's AW-BRINGUP, "The exposure"); with nothing written back the level is
+        // a white wash. So the emulated GPU reads resolves back unless the settings say otherwise, and only those of
+        // a page or less: the luminance one (4096 bytes written), not the frame's megabytes.
+        if (!rex::cvar::HasNonDefaultValue("readback_resolve")) {
+            rex::cvar::SetFlagByName("readback_resolve", "fast");
+            if (!rex::cvar::HasNonDefaultValue("readback_resolve_max_bytes"))
+                rex::cvar::SetFlagByName("readback_resolve_max_bytes", "4096");
+        }
 #if REX_PLATFORM_SWITCH
         // Before the Vulkan device exists (the graphics system creates it after this). Mesa's own disk cache
         // (fossilize file on the SD card) duplicates the renderer's pipeline cache file, and on the console its
@@ -325,6 +334,16 @@ public:
                 paths.game_data_root = extracted;
             }
         }
+#if REX_PLATFORM_SWITCH
+        // aw-nx (2026-11-29): the game's folder is asked for before the settings file is read, so a key there comes
+        // too late (the first console run ended with "--game_data_root was not provided"). Players of aw-nx have the
+        // game at sdmc:/aw-nx/game: used when nothing else names one.
+        if (paths.game_data_root.empty()) {
+            std::error_code ec;
+            if (std::filesystem::is_regular_file("sdmc:/aw-nx/game/default.xex", ec))
+                paths.game_data_root = "sdmc:/aw-nx/game";
+        }
+#endif
         renut::dlc::SetUserDataRoot(paths.user_data_root);  // the folder the DLC installer checks for installed ones
     }
 
