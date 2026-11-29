@@ -167,6 +167,11 @@ public:
     // when config.graphics is empty).
     void OnPreSetup(rex::RuntimeConfig& config) override {
         banjo::ApplyMasterSwitches();
+        // aw-nx (2026-11-29): Advanced Warfare's start-up opens its network port whatever the cable says, and a
+        // socket() that fails is "Error during initialization: Couldn't allocate IP port": a fatal Com_Error, which is
+        // a relaunch of the title with the message as launch data, without end. So with no guest network (the SDK's
+        // default) its sockets are the SDK's offline ones (port 55), on every host.
+        if (!REXCVAR_QUERY(bool, guest_network)) rex::cvar::SetFlagByName("net_offline_sockets", "true");
 #if REX_PLATFORM_SWITCH
         // Before the Vulkan device exists (the graphics system creates it after this). Mesa's own disk cache
         // (fossilize file on the SD card) duplicates the renderer's pipeline cache file, and on the console its
