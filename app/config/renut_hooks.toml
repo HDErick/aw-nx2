@@ -1,1 +1,2 @@
-# katamari-nx: mid-asm hooks (none yet).
+# aw-nx: mid-asm hooks (none yet). aw-recomp's [[midasm_hook]] entries were XenonRecomp's missing instruction forms
+# (mulhd, vupkd3d128, vminsw, ...): not carried, ReXGlue translates them itself (docs/aw-notes.md).
