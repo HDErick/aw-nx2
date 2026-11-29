@@ -49,6 +49,7 @@ REXCVAR_DEFINE_INT32(banjo_pc_profile_top, 30, "Banjo", "PC: functions listed pe
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <csignal>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -530,10 +531,24 @@ LONG WINAPI CrashReport(EXCEPTION_POINTERS* info) {
   return g_previous_filter ? g_previous_filter(info) : EXCEPTION_CONTINUE_SEARCH;
 }
 
+// aw-nx (2026-11-29): abort() (an assert, std::terminate) ends the process by fast-fail, past the unhandled-exception
+// filter, and left nothing: the run "exited by itself". Its stack goes to logs/crash.txt as an exception does.
+void AbortReport(int) {
+  __try {
+    RaiseException(0xE0000ABD, 0, 0, nullptr);
+  } __except (CrashReport(GetExceptionInformation()), EXCEPTION_EXECUTE_HANDLER) {
+  }
+  rex::FlushLogging();
+  TerminateProcess(GetCurrentProcess(), 3);
+}
+
 }  // namespace
 
 void Start() {
-  if (!g_previous_filter) g_previous_filter = SetUnhandledExceptionFilter(CrashReport);  // PC test runs: logs/crash.txt
+  if (!g_previous_filter) {
+    g_previous_filter = SetUnhandledExceptionFilter(CrashReport);  // PC test runs: logs/crash.txt
+    std::signal(SIGABRT, AbortReport);
+  }
   const int32_t seconds = REXCVAR_GET(banjo_pc_profile_s);
   if (seconds <= 0 || g_thread.joinable()) {
     return;
