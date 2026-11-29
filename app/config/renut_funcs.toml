@@ -44,9 +44,16 @@
 "0x8259DC20" = { size = 0xD4 }
 "0x8259DCF8" = { size = 0x1EC }
 "0x825A76D8" = { size = 0x120 }
-"0x825D11A0" = { size = 0x6CC }
+# aw-recomp gave this one 0x6CC bytes, over the next function (0x825D1310, `mflr r12`): its first counting branch
+# (`bdzf` at 0x825D11xx -> 0x825D1310) targets the end of the function, the compiler's form of an unreachable case.
+# With that size the generator emitted a goto to a label it never wrote (the PC build's one compile error). Ended at
+# the next function here: the branch becomes the generator's "branch outside function" return, as at 0x825F7760,
+# 0x825F8078 and 0x825F82E0 (docs/aw-ultimate-notes.md).
+"0x825D11A0" = { end = 0x825D1310 }
 "0x825D71F0" = { size = 0x10C }
-"0x825F8188" = { size = 0x1B0 }
+# The same as 0x825D11A0: aw-recomp's 0x1B0 bytes run over the next function (0x825F8260, `mflr r12`, after this
+# one's `b __restgprlr`), the target of this one's unreachable counting branch. Ended at the next function.
+"0x825F8188" = { end = 0x825F8260 }
 "0x82634978" = { size = 0x9C }
 "0x826A8B88" = { size = 0x270 }
 

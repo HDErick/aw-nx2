@@ -159,7 +159,18 @@ def scratch_codegen(rexglue, d, candidates):
             m = re.search(r'^\[functions\]\s*$', text, re.M)
             if m:
                 entries.append(text[m.end():])
-    body = ''.join(f'"0x{a:08X}" = {{ }}\n' for a in sorted(candidates))
+    # aw-nx (2026-11-29): a candidate inside a hand-declared extent (a `size` or `end` entry: Advanced Warfare's leaf
+    # functions with their jump tables' words in them) is that function's own, and declaring it made the generator
+    # refuse the whole scratch config ("Overlapping boundaries"): every candidate was then rejected as "no code".
+    declared = []
+    for a, key, v in re.findall(r'^"0x([0-9A-Fa-f]+)"\s*=\s*\{[^}\n]*\b(size|end)\s*=\s*0x([0-9A-Fa-f]+)',
+                                '\n'.join(entries), re.M):
+        start = int(a, 16)
+        declared.append((start, start + int(v, 16) if key == 'size' else int(v, 16)))
+    inside = sorted(c for c in candidates if any(s < c < e for s, e in declared))
+    if inside:
+        print('  inside a declared function, not candidates:', ' '.join(f'0x{c:08X}' for c in inside))
+    body = ''.join(f'"0x{a:08X}" = {{ }}\n' for a in sorted(candidates) if a not in inside)
     open(os.path.join(d, 'overrides.toml'), 'w').write('[functions]\n' + body + '\n'.join(entries))
     game = os.path.realpath(os.path.join(APP, 'assets')).replace('\\', '/')
     man = ('[project]\nsdk_version = "0.10.0"\nname = "renut"\n\n[entrypoint]\n'

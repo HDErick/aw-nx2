@@ -12,3 +12,51 @@
 #   call to sub_824D3EC8 (its sibling 0x825297F8, the r5 argument, was found by the analysis).
 "0x824A7F38" = { end = 0x824A7F50 }
 "0x825297F0" = { end = 0x825297F4 }
+
+# Code pointers into unclaimed gaps, stored in data (vtables, callback tables) or built in code (lis/addi:
+# callbacks passed at run time), accepted by tools/pointer_fixpoint.py pass 1: the scratch listing fits
+# in the gap (or continues only into a registered function it branches to: "then the registered tail"),
+# ends in a terminator and reads no register that is undefined at a function entry. The comment says
+# where the pointer is stored ("pointer at") or built ("built at", inside the code range).
+"0x821722C8" = { }  # 2 instructions, pointer at 0x82004E84
+"0x8217BF38" = { }  # 30 instructions, pointer at 0x820076F8
+"0x8231D748" = { }  # 13 instructions, pointer at 0x8201ED34 (+23 more)
+"0x823EA908" = { }  # 15 instructions, pointer at 0x8202A680
+"0x82650268" = { }  # 2 instructions, pointer at 0x8204F598
+"0x82652830" = { }  # 2 instructions, pointer at 0x8204F66C (+4 more)
+"0x82652838" = { }  # 2 instructions, pointer at 0x8204F668 (+4 more)
+"0x82652840" = { }  # 2 instructions, pointer at 0x8204F6A4
+"0x82652850" = { }  # 2 instructions, pointer at 0x8204F678 (+4 more)
+"0x82652858" = { }  # 22 instructions, pointer at 0x8204F6C4 (+2 more)
+"0x826528B0" = { }  # 2 instructions, pointer at 0x8204F658 (+2 more)
+"0x826578C0" = { }  # 2 instructions, pointer at 0x8204F680 (+4 more)
+"0x826578C8" = { }  # 2 instructions, pointer at 0x8204FA14
+"0x826578D8" = { }  # 2 instructions, pointer at 0x8204F698 (+4 more)
+"0x826578E0" = { }  # 61 instructions, pointer at 0x8204FA34
+"0x82658C78" = { }  # 2 instructions, pointer at 0x8204F664 (+4 more)
+"0x82658C80" = { }  # 2 instructions, pointer at 0x8204FA8C
+"0x82658C90" = { }  # 2 instructions, pointer at 0x8204F68C (+4 more)
+"0x82658C98" = { }  # 2 instructions, pointer at 0x8204FA00 (+1 more)
+"0x82658CA0" = { }  # 2 instructions, pointer at 0x8204F6A0 (+4 more)
+"0x82658CA8" = { }  # 2 instructions, pointer at 0x8204F9F8 (+1 more)
+"0x82658CB0" = { }  # 2 instructions, pointer at 0x8204F674 (+4 more)
+"0x82658CB8" = { }  # 2 instructions, pointer at 0x8204F670 (+4 more)
+"0x82658CC0" = { }  # 2 instructions, pointer at 0x8204F694 (+4 more)
+"0x82658CC8" = { }  # 63 instructions, pointer at 0x8204FAAC
+"0x82659420" = { }  # 6 instructions, pointer at 0x8204FBB4
+"0x8265A108" = { }  # 2 instructions, pointer at 0x8204FB4C
+"0x8265AE38" = { }  # 2 instructions, pointer at 0x8204FC0C
+"0x8265DD50" = { }  # 11 in the gap, then the registered tail sub_8265DD7C, pointer at 0x8204FDD8
+"0x8265DFE0" = { }  # 2 instructions, pointer at 0x8204FD98
+"0x8266B620" = { }  # 2 instructions, pointer at 0x82053BFC (+2 more)
+"0x8266BAC0" = { }  # 2 instructions, pointer at 0x82053C44
+"0x8266BAC8" = { }  # 2 instructions, pointer at 0x82053C54
+"0x8266D390" = { }  # 2 instructions, pointer at 0x82053BF4 (+1 more)
+"0x8266D3B0" = { }  # 2 instructions, pointer at 0x82053CF8 (+1 more)
+
+# Code pointers into unclaimed gaps, stored in data (vtables, callback tables) or built in code (lis/addi:
+# callbacks passed at run time), accepted by tools/pointer_fixpoint.py pass 2: the scratch listing fits
+# in the gap (or continues only into a registered function it branches to: "then the registered tail"),
+# ends in a terminator and reads no register that is undefined at a function entry. The comment says
+# where the pointer is stored ("pointer at") or built ("built at", inside the code range).
+"0x8231CA78" = { }  # 7 instructions, pointer at 0x8201DFE4

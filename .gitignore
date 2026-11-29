@@ -48,3 +48,7 @@ pgo/*
 # 2026-11-11 (port 81): the in-place copies' form has a profile of its own (CMake BANJO_PGO_DIR_IN_PLACE), kept the same way
 pgo-inplace/*
 !pgo-inplace/*.gcda
+# aw-nx (2026-11-29): Microsoft's DXC binaries for Renut's XenosRecomp (the PC build with RENUT=ON), fetched from
+# github.com/renderbag/dxc-bin (lib/x64, bin/x64) as docs/aw-ultimate-notes.md says: the base's tree has only inc/.
+app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/bin/
+app/thirdparty/reblue-XenosRecomp/thirdparty/dxc-bin/lib/
