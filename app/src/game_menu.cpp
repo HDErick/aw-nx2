@@ -407,7 +407,11 @@ std::vector<Setting> MakeSettings(const std::string& file) {
       5, Tr(H_DOCKED));
   add(T_DYN_DOCKED, "banjo_renut_dynamic_resolution_docked", false, on_off(), 0,
       TrDD(H_DYN_DOCKED, lines("banjo_renut_dynamic_docked_low"), lines("banjo_renut_dynamic_docked_high")));
-  add(T_RUMBLE, "input_rumble", false, on_off(), 0, Tr(H_RUMBLE), /*always_in_file=*/false);
+  // aw-nx (2026-11-29, the owner: "vibration far too aggressive"): the strength, not only on and off; a percentage of
+  // what the game asks for (input_rumble_strength; the file takes any 0 to 100, and input_rumble = false still stops it).
+  add(T_RUMBLE, "input_rumble_strength", false,
+      {C(Tr(C_OFF), "0", "0"), C(Tr(C_LOW), "25", "25"), C(Tr(C_MEDIUM), "45", "45"), C(Tr(C_HIGH), "75", "75")}, 2,
+      Tr(H_RUMBLE));
   add(T_SMAA, "banjo_renut_smaa", false, on_off(), 0, Tr(H_SMAA));
   // katamari-nx (2026-11-24, the user: "Make sure 4xmsaa is on by default"): Katamari's default is 4x (its toml and
   // built-in settings), so the menu's reset gives 4x there; the base's default stays off (port 118).

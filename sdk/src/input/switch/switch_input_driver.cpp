@@ -508,19 +508,17 @@ REXCVAR_DEFINE_BOOL(input_switch_rumble_thread, true, "Input",
                     "false: sent on the game thread, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-// aw-nx (2026-11-29): the title's motor speeds shaped before they are sent (rex/input/rumble_shaper.h: mw3-android's
-// rumble fix), in proportion to the band's amplitude, and what was asked against what was sent in the log.
-REXCVAR_DEFINE_DOUBLE(input_rumble_gain, 1.0, "Input",
-                      "aw-nx: HD rumble amplitude at a motor's full speed (0 to 1); a speed below full is in proportion");
+// aw-nx (2026-11-29): the motor speeds (the title's, at the player's vibration strength: input_system.cpp) shaped
+// before they are sent (rex/input/rumble_shaper.h: mw3-android's rumble fix), in proportion to the band's amplitude,
+// and what was asked against what was sent in the log.
 
 namespace {
 HidVibrationValue RumbleValue(uint16_t left, uint16_t right) {
   // XInput's left motor is the heavy low-frequency one, the right motor the light high-frequency one.
-  const float gain = float(REXCVAR_GET(input_rumble_gain));
   HidVibrationValue value{};
-  value.amp_low = RumbleShaper::AmplitudeOf(left, gain);
+  value.amp_low = RumbleShaper::AmplitudeOf(left);
   value.freq_low = 160.0f;
-  value.amp_high = RumbleShaper::AmplitudeOf(right, gain);
+  value.amp_high = RumbleShaper::AmplitudeOf(right);
   value.freq_high = 320.0f;
   return value;
 }
@@ -697,12 +695,12 @@ class RumbleSender {
           const Stats s = stats_;
           stats_ = {};
           REXLOG_INFO(
-              "rumble, 10 s: the game changed its motor speeds {} times (highest asked: heavy {} light {} of 65535); "
-              "{} values sent, {} of them stops ({} at the 10 s cut-off, {} at a pause); amplitudes sent: low band "
-              "{:.3f} to {:.3f}, high band {:.3f} to {:.3f} (input_rumble_gain {:.2f})",
+              "rumble, 10 s: the motor speeds changed {} times (highest asked, at the vibration strength: heavy {} "
+              "light {} of 65535); {} values sent, {} of them stops ({} at the 10 s cut-off, {} at a pause); "
+              "amplitudes sent: low band {:.3f} to {:.3f}, high band {:.3f} to {:.3f}",
               s.changes, s.asked_left_max, s.asked_right_max, s.sends, s.stops, s.cut_offs, s.pauses,
               s.amp_low_min > 1 ? 0.0f : s.amp_low_min, s.amp_low_max, s.amp_high_min > 1 ? 0.0f : s.amp_high_min,
-              s.amp_high_max, REXCVAR_GET(input_rumble_gain));
+              s.amp_high_max);
         }
       }
       // Asleep until the title changes a speed, a shaper has something due, or (a pad playing) the next look at the

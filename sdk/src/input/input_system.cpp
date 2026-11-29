@@ -23,6 +23,7 @@
 #include <rex/input/flags.h>
 #include <rex/input/input_driver.h>
 #include <rex/input/input_system.h>
+#include <rex/input/rumble_shaper.h>  // aw-nx (2026-11-29): AtStrength
 #include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/input/nop/nop_input_driver.h>
 #if REX_PLATFORM_SWITCH
@@ -77,10 +78,19 @@ REXCVAR_DEFINE_STRING(input_script_p4, "", "Input",
 REXCVAR_DEFINE_BOOL(input_rumble, true, "Input",
                     "Controller vibration: the game's own rumble (on by default). false = controllers only get zero "
                     "vibration");
-// aw-nx (2026-11-29): what the game asks of the motors, on every host; the Switch driver adds what it sent.
+// aw-nx (2026-11-29, the owner: "vibration far too aggressive"): the game's motor speeds times this, on every host
+// (the game menu's Vibration strength: Off 0, Low 25, Medium 45, High 75; the file takes any 0 to 100). 100 is the
+// game's own strength.
+REXCVAR_DEFINE_INT32(input_rumble_strength, 45, "Input",
+                     "aw-nx: vibration strength, a percentage of the motor speeds the game asks for (0 = off, 100 = "
+                     "the game's own)")
+    .range(0, 100);
+// aw-nx (2026-11-29): what the game asks of the motors and what goes to the pads, on every host; the Switch driver
+// adds the amplitudes it sent.
 REXCVAR_DEFINE_BOOL(input_rumble_trace, false, "Input",
-                    "aw-nx: logs every change of the motor speeds the game asks for (XamInputSetState), and on the "
-                    "Switch every rumble value sent to a controller");
+                    "aw-nx: logs every change of the motor speeds the game asks for (XamInputSetState) with the "
+                    "speeds passed on at input_rumble_strength, and on the Switch every rumble value sent to a "
+                    "controller");
 namespace rex::input {
 
 namespace {
@@ -651,14 +661,28 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
   // input_rumble = false: the game still sees its call serviced, but the controllers only
   // receive zero vibration.
   X_INPUT_VIBRATION no_rumble{};
+  X_INPUT_VIBRATION at_strength{};
+  const uint16_t asked_left = uint16_t(vibration->left_motor_speed);
+  const uint16_t asked_right = uint16_t(vibration->right_motor_speed);
+  const int strength = REXCVAR_GET(input_rumble_strength);
   if (!REXCVAR_GET(input_rumble)) {
     vibration = &no_rumble;
+  } else if (strength != 100) {
+    at_strength.left_motor_speed = RumbleShaper::AtStrength(asked_left, strength);
+    at_strength.right_motor_speed = RumbleShaper::AtStrength(asked_right, strength);
+    vibration = &at_strength;
   }
   if (REXCVAR_GET(input_rumble_trace)) {
-    static std::atomic<uint32_t> last{0};
-    const uint32_t asked = uint32_t(uint16_t(vibration->left_motor_speed)) << 16 | uint16_t(vibration->right_motor_speed);
-    if (last.exchange(asked, std::memory_order_relaxed) != asked)
-      REXLOG_INFO("rumble: user {}: the game asks heavy {} light {} of 65535", user_index, asked >> 16, asked & 0xFFFF);
+    static std::atomic<uint64_t> last{0};
+    const uint64_t key = uint64_t(asked_left) << 48 | uint64_t(asked_right) << 32 |
+                         uint64_t(uint16_t(vibration->left_motor_speed)) << 16 |
+                         uint16_t(vibration->right_motor_speed);
+    if (last.exchange(key, std::memory_order_relaxed) != key)
+      REXLOG_INFO(
+          "rumble: user {}: the game asks heavy {} light {} of 65535; vibration strength {} %{}: heavy {} light {} to "
+          "the pads",
+          user_index, asked_left, asked_right, strength, REXCVAR_GET(input_rumble) ? "" : " (input_rumble off)",
+          uint16_t(vibration->left_motor_speed), uint16_t(vibration->right_motor_speed));
   }
   for (DeviceId id : ids) {
     auto* driver = DriverForDevice(id);

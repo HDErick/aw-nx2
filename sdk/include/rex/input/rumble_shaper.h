@@ -34,9 +34,15 @@ class RumbleShaper {
     bool AtRest() const { return !left && !right; }
   };
 
-  // A band's amplitude (0 to 1) for a motor speed: in proportion, `gain` at full speed.
-  static float AmplitudeOf(uint16_t speed, float gain = 1.0f) {
-    return std::clamp(float(speed) / 65535.0f * gain, 0.0f, 1.0f);
+  // A band's amplitude (0 to 1) for a motor speed: in proportion.
+  static float AmplitudeOf(uint16_t speed) { return float(speed) / 65535.0f; }
+
+  // A motor speed at the player's vibration strength (a percentage; below 0 is 0, above 100 is 100): in proportion,
+  // and a speed the title asks for is not rounded down to rest unless the strength is 0.
+  static uint16_t AtStrength(uint16_t speed, int percent) {
+    const uint32_t p = uint32_t(std::clamp(percent, 0, 100));
+    const uint32_t scaled = (uint32_t(speed) * p + 50) / 100;
+    return uint16_t(scaled || !speed || !p ? scaled : 1);
   }
 
   // The title's speeds at `now`.

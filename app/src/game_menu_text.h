@@ -20,6 +20,8 @@ enum MenuText : int {
   A_UNLOCKED_OF, A_UNLOCKED, A_NONE, A_NOT_LOADED,
   // rr6-nx (2026-11-22): each mode's dynamic resolution switch (T_HANDHELD / T_DOCKED are the fixed resolutions now)
   T_DYN_HANDHELD, T_DYN_DOCKED, H_DYN_HANDHELD, H_DYN_DOCKED,
+  // aw-nx (2026-11-29): the vibration strength's choices (T_RUMBLE is its row)
+  C_LOW, C_MEDIUM, C_HIGH,
   kMenuTextCount
 };
 
@@ -39,7 +41,8 @@ inline const char* const kMenuLanguageKeys[kMenuLanguages] = {
 inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
     {  // English
         "Settings", "Achievements", "P%d Controls",
-        "Language", "Framerate cap", "Fixed handheld resolution", "Fixed docked resolution", "Rumble", "SMAA", "MSAA",
+        "Language", "Framerate cap", "Fixed handheld resolution", "Fixed docked resolution", "Vibration strength",
+        "SMAA", "MSAA",
         "4-core mode", "Xbox button layout", "Joy-Con sideways", "Joy-Con sideways stick", "Menu buttons",
         "Menu colour", "Menu font",
         "Background opacity",
@@ -80,6 +83,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "handheld resolution.",
         "On: the 3D image on the TV goes between %d and %d lines, lower while the GPU is busy. Off: the fixed docked "
         "resolution.",
+        "Low", "Medium", "High",
     },
     {  // French
         "Paramètres", "Succès", "Commandes J%d",
@@ -128,6 +132,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "Désactivé : la résolution portable fixe.",
         "Activé : l'image 3D sur la TV varie entre %d et %d lignes, plus bas quand le GPU est chargé. Désactivé : la "
         "résolution TV fixe.",
+        "Faible", "Moyenne", "Forte",
     },
     {  // German
         "Einstellungen", "Erfolge", "Steuerung S%d",
@@ -177,6 +182,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "Aus: die feste Handheld-Auflösung.",
         "An: das 3D-Bild am Fernseher zwischen %d und %d Zeilen, niedriger, solange die GPU ausgelastet ist. Aus: die "
         "feste TV-Auflösung.",
+        "Schwach", "Mittel", "Stark",
     },
     {  // Italian
         "Impostazioni", "Obiettivi", "Comandi G%d",
@@ -226,6 +232,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "risoluzione portatile fissa.",
         "Sì: l'immagine 3D sulla TV va da %d a %d linee, più bassa quando la GPU è impegnata. No: la risoluzione TV "
         "fissa.",
+        "Bassa", "Media", "Alta",
     },
     {  // Spanish
         "Ajustes", "Logros", "Controles J%d",
@@ -274,6 +281,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "resolución portátil fija.",
         "Sí: la imagen 3D en la TV va de %d a %d líneas, más baja mientras la GPU está ocupada. No: la resolución TV "
         "fija.",
+        "Baja", "Media", "Alta",
     },
     {  // Polish
         "Ustawienia", "Osiągnięcia", "Sterowanie G%d",
@@ -321,6 +329,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "rozdzielczość przenośna.",
         "Wł.: obraz 3D na telewizorze od %d do %d linii, niższy, gdy GPU jest obciążone. Wył.: stała rozdzielczość "
         "TV.",
+        "Słabe", "Średnie", "Mocne",
     },
     {  // Russian
         "Настройки", "Достижения", "Управление И%d",
@@ -368,6 +377,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "разрешение (портативный).",
         "Вкл.: 3D-изображение на телевизоре от %d до %d строк, ниже, пока GPU загружен. Выкл.: фиксированное "
         "разрешение (ТВ).",
+        "Слабая", "Средняя", "Сильная",
     },
     {  // Portuguese
         "Configurações", "Conquistas", "Controles J%d",
@@ -416,6 +426,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "Sim: a imagem 3D no modo portátil vai de %d a %d linhas, menor enquanto a GPU está ocupada. Não: a resolução "
         "portátil fixa.",
         "Sim: a imagem 3D na TV vai de %d a %d linhas, menor enquanto a GPU está ocupada. Não: a resolução TV fixa.",
+        "Fraca", "Média", "Forte",
     },
     {  // Japanese
         "設定", "実績", "P%d 操作",
@@ -456,6 +467,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "TVモード動的解像度",
         "オン：携帯モードの3D画像は%dから%dラインの間で変わり、GPUが忙しいときは低くなります。オフ：携帯モード固定解像度。",
         "オン：TVの3D画像は%dから%dラインの間で変わり、GPUが忙しいときは低くなります。オフ：TVモード固定解像度。",
+        "弱", "中", "強",
     },
     {  // Korean
         "설정", "도전 과제", "P%d 조작",
@@ -496,6 +508,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "TV 모드 동적 해상도",
         "켬: 휴대 모드의 3D 화면이 %d~%d 라인 사이에서 바뀌며, GPU가 바쁠 때 낮아집니다. 끔: 휴대 모드 고정 해상도.",
         "켬: TV의 3D 화면이 %d~%d 라인 사이에서 바뀌며, GPU가 바쁠 때 낮아집니다. 끔: TV 모드 고정 해상도.",
+        "약", "중", "강",
     },
     {  // Chinese (Simplified)
         "设置", "成就", "P%d 操作",
@@ -533,6 +546,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "电视模式动态分辨率",
         "开：掌机模式下 3D 画面在 %d 到 %d 行之间变化，GPU 繁忙时降低。关：掌机模式固定分辨率。",
         "开：电视上 3D 画面在 %d 到 %d 行之间变化，GPU 繁忙时降低。关：电视模式固定分辨率。",
+        "弱", "中", "强",
     },
     {  // Chinese (Traditional)
         "設定", "成就", "P%d 操作",
@@ -570,6 +584,7 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "電視模式動態解析度",
         "開：掌上模式下 3D 畫面在 %d 到 %d 行之間變化，GPU 繁忙時降低。關：掌上模式固定解析度。",
         "開：電視上 3D 畫面在 %d 到 %d 行之間變化，GPU 繁忙時降低。關：電視模式固定解析度。",
+        "弱", "中", "強",
     },
 };
 

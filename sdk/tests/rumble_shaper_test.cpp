@@ -80,8 +80,21 @@ void TestProportion() {
   CHECK(RumbleShaper::AmplitudeOf(65535) == 1.0f, "full");
   CHECK(std::fabs(RumbleShaper::AmplitudeOf(32768) - 0.5f) < 0.001f, "half is %f", RumbleShaper::AmplitudeOf(32768));
   CHECK(std::fabs(RumbleShaper::AmplitudeOf(6553) - 0.1f) < 0.001f, "a tenth is %f", RumbleShaper::AmplitudeOf(6553));
-  CHECK(std::fabs(RumbleShaper::AmplitudeOf(65535, 0.6f) - 0.6f) < 0.001f, "gain");
-  CHECK(RumbleShaper::AmplitudeOf(65535, 4.0f) == 1.0f, "clamped");
+  // The player's vibration strength: in proportion to what the title asks, 0 is rest, 100 is the title's own speed.
+  for (int percent : {0, 25, 45, 75, 100})
+    for (uint32_t s : {0u, 1u, 100u, 6553u, 32767u, 65535u}) {
+      const uint16_t got = RumbleShaper::AtStrength(uint16_t(s), percent);
+      CHECK(std::abs(int(got) - int(s * uint32_t(percent) / 100)) <= 1, "%u at %d %% is %u", s, percent, got);
+      CHECK((got == 0) == (s == 0 || percent == 0), "%u at %d %%: rest only for rest or off (%u)", s, percent, got);
+    }
+  CHECK(RumbleShaper::AtStrength(65535, 45) == 29491, "full at 45 %% is %u", RumbleShaper::AtStrength(65535, 45));
+  CHECK(RumbleShaper::AtStrength(65535, 100) == 65535 && RumbleShaper::AtStrength(65535, 400) == 65535, "clamped");
+  CHECK(RumbleShaper::AtStrength(65535, -5) == 0, "below 0");
+  for (uint32_t s = 1; s <= 65535; ++s)
+    if (RumbleShaper::AtStrength(uint16_t(s), 45) < RumbleShaper::AtStrength(uint16_t(s - 1), 45)) {
+      CHECK(false, "strength not monotonic at %u", s);
+      break;
+    }
   for (uint32_t s = 1; s <= 65535; ++s)
     if (RumbleShaper::AmplitudeOf(uint16_t(s)) < RumbleShaper::AmplitudeOf(uint16_t(s - 1))) {
       CHECK(false, "not monotonic at %u", s);
