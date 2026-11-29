@@ -32,6 +32,8 @@
 
 #include <switch.h>
 
+#include <rex/input/rumble_shaper.h>
+
 // banjo-nx (2026-10-21, the user's request "copy SA2"): this file is sa2-nx's driver as of 2026-10-20 (credit:
 // sa2-nx): per-player button maps (input_p1_* / input_p2_*), the Xbox 360 layout by position by default, the
 // handheld and players No1-No4 as separate controllers, single Joy-Cons held sideways and the controller applet
@@ -139,6 +141,7 @@ REXCVAR_DEFINE_STRING(input_play, "", "Input",
 // S4ep2-XBLA-nx (its ab828155, after its 0.5.1): the frame capture button (both sticks in, L3 + R3), set by the app with
 // s4ep2_capture_combo (app/src/renut_app.h); null: the combo is not looked at.
 void (*rex_switch_capture_combo)() = nullptr;
+REXCVAR_DECLARE(bool, input_rumble_trace);  // aw-nx: input_system.cpp
 
 namespace rex::ui {
 // rex/ui/overlay/debug_overlay.h (not included here because it pulls in ImGui).
@@ -498,22 +501,37 @@ struct SwitchInputDriver::Slot {
 // the HID service that blocks its caller; Blur's race had it at 0.46 % of the Game Master (the frame's critical thread),
 // the game changing the rumble every few frames. With the key on, SetDeviceVibration hands the latest values of each
 // pad to this thread, which sends them: the same values in the same order per pad, a little later (well within a
-// frame). A send that fails is retried by the game thread's next call, as before (TakeFailed).
+// frame). A send that fails is made again by the thread a renewal later.
 REXCVAR_DEFINE_BOOL(input_switch_rumble_thread, true, "Input",
                     "blur-nx (the Renut audit's #6): rumble values go to the controller from a background thread, not "
                     "from the game thread that set them (an IPC request that blocks: 0.46 % of Blur's Game Master). "
                     "false: sent on the game thread, as before")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// aw-nx (2026-11-29): the title's motor speeds shaped before they are sent (rex/input/rumble_shaper.h: mw3-android's
+// rumble fix), in proportion to the band's amplitude, and what was asked against what was sent in the log.
+REXCVAR_DEFINE_DOUBLE(input_rumble_gain, 1.0, "Input",
+                      "aw-nx: HD rumble amplitude at a motor's full speed (0 to 1); a speed below full is in proportion");
+
 namespace {
+HidVibrationValue RumbleValue(uint16_t left, uint16_t right) {
+  // XInput's left motor is the heavy low-frequency one, the right motor the light high-frequency one.
+  const float gain = float(REXCVAR_GET(input_rumble_gain));
+  HidVibrationValue value{};
+  value.amp_low = RumbleShaper::AmplitudeOf(left, gain);
+  value.freq_low = 160.0f;
+  value.amp_high = RumbleShaper::AmplitudeOf(right, gain);
+  value.freq_high = 320.0f;
+  return value;
+}
+
 class RumbleSender {
  public:
   static constexpr size_t kKeys = 9;  // npads No1-No8, then handheld
   static size_t KeyOf(HidNpadIdType id) { return id == HidNpadIdType_Handheld ? 8 : size_t(id) & 7; }
 
-  // false: the rumble thread is not running (the caller sends the values itself).
-  bool Post(HidNpadIdType id, const HidVibrationDeviceHandle* handles, int count,
-            const std::array<HidVibrationValue, 2>& values) {
+  // The title's speeds for a pad. false: the rumble thread is not running (the caller sends the values itself).
+  bool Set(HidNpadIdType id, const HidVibrationDeviceHandle* handles, int count, uint16_t left, uint16_t right) {
     const size_t k = KeyOf(id);
     bool wake;
     {
@@ -539,87 +557,169 @@ class RumbleSender {
         }
       }
       if (failed_start_) return false;
-      Request& r = req_[k];
-      std::copy(handles, handles + count, r.handles.begin());
-      r.count = count;
-      r.values = values;
-      r.pending = true;
-      wake = waiting_;
+      Pad& p = pads_[k];
+      std::copy(handles, handles + count, p.handles.begin());
+      p.count = count;
+      const RumbleShaper::Speeds before = p.shaper.target();
+      p.shaper.Set(NowMs(), left, right);
+      const bool changed = !(before == p.shaper.target());
+      if (changed) {
+        ++stats_.changes;
+        stats_.asked_left_max = std::max(stats_.asked_left_max, left);
+        stats_.asked_right_max = std::max(stats_.asked_right_max, right);
+      }
+      wake = waiting_ && changed;
     }
     if (wake) cv_.notify_one();
     return true;
   }
 
-  // The last send for this pad failed: the game thread sends its next value even if unchanged.
-  bool TakeFailed(HidNpadIdType id) { return failed_[KeyOf(id)].exchange(false, std::memory_order_relaxed); }
-
   // Nothing is sent after this returns (the driver's teardown stops the pads itself).
   void Stop() {
     std::unique_lock<std::mutex> lock(m_);
     stopped_ = true;
-    for (Request& r : req_) r.pending = false;
+    cv_.notify_one();
     idle_cv_.wait(lock, [this] { return !sending_; });
   }
 
  private:
-  struct Request {
+  struct Pad {
     std::array<HidVibrationDeviceHandle, 2> handles{};
     int count = 0;
-    std::array<HidVibrationValue, 2> values{};
+    RumbleShaper shaper;
+    bool retry = false;  // the last send failed: what the pad should hold is sent again a renewal later
+  };
+  struct Todo {
+    std::array<HidVibrationDeviceHandle, 2> handles{};
+    int count = 0;
+    RumbleShaper::Speeds asked, send;
     bool pending = false;
   };
+  // What the title asked for against what the pads were sent, for the log's line every ten seconds.
+  struct Stats {
+    uint32_t changes = 0, sends = 0, stops = 0, cut_offs = 0, pauses = 0;
+    uint16_t asked_left_max = 0, asked_right_max = 0;
+    float amp_low_max = 0, amp_high_max = 0, amp_low_min = 2, amp_high_min = 2;
+  };
 
-  bool Started() const { return !failed_start_; }
+  static int64_t NowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  }
 
   static void Entry(void* self) { static_cast<RumbleSender*>(self)->Main(); }
 
   void Main() {
-    std::array<Request, kKeys> todo;
+    std::array<Todo, kKeys> todo;
+    int64_t report_at = NowMs() + 10'000;
+    std::unique_lock<std::mutex> lock(m_);
     for (;;) {
-      size_t n = 0;
-      {
-        std::unique_lock<std::mutex> lock(m_);
-        waiting_ = true;
-        cv_.wait(lock, [this] {
-          if (stopped_) return true;
-          for (const Request& r : req_)
-            if (r.pending) return true;
-          return false;
-        });
-        waiting_ = false;
-        if (stopped_) return;
+      if (stopped_) return;
+      int64_t now = NowMs();
+      // The pause: out of focus (HOME, a system applet, sleep) every pad is at rest and stays there.
+      const bool paused = appletGetFocusState() != AppletFocusState_InFocus;
+      bool any = false;
+      int64_t next = RumbleShaper::kNotYet;
+      for (size_t k = 0; k < kKeys; ++k) {
+        Pad& p = pads_[k];
+        Todo& t = todo[k];
+        t.pending = false;
+        if (!p.count) continue;
+        t.asked = p.shaper.target();
+        if (paused) {
+          if (!p.shaper.playing().AtRest() || p.retry) {
+            t.send = {};
+            t.pending = true;
+            ++stats_.pauses;
+          }
+          p.shaper.Reset();
+        } else if (p.shaper.Poll(now, &t.send)) {
+          t.pending = true;
+          if (t.send.AtRest() && !t.asked.AtRest()) ++stats_.cut_offs;
+        } else if (p.retry) {
+          t.send = p.shaper.playing();
+          t.pending = true;
+        }
+        p.retry = false;
+        if (t.pending) {
+          std::copy(p.handles.begin(), p.handles.end(), t.handles.begin());
+          t.count = p.count;
+          any = true;
+        }
+        next = std::min(next, p.shaper.NextAt());
+      }
+      if (any) {
+        sending_ = true;
+        lock.unlock();
+        std::array<bool, kKeys> failed{};
         for (size_t k = 0; k < kKeys; ++k) {
-          if (req_[k].pending) {
-            todo[k] = req_[k];
-            req_[k].pending = false;
-            ++n;
+          const Todo& t = todo[k];
+          if (!t.pending) continue;
+          const HidVibrationValue value = RumbleValue(t.send.left, t.send.right);
+          const std::array<HidVibrationValue, 2> values = {value, value};
+          failed[k] = R_FAILED(hidSendVibrationValues(t.handles.data(), values.data(), t.count));
+          if (failed[k]) {
+            static uint32_t failures = 0;
+            if (failures++ < 4) REXLOG_WARN("input: rumble send failed on the rumble thread (pad key {})", k);
+          }
+          if (REXCVAR_GET(input_rumble_trace))
+            REXLOG_INFO("rumble: pad key {}: asked heavy {} light {} of 65535; sent low band {:.3f} high band {:.3f}{}",
+                        k, t.asked.left, t.asked.right, value.amp_low, value.amp_high, failed[k] ? " (failed)" : "");
+          static bool first_logged = false;  // renut-ultimate (2026-11-10): the game's first rumble, once a run
+          if (!first_logged && !t.send.AtRest()) {
+            first_logged = true;
+            REXLOG_INFO("input: first rumble sent (pad key {}; heavy motor {:.2f}, light {:.2f})", k, value.amp_low,
+                        value.amp_high);
+          }
+          ++stats_.sends;  // the thread's own fields: read and cleared by it alone
+          if (t.send.AtRest()) {
+            ++stats_.stops;
           } else {
-            todo[k].pending = false;
+            stats_.amp_low_max = std::max(stats_.amp_low_max, value.amp_low);
+            stats_.amp_high_max = std::max(stats_.amp_high_max, value.amp_high);
+            stats_.amp_low_min = std::min(stats_.amp_low_min, value.amp_low);
+            stats_.amp_high_min = std::min(stats_.amp_high_min, value.amp_high);
           }
         }
-        sending_ = true;
+        lock.lock();
+        sending_ = false;
+        idle_cv_.notify_all();
+        for (size_t k = 0; k < kKeys; ++k) {
+          if (!failed[k]) continue;
+          pads_[k].retry = true;
+          next = std::min(next, now + RumbleShaper::kRenewMs);
+        }
+        now = NowMs();
       }
-      for (size_t k = 0; k < kKeys; ++k) {
-        if (!todo[k].pending) continue;
-        if (R_FAILED(hidSendVibrationValues(todo[k].handles.data(), todo[k].values.data(), todo[k].count))) {
-          failed_[k].store(true, std::memory_order_relaxed);
-          static uint32_t failures = 0;
-          if (failures++ < 4) REXLOG_WARN("input: rumble send failed on the rumble thread (pad key {})", k);
+      if (now >= report_at) {
+        report_at = now + 10'000;
+        if (stats_.sends || stats_.changes) {
+          const Stats s = stats_;
+          stats_ = {};
+          REXLOG_INFO(
+              "rumble, 10 s: the game changed its motor speeds {} times (highest asked: heavy {} light {} of 65535); "
+              "{} values sent, {} of them stops ({} at the 10 s cut-off, {} at a pause); amplitudes sent: low band "
+              "{:.3f} to {:.3f}, high band {:.3f} to {:.3f} (input_rumble_gain {:.2f})",
+              s.changes, s.asked_left_max, s.asked_right_max, s.sends, s.stops, s.cut_offs, s.pauses,
+              s.amp_low_min > 1 ? 0.0f : s.amp_low_min, s.amp_low_max, s.amp_high_min > 1 ? 0.0f : s.amp_high_min,
+              s.amp_high_max, REXCVAR_GET(input_rumble_gain));
         }
       }
-      {
-        std::lock_guard<std::mutex> lock(m_);
-        sending_ = false;
-      }
-      idle_cv_.notify_all();
-      (void)n;
+      // Asleep until the title changes a speed, a shaper has something due, or (a pad playing) the next look at the
+      // focus and the report.
+      waiting_ = true;
+      if (next == RumbleShaper::kNotYet)
+        cv_.wait_for(lock, std::chrono::milliseconds(10'000));
+      else if (next > now)
+        cv_.wait_for(lock, std::chrono::milliseconds(next - now));
+      waiting_ = false;
     }
   }
 
   std::mutex m_;
   std::condition_variable cv_, idle_cv_;
-  std::array<Request, kKeys> req_{};
-  std::array<std::atomic<bool>, kKeys> failed_{};
+  std::array<Pad, kKeys> pads_{};
+  Stats stats_;
   bool started_ = false, waiting_ = false, sending_ = false, stopped_ = false;
   bool failed_start_ = false;  // the thread could not start: the game thread sends (RumbleThreadOn's caller checks)
   Thread thread_{};
@@ -1289,28 +1389,22 @@ X_RESULT SwitchInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* v
                 count, count == 1 ? "" : "s");
   }
 
-  // See the vibration_sent comment in Slot: same value as the last one sent, nothing to do.
   const uint16_t left = uint16_t(vibration->left_motor_speed);
   const uint16_t right = uint16_t(vibration->right_motor_speed);
-  // blur-nx (2026-11-17, audit #6): a send the rumble thread could not make is made again.
-  if (RumbleThreadOn() && Rumble().TakeFailed(npad_id))
-    slot->vibration_sent = false;
+  // aw-nx (2026-11-29): the rumble thread shapes and sends (RumbleShaper: rises at once, falls every 50 ms, a held
+  // speed renewed, the 10 s cut-off, at rest out of focus).
+  if (RumbleThreadOn() && Rumble().Set(npad_id, slot->vibration_handles.data(), slot->vibration_count, left, right))
+    return X_ERROR_SUCCESS;
+
+  // Without the thread: every change sent from here, as before. See the vibration_sent comment in Slot: same value
+  // as the last one sent, nothing to do.
   if (slot->vibration_sent && slot->vibration_left == left &&
       slot->vibration_right == right) {
     return X_ERROR_SUCCESS;
   }
-
-  // XInput's left motor is the heavy low-frequency one, the right motor the
-  // light high-frequency one.
-  HidVibrationValue value{};
-  value.amp_low = float(uint16_t(vibration->left_motor_speed)) / 65535.0f;
-  value.freq_low = 160.0f;
-  value.amp_high = float(uint16_t(vibration->right_motor_speed)) / 65535.0f;
-  value.freq_high = 320.0f;
+  const HidVibrationValue value = RumbleValue(left, right);
   std::array<HidVibrationValue, 2> values = {value, value};
-  if (RumbleThreadOn() &&  // blur-nx (2026-11-17, audit #6): sent by the rumble thread when it runs
-      Rumble().Post(npad_id, slot->vibration_handles.data(), slot->vibration_count, values)) {
-  } else if (const Result rc = hidSendVibrationValues(slot->vibration_handles.data(), values.data(), slot->vibration_count);
+  if (const Result rc = hidSendVibrationValues(slot->vibration_handles.data(), values.data(), slot->vibration_count);
       R_FAILED(rc)) {
     slot->vibration_sent = false;  // retried on the next call
     static uint32_t send_failures = 0;  // renut-ultimate (2026-11-10)

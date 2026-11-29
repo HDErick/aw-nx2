@@ -77,6 +77,10 @@ REXCVAR_DEFINE_STRING(input_script_p4, "", "Input",
 REXCVAR_DEFINE_BOOL(input_rumble, true, "Input",
                     "Controller vibration: the game's own rumble (on by default). false = controllers only get zero "
                     "vibration");
+// aw-nx (2026-11-29): what the game asks of the motors, on every host; the Switch driver adds what it sent.
+REXCVAR_DEFINE_BOOL(input_rumble_trace, false, "Input",
+                    "aw-nx: logs every change of the motor speeds the game asks for (XamInputSetState), and on the "
+                    "Switch every rumble value sent to a controller");
 namespace rex::input {
 
 namespace {
@@ -649,6 +653,12 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
   X_INPUT_VIBRATION no_rumble{};
   if (!REXCVAR_GET(input_rumble)) {
     vibration = &no_rumble;
+  }
+  if (REXCVAR_GET(input_rumble_trace)) {
+    static std::atomic<uint32_t> last{0};
+    const uint32_t asked = uint32_t(uint16_t(vibration->left_motor_speed)) << 16 | uint16_t(vibration->right_motor_speed);
+    if (last.exchange(asked, std::memory_order_relaxed) != asked)
+      REXLOG_INFO("rumble: user {}: the game asks heavy {} light {} of 65535", user_index, asked >> 16, asked & 0xFFFF);
   }
   for (DeviceId id : ids) {
     auto* driver = DriverForDevice(id);
