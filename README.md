@@ -2,8 +2,10 @@
 
 Call of Duty: Advanced Warfare's Nintendo Switch port being rebuilt on
 [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base) by **ChanseyIsTheBest** (GPL-3.0):
-the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) by Tom Clay (BSD-3-Clause) with StevensND's Horizon layer, and
-the Renut renderer on deko3d. **Renut used with the author's permission (ChanseyIsTheBest).** The released port is
+the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) by **Tom Clay**, with portions of [Xenia](https://xenia.jp) by
+Ben Vanik and the Xenia contributors (BSD-3-Clause), with StevensND's Horizon layer, and the
+[reNut](https://github.com/masterspike52/reNut) renderer by **masterspike52** (no licence file) on deko3d.
+**Renut is used with permission, given to the owner through ChanseyIsTheBest.** The released port is
 branch `main` (v0.3.0); this branch replaces it only once it is faster at stock clocks. Nothing here contains the game or
 code generated from it: the player's own discs are the input.
 

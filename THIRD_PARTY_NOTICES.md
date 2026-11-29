@@ -25,10 +25,10 @@ this repository (`app/`, `tools/`, `docs/`) is GPL-3.0 (`LICENSE`).
 
 ## The deko3d renderer (app/src/renut_engine, app/thirdparty)
 
-- **reNut** (github.com/masterspike52/reNut, by reNut and masterspike52): the Direct3D-level renderer in
-  `app/src/renut_engine/gpu`, through banjo-nx's adaptation. reNut has no licence file; its author permits the user's
-  ports to reuse it.
-  aw-nx: Renut used with the author's permission (ChanseyIsTheBest, to aw-nx's owner, 2026-11-29).
+- **reNut / Renut** by **masterspike52** and reNut's contributors ([github.com/masterspike52/reNut](https://github.com/masterspike52/reNut)):
+  the Direct3D-level renderer in `app/src/renut_engine/gpu`, through banjo-nx's adaptation by ChanseyIsTheBest
+  ([renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base), GPL-3.0). reNut has no licence
+  file. Renut is used with permission, given to the owner through ChanseyIsTheBest.
 - **plume** (`app/thirdparty/plume`): MIT; its deko3d back end (`plume_deko3d*`) is banjo-nx's, under the same licence.
 - **uam** (`app/thirdparty/uam`): zlib (uam), MIT (the Mesa files it imports), MPL-2.0 (SwitchWakerHD's patches).
 - **reblue-XenosRecomp** (`app/thirdparty/reblue-XenosRecomp`): MIT, with its own third-party folder (zstd, xxHash,
