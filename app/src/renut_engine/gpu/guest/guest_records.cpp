@@ -105,23 +105,22 @@ int Fast(u32 guest_va) {
 } // namespace
 
 u32 AllocPhysicalBlock(u32 size, bool quiet) {
-  // The physical window (64 KiB pages) maps host and guest addresses 1:1 in
-  // offset, so a host pointer into it round-trips to a guest VA.
-  rex::memory::BaseHeap *heap = REX_KERNEL_MEMORY()->LookupHeapByType(true, 64u * 1024u);
-  if (!heap) {
-    RGPU_ERROR("No guest physical heap");
-    return 0;
-  }
+  // aw-nx (2026-11-29): the renderer's own blocks (the 64 MiB record heap, the devices, the ring sinks) come from
+  // the guest's virtual heap of 64 KiB pages first. Advanced Warfare takes 16 + 428.5 MiB of the 512 MiB of physical
+  // memory at its start and its Direct3D asks the kernel for the rest (render targets, the front buffers): with the
+  // record heap in the physical window 3.5 MiB were left and the device could not be created. Either window maps
+  // host and guest addresses 1:1 in offset, so a host pointer into it round-trips to a guest VA.
+  constexpr u32 kAllocate = rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit;
+  constexpr u32 kProtect = rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite;
   u32 guest_va = 0;
-  if (!heap->Alloc(size, 64u * 1024u,
-                   rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                   rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, true,
-                   &guest_va)) {
-    if (!quiet)
-      RGPU_ERROR("Reserving {} bytes of guest physical memory failed", size);
-    return 0;
+  for (const bool physical : {false, true}) {
+    rex::memory::BaseHeap *heap = REX_KERNEL_MEMORY()->LookupHeapByType(physical, 64u * 1024u);
+    if (heap && heap->Alloc(size, 64u * 1024u, kAllocate, kProtect, true, &guest_va))
+      return guest_va;
   }
-  return guest_va;
+  if (!quiet)
+    RGPU_ERROR("Reserving {} bytes of guest memory failed", size);
+  return 0;
 }
 
 bool Init() {
@@ -153,6 +152,7 @@ bool Init() {
     return false;
   }
   g_base_va.store(guest_va, std::memory_order_release);  // rr6-nx (2026-11-08, rr6_records_lockfree)
+  RGPU_INFO("Record heap: {} MiB at {:08X}", size >> 20, guest_va);
   return true;
 }
 

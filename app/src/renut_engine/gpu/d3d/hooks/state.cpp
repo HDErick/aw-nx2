@@ -508,6 +508,16 @@ bool AnswerOcclusionQuery(u32 query) {
   }                                                                                                               \
   BANJO_RENUT_HOOK(subroutine, renut_query_get_data_##subroutine)
 
+// aw-nx (2026-11-29): Advanced Warfare's D3DQuery_GetData (sub_820E25A8: query r3, data r4, size r5; it reads the
+// type 9 at +4, the issued bit 0x40 of the byte at +20, the fence at +24, the blocks from +28 and their number at
+// +148, as AnswerOcclusionQuery writes them). Its Issue (sub_820E22F8) and CreateQuery (sub_820E1FB0) stay the game's.
+// RENUT_D3DQUERY_GETDATA_HOOK's body written out: the tools that list hooked addresses read BANJO_RENUT_HOOK lines.
+REX_IMPORT(__imp__sub_820E25A8, AwQueryGetDataOriginal, u32(u32, u32, u32));
+static u32 D3DQuery_GetData_aw_hook(u32 query, u32 data, u32 size) {
+  ::renut::gpu::native::AnswerOcclusionQuery(query);
+  return AwQueryGetDataOriginal(query, data, size);
+}
+BANJO_RENUT_HOOK(sub_820E25A8, D3DQuery_GetData_aw_hook);  // D3DQuery_GetData_NoFlags  // aw-nx: (query, data r4, size r5): type 9 at +4, the issued bit 0x40 of the byte at +20, the fence at +24, the sample blocks from +28, their number at +148; one caller (825FA8B0)
 // Render states, by their index in N&B's table (off_82E506F0).
 BANJO_RENUT_HOOK(sub_820D4498, SetRenderStateHook<10>);  // D3DDevice_SetRenderState_ZEnable  // katamari-nx: N&B sub_82635740, render state 10 setter (state tables, this game index 10)  // aw-nx: render state table record 0, setter
 BANJO_RENUT_HOOK(sub_820D4508, SetRenderStateHook<11>);  // D3DDevice_SetRenderState_ZFunc  // katamari-nx: N&B sub_821CB040, render state 11 setter (state tables, this game index 11)  // aw-nx: render state table record 1, setter
@@ -637,7 +647,7 @@ BANJO_RENUT_HOOK(sub_820D67B8, D3DDevice_SetDepthStencilSurface_hook);  // D3DDe
 BANJO_RENUT_UNHOOKED_HOOK(sub_824DE7D0, D3D_SetSurfaceInfo_hook);  // D3D_SetSurfaceInfo  // katamari-nx: N&B sub_82248F20, D3D_SetSurfaceInfo: sig 0.57/0.19; full viewport 0x820FAEB4
 BANJO_RENUT_UNHOOKED_HOOK(sub_824EFA58, D3DDevice_SetPredication_hook);  // D3DDevice_SetPredication  // katamari-nx: N&B sub_821F9A48, D3DDevice_SetPredication: sig 0.69 (SetCommandBufferPredication's best is the same function at 0.63: XDK 2.0.5632 has one)
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_826411C0, D3DDevice_SetCommandBufferPredication_hook);  // D3DDevice_SetCommandBufferPredication  // katamari-nx: not hooked (D3DDevice_SetCommandBufferPredication: see SetPredication)
-BANJO_RENUT_UNHOOKED_HOOK(sub_824D4CD8, D3DDevice_SetShaderGPRAllocation_hook);  // D3DDevice_SetShaderGPRAllocation  // katamari-nx: N&B sub_821EFD38, signature 0.78 (next 0.30)
+BANJO_RENUT_HOOK(sub_820DBB88, D3DDevice_SetShaderGPRAllocation_hook);  // D3DDevice_SetShaderGPRAllocation  // katamari-nx: N&B sub_821EFD38, signature 0.78 (next 0.30)  // aw-nx: (device, flags r4, vertex count r5, pixel count r6): both 0 become 64 / 64; stores the counts in the word at +11048
 BANJO_RENUT_UNHOOKED_HOOK(sub_824D3FE0, D3D_CleanupGprAllocationSetup_hook);  // D3D_CleanupGprAllocationSetup  // katamari-nx: N&B sub_82637208, signature 0.98 (next 0.13)
 BANJO_RENUT_UNHOOKED_HOOK(sub_824E67C8, D3DDevice_SetScreenExtentQueryMode_hook);  // D3DDevice_SetScreenExtentQueryMode  // katamari-nx: N&B sub_826414C0, signature 1.00 (next 0.75)
 BANJO_RENUT_HOOK(sub_820DFD20, D3DDevice_UnsetAll_hook);  // D3DDevice_UnsetAll  // katamari-nx: N&B sub_82634C10, signature 0.81 (next 0.34)  // aw-nx: calls SetRenderTarget(i, 0) four times, SetDepthStencilSurface(0), SetVertexShader(0), SetPixelShader(0), stores 0 at +0x2FD0, SetIndices(0), SetStreamSource 16 times and SetTexture 26 times; takes the device
@@ -648,7 +658,7 @@ BANJO_RENUT_HOOK(sub_820DF0A8, D3DDevice_BlockUntilIdle_hook);  // D3DDevice_Blo
 BANJO_RENUT_UNHOOKED_HOOK(sub_82636EC8, D3DDevice_SetRenderTarget_hook);  // D3DDevice_SetRenderTarget_Thunk  // katamari-nx: not hooked (signature too weak or ambiguous (sub_8257F318 1.00, next 1.00))
 BANJO_RENUT_UNHOOKED_HOOK(sub_82636ED0, D3DDevice_GetRenderTarget_hook);  // D3DDevice_GetRenderTarget  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824B12B8 0.63, next 0.63))
 BANJO_RENUT_UNHOOKED_HOOK(sub_82636F10, D3DDevice_GetDepthStencilSurface_hook);  // D3DDevice_GetDepthStencilSurface  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824B12B8 0.69, next 0.69))
-BANJO_RENUT_UNHOOKED_HOOK(sub_82636E40, D3DDevice_GetStreamSource_hook);  // D3DDevice_GetStreamSource  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824DE100 0.56, next 0.42))
+BANJO_RENUT_HOOK(sub_820D6308, D3DDevice_GetStreamSource_hook);  // D3DDevice_GetStreamSource  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824DE100 0.56, next 0.42))  // aw-nx: (device, stream, offset out r5, stride out r6): the buffer at (stream + 3209) * 4, AddRef, the offset from the fetch constant, the stride byte at +12904 + stream times 4
 BANJO_RENUT_UNHOOKED_HOOK(sub_82244B18, D3DDevice_GetViewport_hook);  // D3DDevice_GetViewport  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824DC1A0 0.20, next 0.11))
 BANJO_RENUT_UNHOOKED_HOOK(sub_826370E8, D3DDevice_SetClipPlane_hook);  // D3DDevice_SetClipPlane  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824D5048 0.34, next 0.33))
 BANJO_RENUT_UNHOOKED_HOOK(sub_82637138, D3DDevice_SetVertexFetchConstant_hook);  // D3DDevice_SetVertexFetchConstant  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824DE100 0.38, next 0.29))

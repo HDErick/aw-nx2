@@ -844,6 +844,22 @@ void D3D_Lock3DSurface_hook(u32 texture, u32 level, mapped_u32 locked_box, mappe
   }
 }
 
+// aw-nx (2026-11-29): the locks as XDK 2.0.21256's link-time code generation left them in Advanced Warfare. The
+// array index is gone from the two surface locks (the library's own calls pass 0 to the layout function), and
+// LockResource keeps neither the blocker type nor the cache flags: (resource, mip lock, base, mip, address, size,
+// flags), sub_820D1358's call of sub_820D23B0.
+u32 LockResource_aw_hook(u32 resource, u32 mip_lock, u32 base_address, u32 mip_address, u32 address, u32 size,
+                         u32 flags) {
+  return LockResource(resource, mip_lock, base_address, mip_address, address, size, flags);
+}
+void D3D_LockSurface_aw_hook(u32 texture, u32 level, u32 flags, mapped_u32 address, mapped_u32 row_pitch,
+                             mapped_u32 slice_bytes, mapped_u32 tail_offset) {
+  D3D_LockSurface_hook(texture, 0, level, flags, address, row_pitch, slice_bytes, tail_offset);
+}
+void D3D_Lock2DSurface_aw_hook(u32 texture, u32 level, mapped_u32 locked_rect, mapped_u32 rect, u32 flags) {
+  D3D_Lock2DSurface_hook(texture, 0, level, locked_rect, rect, flags);
+}
+
 // ilomilo-nx (2026-11-24; renut-ultimate port 287): the forms of a later XDK, which keep the first release's unused
 // second argument (docs/xdk-notes.md: there at 11164, 20209 and 21250). Not bound here (Katamari's XDK 2.0.5632 has
 // the base's forms); a port at such an XDK binds these at the three functions' addresses in place of the base's hooks
@@ -1817,6 +1833,9 @@ BANJO_RENUT_UNHOOKED_HOOK(sub_824D2148, D3DLineTexture_LockRect_hook);  // D3DLi
 BANJO_RENUT_UNHOOKED_HOOK(sub_824D25B8, D3DSurface_LockRect_hook);  // D3DSurface_LockRect  // katamari-nx: N&B sub_8263ECF0, signature 1.00 (next 0.86)
 BANJO_RENUT_UNHOOKED_HOOK(sub_824D2620, D3DVolume_LockBox_hook);  // D3DVolume_LockBox  // katamari-nx: N&B sub_8263ED58, signature 1.00 (next 0.86)
 BANJO_RENUT_UNHOOKED_HOOK(sub_8263EA48, D3D_Lock3DSurface_hook);  // D3D_Lock3DSurface_Thunk  // katamari-nx: not hooked (D3D_Lock3DSurface_Thunk: as above)
+BANJO_RENUT_HOOK(sub_820D23B0, LockResource_aw_hook);  // D3D_LockResource_NoType  // aw-nx: LockSurface's call: (texture, level, base & ~0xFFF, mips & ~0xFFF, address - tail, level bytes, flags), seven arguments
+BANJO_RENUT_HOOK(sub_820D1358, D3D_LockSurface_aw_hook);  // D3D_LockSurface_NoSlice  // aw-nx: (texture, level r4, flags r5, address r6, row pitch r7, slice bytes r8, tail r9): hands (texture, 0, level) to the subresource layout function, multiplies the row pitch by the block height, calls LockResource
+BANJO_RENUT_HOOK(sub_820D1410, D3D_Lock2DSurface_aw_hook);  // D3D_Lock2DSurface_NoSlice  // aw-nx: (texture, level, locked rect r5, rect r6, flags r7): LockSurface, then pBits + rect.top * pitch + rect.left * bits / 8; the thunk 820D1B88 is the game's D3DTexture_LockRect
 BANJO_RENUT_HOOK(sub_820D28E8, D3DResource_AddRef_hook);  // D3DResource_AddRef  // katamari-nx: N&B sub_821D7DB0, signature 1.00 (next 0.78)  // aw-nx: atomic +1 at +4, and the parent texture's for a level surface; (resource)
 BANJO_RENUT_HOOK(sub_820D2960, D3DResource_Release_hook);  // D3DResource_Release  // katamari-nx: N&B sub_821D7C20, signature 1.00 (next 0.78)  // aw-nx: atomic -1 at +4, the parent's, then Destroy at 0; (resource)
 BANJO_RENUT_HOOK(sub_820D29E0, D3DResource_GetType_hook);  // D3DResource_GetType  // katamari-nx: N&B sub_821D7630, signature 1.00 (next 0.25)  // aw-nx: exact signature in both tables; switches on the resource's common word & 15

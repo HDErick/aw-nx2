@@ -10451,6 +10451,37 @@ const VertexDeclarationRecord *DeviceDeclarationLocked(const GuestDevice &device
   return last;
 }
 
+// aw-nx (2026-11-29): a vertex declaration the game made itself. Advanced Warfare's start-up screen (sub_824D7B08)
+// reads a whole D3DVertexDeclaration from a file into memory of its own and sets it, with shaders it registers through
+// XGRegister*Shader: no CreateVertexDeclaration, so no record ("Draw dropped: vertex declaration FFCA2000 is not one
+// the renderer knows (words 00100005 00000001)"). The object as this XDK's library writes it (sub_820DBA18): the
+// type 5 in Common's low bits, the element count at +24, the D3DVERTEXELEMENT9s from +52. One record per element
+// list, read from guest memory at each such draw (the game owns the object).
+const VertexDeclarationRecord *GuestDeclarationLocked(u32 declaration_va) {
+  static std::unordered_map<uint64_t, std::unique_ptr<VertexDeclarationRecord>> records;
+  const auto *words = GuestPtr<const be_u32>(declaration_va);
+  if (!words || (u32(words[0]) & 0xF) != u32(d3d::ResourceType::VertexDeclaration))
+    return nullptr;
+  const u32 count = words[6];
+  if (!count || count > 64)
+    return nullptr;
+  const auto *elements =
+      reinterpret_cast<const GuestVertexElement *>(reinterpret_cast<const u8 *>(words) + kDeclarationElementsOffset);
+  for (u32 i = 0; i < count; ++i) {
+    if (u32(elements[i].Type) == kDeclTypeUnused)
+      return nullptr;
+  }
+  const uint64_t hash = XXH3_64bits(elements, count * 12);
+  auto &record = records[hash];
+  if (!record) {
+    record = std::make_unique<VertexDeclarationRecord>();
+    record->elements.assign(elements, elements + count);
+    BuildDeclarationLayout(*record);
+    RGPU_INFO("[aw] the game's own vertex declaration {:08X}: {} elements, {:016X}", declaration_va, count, hash);
+  }
+  return record.get();
+}
+
 } // namespace
 
 // banjo-nx (2026-10-27, the user's shadow-caster culling): render/draw.h.
@@ -15567,6 +15598,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     declaration = g_last_declaration_va == declaration_va ? g_last_declaration : nullptr;
     if (!declaration && declaration_va == Video::GuestDevice() + kDeviceDeclarationOffset)
       declaration = DeviceDeclarationLocked(device);  // katamari-nx
+    else if (!declaration)
+      declaration = GuestDeclarationLocked(declaration_va);  // aw-nx
     if (vs && S4ep2MergeShaderInputsOn()) [[unlikely]]  // S4ep2-XBLA-nx (s4ep2_merge_shader_inputs)
       declaration = DeclarationWithShaderInputsLocked(declaration, *vs);
   } else if (vs && vs->bound_declaration) {

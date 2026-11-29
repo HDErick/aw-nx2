@@ -75,3 +75,23 @@ D3D_GetTextureDimensions           820D0678 (texture, width, height, depth): by 
 D3D_GetGpuTextureDimensions        820D0710 the same on a fetch constant (+8, +12, +20 where the texture's are +36, +40, +48)
 D3D_GetMaxMipLevels                820D0108 (width, height, depth, border), leaf: log2 of the largest side less the border
 D3D_Lock3DSurface                  820D14A0 (texture, level, locked box, box, flags): calls the surface lock 820D1358 and writes row pitch, slice pitch, address
+#
+# aw-nx (2026-11-29, third pass): the command buffers, the wrappers and what the game's renderer calls besides. Each
+# from out/callers.py's list of the library's functions called from outside it (43 were unhooked) and the function read.
+D3DDevice_BeginCommandBuffer_Persist 820E01D8 stores the buffer at +0x3660 (stw r30,13920(r31)) after the fence wait of the buffer's +8; seven arguments (device, buffer, flags r5, inherit r6, persist r7, rects r8, count r9): the wrapper drops the persist tags' place. The game's one caller (8258EAA0) passes 0 for all five
+D3DDevice_EndCommandBuffer         820E0748 loads the buffer from +0x3660 first, writes the dirty state when the buffer's flag 0x8000 is set, UnsetAll, stores 0 at +0x3660 and the ring's end at the buffer's +136 / +140 / +144; (device)
+D3DDevice_RunCommandBuffer_Unshared 820E0B80 (device, buffer, predication): a type 10 object goes to 820E1758, else the buffer's tags are anded with the device's and its segments appended; callers 825F0178 and 825F1058
+D3DVertexShader_Bind_Flags         820E6CB0 the first release's five arguments (shader, 0, declaration r5, strides r6, 0): reads the declaration's highest stream at r5 + 28 and a stride per stream from r6 (825B3A78, its one caller, builds three on its stack). Unhooked it read a declaration record of CreateVertexDeclaration's hook as its own and ran off the stack (the first run with Renut on)
+D3D_LockResource_NoType            820D23B0 LockSurface's call: (texture, level, base & ~0xFFF, mips & ~0xFFF, address - tail, level bytes, flags), seven arguments
+D3D_LockSurface_NoSlice            820D1358 (texture, level r4, flags r5, address r6, row pitch r7, slice bytes r8, tail r9): hands (texture, 0, level) to the subresource layout function, multiplies the row pitch by the block height, calls LockResource
+D3D_Lock2DSurface_NoSlice          820D1410 (texture, level, locked rect r5, rect r6, flags r7): LockSurface, then pBits + rect.top * pitch + rect.left * bits / 8; the thunk 820D1B88 is the game's D3DTexture_LockRect
+D3DDevice_BeginIndexedVertices     820D9DF8 asura-nx's form: vertices r6 times stride r9, index count r7, format r8 (bit 4: 32-bit), the index out pointer r10, the vertex one on the stack; its one caller is DrawIndexedVerticesUP (hooked), so nothing reaches it
+D3D_CDevice_BeginShaderConstantsDirect 820E1DF8 BeginRingBig(count * 4 + 5), a 0xC0005600 packet (SET_SHADER_CONSTANTS) at ((r4 + 16) * 256 + r5) * 4, returns the 16-byte aligned place of its data; ten callers in the game's model draws (8259EE28 ...), which write the values themselves
+D3DDevice_BeginExport_Unshared     820D2F50 (device, index r4, resource r5, flags r6): stores the resource's GPU address at (index + 2598) * 4; called by 825A91F0 only
+D3DDevice_EndExport_Unshared       820D3090 (device, index r4, resource r5, flags r6): stores 0 there, register index + 0x2006 in the ring, the resource's fences
+D3DDevice_GetStreamSource          820D6308 (device, stream, offset out r5, stride out r6): the buffer at (stream + 3209) * 4, AddRef, the offset from the fetch constant, the stride byte at +12904 + stream times 4
+D3DDevice_SetShaderGPRAllocation   820DBB88 (device, flags r4, vertex count r5, pixel count r6): both 0 become 64 / 64; stores the counts in the word at +11048
+D3DDevice_SetGammaRamp             820D6A90 (device, flags, ramp r5): converts the ramp into 1536 bytes, compares them with +15408 and copies them there, sets bit 2 of +17116
+D3DDevice_AcquireThreadOwnership   820DFC38 stores the current thread's id at +11016; (device)
+D3DDevice_ReleaseThreadOwnership   820DFC78 eieio, stores 0 at +11016; (device)
+D3DQuery_GetData_NoFlags           820E25A8 (query, data r4, size r5): type 9 at +4, the issued bit 0x40 of the byte at +20, the fence at +24, the sample blocks from +28, their number at +148; one caller (825FA8B0)

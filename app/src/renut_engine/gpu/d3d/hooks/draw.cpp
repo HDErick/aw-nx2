@@ -121,11 +121,146 @@ bool ReadVector4(u32 va, float out[4]) {
   return true;
 }
 
+// aw-nx (2026-11-29): shader constants the game writes straight into the command stream. Advanced Warfare's model
+// draws (sub_8259EE28 and nine more) call the library's sub_820E1DF8(device, bank, first register, count), which
+// reserves a SET_SHADER_CONSTANTS packet of `count` float4 registers at ((bank + 16) * 256 + first) * 4 (bank 0 the
+// vertex shader's, 1 the pixel shader's) and returns where its data goes; the caller fills that in at once (the
+// bones from c64, the world matrix at c4) after clearing the registers' dirty bits in m_Pending, so the device's own
+// copy of them is never sent over the packet. The device's constants (what the draws here capture, by the groups
+// m_Pending marks dirty) do not hold these values.
+// Here the call returns scratch memory of the calling thread. The values are kept at the thread's next call or draw,
+// and a draw of that device runs with them laid over the device's constants and their groups marked dirty, so the
+// capture takes them as it takes the game's inline writes; afterwards the device's bytes are put back (the game sets
+// the dirty bits again later to have its own values sent). A group that is dirty at the draw keeps the device's
+// values: the library sends those after the packet.
+constexpr u32 kDirectConstantsScratchSize = 64u << 10;
+constexpr u32 kDirectVertexF = u32(offsetof(d3d::Device, m_Constants) + offsetof(d3d::Constants, VertexShaderF));
+constexpr u32 kDirectPixelF = u32(offsetof(d3d::Device, m_Constants) + offsetof(d3d::Constants, PixelShaderF));
+
+struct DirectConstants {
+  struct Entry {
+    u32 bank, first, count, data;  // data: the offset in `bytes`
+  };
+  u32 device = 0;
+  u32 scratch = 0;         // guest memory the game writes the open entry's values into
+  bool open = false;       // the last entry's values are still in the scratch only
+  std::vector<Entry> entries;
+  std::vector<u8> bytes;
+
+  // The open entry's values, as the game left them.
+  void Seal() {
+    if (!open)
+      return;
+    open = false;
+    Entry &e = entries.back();
+    e.data = u32(bytes.size());
+    const u8 *source = GuestPtr<const u8>(scratch);
+    bytes.insert(bytes.end(), source, source + e.count * 16u);
+  }
+  void Clear() {
+    open = false;
+    entries.clear();
+    bytes.clear();
+  }
+};
+thread_local DirectConstants t_direct_constants;
+
+u32 BeginDirectConstants(u32 device, u32 bank, u32 first, u32 count) {
+  DirectConstants &d = t_direct_constants;
+  if (!d.scratch && !(d.scratch = records::AllocPhysicalBlock(kDirectConstantsScratchSize)))
+    return 0;
+  if (d.device != device) {
+    if (!d.entries.empty())
+      RGPU_WARN("Direct shader constants of device {:08X} dropped: {} writes with no draw after them", d.device,
+                d.entries.size());
+    d.Clear();
+    d.device = device;
+  }
+  d.Seal();
+  if (bank > 1 || first >= 256 || count > 256 - first) {
+    static bool logged = false;
+    if (!logged) {
+      logged = true;
+      RGPU_ERROR("Direct shader constants outside the float registers: bank {}, first {}, count {}", bank, first,
+                 count);
+    }
+    return d.scratch;  // written, never read (the scratch holds 4096 registers)
+  }
+  d.entries.push_back({bank, first, count, 0});
+  d.open = true;
+  return d.scratch;
+}
+
+// Around one draw of `device`: the thread's direct constants over the device's own.
+class DirectConstantsScope {
+ public:
+  explicit DirectConstantsScope(u32 device) {
+    DirectConstants &d = t_direct_constants;
+    if (d.entries.empty() || d.device != device) [[likely]]
+      return;
+    device_ = GuestPtr<d3d::Device>(device);
+    if (!device_)
+      return;
+    d.Seal();
+    u8 *bytes = reinterpret_cast<u8 *>(device_);
+    const u64 dirty[2] = {u64(device_->m_Pending[0]), u64(device_->m_Pending[1])};
+    for (const DirectConstants::Entry &e : d.entries) {
+      const u32 base = e.bank ? kDirectPixelF : kDirectVertexF;
+      for (u32 i = 0; i < e.count; ++i) {
+        const u32 reg = e.first + i, group = reg / 4;
+        const u64 bit = u64(1) << (63 - group);
+        if (dirty[e.bank] & bit)
+          continue;
+        if (!(set_[e.bank] & bit)) {
+          set_[e.bank] |= bit;
+          Saved saved{e.bank, group, {}};
+          std::memcpy(saved.bytes, bytes + base + group * 64u, 64);
+          saved_.push_back(saved);
+        }
+        std::memcpy(bytes + base + reg * 16u, d.bytes.data() + e.data + i * 16u, 16);
+      }
+    }
+    for (u32 bank = 0; bank < 2; ++bank)
+      device_->m_Pending[bank] = dirty[bank] | set_[bank];
+  }
+  ~DirectConstantsScope() {
+    if (!device_)
+      return;
+    u8 *bytes = reinterpret_cast<u8 *>(device_);
+    for (const Saved &s : saved_)
+      std::memcpy(bytes + (s.bank ? kDirectPixelF : kDirectVertexF) + s.group * 64u, s.bytes, 64);
+    // A draw that captured nothing (it returned early) left the groups dirty: they are not the device's values, so
+    // the marks go and the constants wait for the next draw.
+    bool taken = true;
+    for (u32 bank = 0; bank < 2; ++bank) {
+      const u64 now = u64(device_->m_Pending[bank]);
+      if (now & set_[bank]) {
+        taken = false;
+        device_->m_Pending[bank] = now & ~set_[bank];
+      }
+    }
+    if (taken)
+      t_direct_constants.Clear();
+  }
+  DirectConstantsScope(const DirectConstantsScope &) = delete;
+  DirectConstantsScope &operator=(const DirectConstantsScope &) = delete;
+
+ private:
+  struct Saved {
+    u32 bank, group;
+    u8 bytes[64];
+  };
+  d3d::Device *device_ = nullptr;
+  u64 set_[2] = {0, 0};
+  std::vector<Saved> saved_;
+};
+
 // void D3DDevice_DrawVertices(D3DDevice*, D3DPRIMITIVETYPE, UINT StartVertex,
 //                             UINT VertexCount) [0x821FB880]
 void D3DDevice_DrawVertices_hook(u32 device, u32 primitive, u32 start_vertex, u32 vertex_count) {
   if (!Active())
     return;
+  DirectConstantsScope direct_constants(device);  // aw-nx
   DrawCall call;
   call.primitive = primitive;
   call.start_vertex = start_vertex;
@@ -142,6 +277,7 @@ void D3DDevice_DrawIndexedVertices_hook(u32 device, u32 primitive, u32 base_vert
                                         u32 start_index, u32 index_count) {
   if (!Active())
     return;
+  DirectConstantsScope direct_constants(device);  // aw-nx
   DrawCall call;
   call.primitive = primitive;
   call.indexed = true;
@@ -183,6 +319,7 @@ void D3DDevice_DrawVerticesUP_hook(u32 device, u32 primitive, u32 vertex_count, 
                                    u32 stride) {
   if (!Active() || !data)
     return;
+  DirectConstantsScope direct_constants(device);  // aw-nx
   DrawCall call;
   call.primitive = primitive;
   call.count = vertex_count;
@@ -208,6 +345,7 @@ void D3DDevice_DrawIndexedVerticesUP_hook(u32 device, u32 primitive, u32 min_ver
   static const bool up_min_vertex = REXCVAR_GET(deadpool_up_min_vertex);
   if (up_min_vertex && (!num_vertices || !index_count))
     return;
+  DirectConstantsScope direct_constants(device);  // aw-nx
   DrawCall call;
   call.primitive = primitive;
   call.indexed = true;
@@ -243,6 +381,7 @@ u32 D3DDevice_BeginVertices_hook(u32 device, u32 primitive, u32 vertex_count, u3
   const u32 scratch = VerticesScratch(device);
   if (!scratch)
     return 0;
+  DirectConstantsScope direct_constants(device);  // aw-nx
   DrawCall call;
   call.primitive = primitive;
   call.count = vertex_count;
@@ -649,7 +788,7 @@ REXCVAR_DEFINE_BOOL(deadpool_begin_indexed_record, true, "Banjo/Enhancements",
                     "a command buffer goes into that buffer, as BeginVertices' does. false: queued at once, as "
                     "asura-nx's form (and the console never) does")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-BANJO_RENUT_UNHOOKED_HOOK_RAW(sub_BeginIndexedVertices) {
+BANJO_RENUT_HOOK_RAW(sub_820D9DF8) {  // D3DDevice_BeginIndexedVertices  // aw-nx: asura-nx's form: vertices r6 times stride r9, index count r7, format r8 (bit 4: 32-bit), the index out pointer r10, the vertex one on the stack; its one caller is DrawIndexedVerticesUP (hooked), so nothing reaches it
   const u32 device = ctx.r3.u32;
   const u32 primitive = ctx.r4.u32;
   const i32 base_vertex = i32(ctx.r5.u32);
@@ -726,6 +865,13 @@ BANJO_RENUT_UNHOOKED_HOOK_RAW(sub_824F0150) {
 }
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82237FE8, D3DDevice_BeginExport_hook);  // D3DDevice_BeginExport  // katamari-nx: not hooked (D3DDevice_BeginExport: XDK 2.0.5632 has no memexport functions (as feedingfrenzy2-nx found for 6534))
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82237D80, D3DDevice_EndExport_hook);  // D3DDevice_EndExport  // katamari-nx: not hooked (D3DDevice_EndExport: as above)
+BANJO_RENUT_HOOK(sub_820D2F50, D3DDevice_BeginExport_hook);  // D3DDevice_BeginExport_Unshared  // aw-nx: (device, index r4, resource r5, flags r6): stores the resource's GPU address at (index + 2598) * 4; called by 825A91F0 only
+BANJO_RENUT_HOOK(sub_820D3090, D3DDevice_EndExport_hook);  // D3DDevice_EndExport_Unshared  // aw-nx: (device, index r4, resource r5, flags r6): stores 0 there, register index + 0x2006 in the ring, the resource's fences
+// aw-nx (2026-11-29): the library's reserve of a SET_SHADER_CONSTANTS packet (sub_820E1DF8: device r3, bank r4,
+// first register r5, count r6; returns where the caller writes the values). See DirectConstants above.
+BANJO_RENUT_HOOK_RAW(sub_820E1DF8) {  // D3D_CDevice_BeginShaderConstantsDirect  // aw-nx: BeginRingBig(count * 4 + 5), a 0xC0005600 packet (SET_SHADER_CONSTANTS) at ((r4 + 16) * 256 + r5) * 4, returns the 16-byte aligned place of its data; ten callers in the game's model draws (8259EE28 ...), which write the values themselves
+  ctx.r3.u64 = BeginDirectConstants(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
+}
 BANJO_RENUT_UNHOOKED_HOOK(sub_824E9428, D3DDevice_Present_hook);  // D3DDevice_Present  // katamari-nx: N&B sub_826352B8, D3DDevice_Present: SynchronizeToPresentationInterval sub_824E89E8, Resolve sub_824F12B8, KickOff sub_824E0298, then Swap sub_824E8E90; sig 0.43/0.26
 BANJO_RENUT_HOOK(sub_820DB7C0, D3DDevice_SetVertexShader_hook);  // D3DDevice_SetVertexShader  // katamari-nx: N&B sub_821F90D8, signature 0.87 (next 0.75)  // aw-nx: the only store of +0x3310 with a fence check of the old one; (device, shader)
 BANJO_RENUT_HOOK(sub_820DB3E0, D3DDevice_SetPixelShader_hook);  // D3DDevice_SetPixelShader  // katamari-nx: N&B sub_821F58A8, signature 0.85 (next 0.73)  // aw-nx: the same at +0x330C; (device, shader)

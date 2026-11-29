@@ -930,6 +930,24 @@ void D3DDevice_RunCommandBuffer_hook(u32 device_va, u32 command_buffer,
   }
 }
 
+// aw-nx (2026-11-29): XDK 2.0.21256's BeginCommandBuffer (sub_820E01D8) keeps pPersistTags, the first release's
+// seven arguments: (device, buffer, flags, inherit tags, persist tags, tiling rects, tile count). Its code copies the
+// persist tags, when given, into the buffer's second tag collection (+0x40) where the inherit tags go otherwise.
+// Advanced Warfare passes 0 for the flags, both tag collections and the tiles.
+u32 D3DDevice_BeginCommandBuffer_persist_hook(u32 device_va, u32 command_buffer, u32 flags, u32 inherit_tags,
+                                              u32 persist_tags, u32 tiling_rects, u32 tile_count) {
+  const u32 result = D3DDevice_BeginCommandBuffer_hook(device_va, command_buffer, flags, inherit_tags, tiling_rects,
+                                                       tile_count);
+  const auto *persist = GuestPtr<const be_u64>(persist_tags);
+  auto *buffer = GuestPtr<u8>(command_buffer);
+  if (persist && buffer) {
+    auto *own_copy = reinterpret_cast<be_u64 *>(buffer + kBufferSetTags);
+    for (u32 i = 0; i < 5; ++i)
+      own_copy[i] = u64(persist[i]);
+  }
+  return result;
+}
+
 // void D3DDevice_Swap(D3DDevice *pDevice, D3DBaseTexture *pFrontBuffer,
 //     const D3DVIDEO_SCALER_PARAMETERS *pParameters) [0x822554F8]
 // The frame goes to the render thread, which presents it; the game thread
@@ -1049,6 +1067,49 @@ void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {
   if (device) {
     native::RewindRing(native::DeviceAt(device_va));
     native::ResetAllState(native::DeviceAt(device_va));
+  }
+  // aw-nx (2026-11-29): the swap callback (D3DDevice_SetSwapCallback, sub_820D9888: the function at +0x4230).
+  // The library's swap interrupt (sub_820D8138) calls it with a D3DSWAPDATA when the GPU reaches the swap; Advanced
+  // Warfare's (sub_825ABC20) counts the frames shown there, and its front end sleeps while more than two frames are
+  // submitted and not shown (sub_825AC2E8): with no call the title stopped after its first frames. Called here, on
+  // the swapping thread: nothing else of the game's runs between a D3D call and the next on a waiting thread.
+  // The fields as the interrupt fills them: +0 a flag (0), +4 the swap count, +8 the last vertical blank, +12 the
+  // previous swap's, +16 the percentage of the refresh passed (1 to 100), +20 the blank the swap shows at.
+  constexpr u32 kDeviceOffsetSwapCallback = 0x4230;
+  if (const u32 callback = device ? u32(*reinterpret_cast<be_u32 *>(device + kDeviceOffsetSwapCallback)) : 0) {
+    static u32 data_va = 0, previous_blank = 0, swaps = 0;
+    if (!data_va) {
+      if (void *host = records::AllocRaw(32))
+        data_va = REX_KERNEL_MEMORY()->HostToGuestVirtual(host);
+    }
+    PPCFunc *function = data_va ? rex::runtime::ResolveIndirectFunction(callback) : nullptr;
+    if (function) {
+      const u32 blank = u32(std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch()).count() * 60 / 1000000);
+      auto *data = GuestPtr<be_u32>(data_va);
+      data[0] = 0u;
+      data[1] = ++swaps;
+      data[2] = blank;
+      data[3] = previous_blank;
+      data[4] = 1u;
+      data[5] = blank + 1;
+      rex::ppc::GuestToHostFunction<void>(function, data_va);
+      previous_blank = u32(data[5]);
+    } else {
+      static bool logged = false;
+      if (!logged) {
+        logged = true;
+        RGPU_ERROR("Swap callback {:08X}: no guest function or no memory for its data", callback);
+      }
+    }
+  }
+  // aw-nx: the interrupt's own counts. D3DDevice_QuerySwapStatus (sub_820D9860) answers the swaps enqueued
+  // (+0x4248, counted above) less the swaps shown (+0x4250), and the game's render thread waits for 0 (its
+  // predicate sub_825E45B0); the interrupt also counts the swaps it saw (+0x424C).
+  if (device) {
+    auto word = [device](u32 offset) -> be_u32 & { return *reinterpret_cast<be_u32 *>(device + offset); };
+    word(0x424C) = u32(word(0x424C)) + 1;
+    word(0x4250) = u32(word(d3d::kDeviceOffsetSwapCount));
   }
   renutFrameLimit();  // katamari-nx: the player's frame_cap; the game's frames end here (it never calls Present)
 }
@@ -1387,15 +1448,15 @@ void SetFence(u32 device_va) {
 
 BANJO_RENUT_UNHOOKED_HOOK(sub_824E0590, D3DDevice_InsertCallback_hook);  // D3DDevice_InsertCallback  // katamari-nx: N&B sub_821CAF18, signature 0.88 (next 0.59)
 BANJO_RENUT_UNHOOKED_HOOK(sub_824D01C8, D3DDevice_AddRef_hook);  // D3DDevice_AddRef  // katamari-nx: N&B sub_82634AD0, signature 1.00 (next 0.43)
-BANJO_RENUT_UNHOOKED_HOOK(sub_824D0430, D3DDevice_AcquireThreadOwnership_hook);  // D3DDevice_AcquireThreadOwnership  // katamari-nx: N&B sub_82634B40, signature 1.00 (next 0.78)
-BANJO_RENUT_UNHOOKED_HOOK(sub_824D0470, D3DDevice_ReleaseThreadOwnership_hook);  // D3DDevice_ReleaseThreadOwnership  // katamari-nx: N&B sub_82634B80, signature 1.00 (next 0.46)
+BANJO_RENUT_HOOK(sub_820DFC38, D3DDevice_AcquireThreadOwnership_hook);  // D3DDevice_AcquireThreadOwnership  // katamari-nx: N&B sub_82634B40, signature 1.00 (next 0.78)  // aw-nx: stores the current thread's id at +11016; (device)
+BANJO_RENUT_HOOK(sub_820DFC78, D3DDevice_ReleaseThreadOwnership_hook);  // D3DDevice_ReleaseThreadOwnership  // katamari-nx: N&B sub_82634B80, signature 1.00 (next 0.46)  // aw-nx: eieio, stores 0 at +11016; (device)
 BANJO_RENUT_UNHOOKED_HOOK(sub_824E6410, D3DDevice_GetDeviceCaps_hook);  // D3DDevice_GetDeviceCaps  // katamari-nx: N&B sub_82641480, D3DDevice_GetDeviceCaps: memcpy(out, 0x820FC1F8, 304), N&B's memcpy(out, 0x82161B30, 304)
 BANJO_RENUT_UNHOOKED_HOOK(sub_82641498, D3DDevice_GetDisplayMode_hook);  // D3DDevice_GetDisplayMode  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824E67A0 0.38, next 0.35))
 BANJO_RENUT_UNHOOKED_HOOK(sub_8225D1D0, D3DDevice_BlockOnFence_hook);  // D3DDevice_BlockOnFence  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824E8610 0.51, next 0.51))
 BANJO_RENUT_UNHOOKED_HOOK(sub_824E89E8, D3D_SynchronizeToPresentationInterval_hook);  // D3D_SynchronizeToPresentationInterval  // katamari-nx: N&B sub_82258778, D3D_SynchronizeToPresentationInterval: called by Present before the resolve; sig 0.72/0.39
 BANJO_RENUT_UNHOOKED_HOOK(sub_8263D4B8, D3DResource_GetDevice_hook);  // D3DResource_GetDevice  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824E8610 0.43, next 0.43))
 BANJO_RENUT_UNHOOKED_HOOK(sub_82BC8078, D3D_IsFusion_hook);  // D3D_IsFusion  // katamari-nx: not hooked (signature too weak or ambiguous (sub_824903A8 0.56, next 0.43))
-BANJO_RENUT_UNHOOKED_HOOK(sub_824DE218, D3DDevice_SetGammaRamp_flags_hook);  // D3DDevice_SetGammaRamp  // katamari-nx: N&B sub_82636F48, D3DDevice_SetGammaRamp: InitializePresentationParameters calls it, then SetPWLGamma, in N&B's order; sig 0.63 for both
+BANJO_RENUT_HOOK(sub_820D6A90, D3DDevice_SetGammaRamp_flags_hook);  // D3DDevice_SetGammaRamp  // katamari-nx: N&B sub_82636F48, D3DDevice_SetGammaRamp: InitializePresentationParameters calls it, then SetPWLGamma, in N&B's order; sig 0.63 for both  // aw-nx: (device, flags, ramp r5): converts the ramp into 1536 bytes, compares them with +15408 and copies them there, sets bit 2 of +17116
 BANJO_RENUT_UNHOOKED_HOOK(sub_824DE2F8, D3DDevice_SetPWLGamma_flags_hook);  // D3DDevice_SetPWLGamma  // katamari-nx: N&B sub_82637018, D3DDevice_SetPWLGamma: as above
 BANJO_RENUT_HOOK(sub_820DFAB0, Direct3D_CreateDevice_hook);  // Direct3D_CreateDevice  // katamari-nx: N&B sub_82634990, Direct3D_CreateDevice: allocates the 0x5700 device (li r3,22272 / 128 alignment, sub_824D0240), calls the device init sub_824E18D0 (XenonGpu_Initialize, InitializePresentationParameters, InitializeApiState); sig 0.39 because N&B inlines that init  // aw-nx: the only function of the library that asks for 24832 bytes (li r3,24832): it aligns the block to 128, zeroes 24704 bytes (the device, 0x6080) and stores 0 through r8 first. Its entry keeps r4, r6, r7 and r8, the hook's (adapter, type r4, unused, flags r6, parameters r7, the device's address out r8); d3d.h's kDeviceAllocSize is still Katamari's 0x5700
 BANJO_RENUT_UNHOOKED_HOOK(sub_824D0368, D3DDevice_Release_hook);  // D3DDevice_Release  // katamari-nx: N&B sub_82634AE8, signature 1.00 (next 0.59)
@@ -1412,8 +1473,10 @@ BANJO_RENUT_HOOK(sub_820DDAE0, AllocateInlineData_hook);  // D3D_CDevice_Allocat
 BANJO_RENUT_HOOK(sub_820DF1F0, D3DDevice_SetRingBufferParameters_hook);  // D3DDevice_SetRingBufferParameters  // katamari-nx: N&B sub_82640090, D3DDevice_SetRingBufferParameters: the VdInitializeRingBuffer caller; sig 0.70/0.21  // aw-nx: the only caller of VdInitializeRingBuffer (and of VdEnableRingBufferRPtrWriteBack). Its entry keeps r3 and r4 (mr r31,r3; mr r27,r4), the hook's (device, parameters)
 BANJO_RENUT_HOOK(sub_820D9030, D3DDevice_Swap_hook);  // D3DDevice_Swap  // katamari-nx: N&B sub_822554F8, D3DDevice_Swap: the only VdSwap caller; sig 0.53/0.26  // aw-nx: the only caller of VdSwap (also VdGetSystemCommandBuffer, VdPersistDisplay); aw-recomp's T_D3D_Present. Its entry keeps r3, r4 and r5 (mr r31,r3; mr r28,r4; mr r21,r5), the hook's (device, front buffer, parameters), and copies 24 bytes from r4 + 28
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_82640818, D3DDevice_BeginCommandBuffer_hook);  // D3DDevice_BeginCommandBuffer  // katamari-nx: not hooked (D3DDevice_BeginCommandBuffer: no clear counterpart (sig 0.27); census first)
-BANJO_RENUT_UNHOOKED_HOOK(sub_82640DE8, D3DDevice_EndCommandBuffer_hook);  // D3DDevice_EndCommandBuffer  // katamari-nx: not hooked (D3DDevice_EndCommandBuffer: no clear counterpart (sig 0.49/0.48))
+BANJO_RENUT_HOOK(sub_820E0748, D3DDevice_EndCommandBuffer_hook);  // D3DDevice_EndCommandBuffer  // katamari-nx: not hooked (D3DDevice_EndCommandBuffer: no clear counterpart (sig 0.49/0.48))  // aw-nx: loads the buffer from +0x3660 first, writes the dirty state when the buffer's flag 0x8000 is set, UnsetAll, stores 0 at +0x3660 and the ring's end at the buffer's +136 / +140 / +144; (device)
 BANJO_RENUT_UNHOOKED_HOOK_SHARED(sub_821F1A78, D3DDevice_RunCommandBuffer_hook);  // D3DDevice_RunCommandBuffer  // katamari-nx: not hooked (D3DDevice_RunCommandBuffer: no clear counterpart (sig 0.50/0.48))
+BANJO_RENUT_HOOK(sub_820E01D8, D3DDevice_BeginCommandBuffer_persist_hook);  // D3DDevice_BeginCommandBuffer_Persist  // aw-nx: stores the buffer at +0x3660 (stw r30,13920(r31)) after the fence wait of the buffer's +8; seven arguments (device, buffer, flags r5, inherit r6, persist r7, rects r8, count r9): the wrapper drops the persist tags' place. The game's one caller (8258EAA0) passes 0 for all five
+BANJO_RENUT_HOOK(sub_820E0B80, D3DDevice_RunCommandBuffer_hook);  // D3DDevice_RunCommandBuffer_Unshared  // aw-nx: (device, buffer, predication): a type 10 object goes to 820E1758, else the buffer's tags are anded with the device's and its segments appended; callers 825F0178 and 825F1058
 BANJO_RENUT_HOOK(sub_820DEC98, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence  // katamari-nx: N&B sub_8225D370, D3D_CDevice_BlockOnFence: sig 0.55/0.32  // aw-nx: (device, fence, type, no kick-off): compares against the completed fence at [+0x2B10], calls KickOff and the GPU wait poll 820DF6B0
 BANJO_RENUT_UNHOOKED_HOOK(sub_824D0290, CBlocker_Check_hook);  // D3D_CBlocker_Check  // katamari-nx: N&B sub_82634740, D3D_CBlocker_Check: sig 0.66/0.26
 BANJO_RENUT_HOOK(sub_820DF160, IsFencePending_hook);  // D3DDevice_IsFencePending  // katamari-nx: N&B sub_8225D468, D3DDevice_IsFencePending: sig 0.71/0.47  // aw-nx: takes the fence, reads the device through the VdGlobalDevice import (0x82000A04 / 0x82000A08 by process type), kicks off when the fence is the current one
