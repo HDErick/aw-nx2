@@ -17,3 +17,61 @@ D3DBaseTexture_GetLevelCount       820D1AA8 exact signature in both tables; ((wo
 D3DResource_GetType                820D29E0 exact signature in both tables; switches on the resource's common word & 15
 D3DArrayTexture_UnlockRect         820D1BA0 exact signature in both tables; the base and mip addresses (+32, +48, low 12 bits cleared) handed on to 820D26D0
 D3D_BlockSizeOfGpuFormat           820D0070 exact signature in both tables; a switch on the GPU format
+#
+# aw-nx (2026-11-29, second pass): by the device fields they store. The device's layout is asura-nx's (XDK 2.0.20871,
+# also LTCG, the same 0x6080 bytes; docs/xdk-notes.md): each offset below was looked for in this library's functions
+# (out/d3dsum.py's table of stores and loads per function), the one function that stores it read, and its entry's
+# argument registers compared with the handler's parameters. D3DDevice_UnsetAll (820DFD20) calls most of the setters
+# with a null object, which names them a second time.
+D3DDevice_UnsetAll                 820DFD20 calls SetRenderTarget(i, 0) four times, SetDepthStencilSurface(0), SetVertexShader(0), SetPixelShader(0), stores 0 at +0x2FD0, SetIndices(0), SetStreamSource 16 times and SetTexture 26 times; takes the device
+D3DDevice_SetRenderTarget          820D6428 stores r5 at ((r4 + 3204) * 4) = +0x3210 + 4 * index; (device, index, surface)
+D3DDevice_SetDepthStencilSurface   820D67B8 stw r4,12832(r3) (+0x3220); (device, surface)
+D3DDevice_SetVertexShader          820DB7C0 the only store of +0x3310 with a fence check of the old one; (device, shader)
+D3DDevice_SetPixelShader           820DB3E0 the same at +0x330C; (device, shader)
+D3DDevice_SetIndices               820D6390 the same at +0x320C; (device, index buffer)
+D3DDevice_SetVertexDeclaration     820DB9C8 five instructions: stw r4,12240(r3) (+0x2FD0) and a tag in m_Pending[2]; (device, declaration)
+D3DDevice_SetStreamSource          820D61E8 stores r5 at ((r4 + 3209) * 4) = +0x3224 + 4 * stream and the fetch constant 17 - stream; (device, stream, buffer, offset, stride) and the tag mask in r8, which the handler does not take
+D3DDevice_SetTexture               820D1F28 stores r5 at ((r4 + 3230) * 4) = +0x3278 + 4 * sampler and the fetch constant; (device, sampler, texture) and the tag mask in r6, which the handler does not take
+D3DDevice_SetScissorRect           820D6070 copies the RECT at r4 to +0x32FC and clamps it by the viewport at +0x32E0 when +0x3000 (scissor test) is set; (device, rect)
+D3DDevice_SetViewport              820D6168 turns the D3DVIEWPORT9 at r4 into six floats and calls D3D_SetViewport; (device, viewport)
+D3D_SetViewport                    820D3B00 stores f1 to f6 at +0x32E0 on; (device, x, y, width, height, min z, max z)
+D3DDevice_DrawVertices             820DA3D8 (device, primitive r4, start vertex r5, count r6): r5 goes into the draw packet as the index offset, r6 is compared with 65535
+D3DDevice_DrawIndexedVertices      820DA7F0 loads the index buffer (+0x320C); (device, primitive r4, base vertex r5, start index r6 (doubled or quadrupled into the address), count r7): the five-argument form, bo2-360-nx's too
+D3DDevice_DrawVerticesUP           820D9DB0 BeginVertices, memcpy of count * stride, then m_pRing = [+0x3614]; (device, primitive, count, data, stride)
+D3DDevice_DrawIndexedVerticesUP    820DA338 the indexed begin (820D9DF8), two memcpys; (device, primitive, min vertex, vertices, indices, index data, index format, vertex data, stride at 84(r1) of the caller)
+D3DDevice_BeginVertices            820D98F0 stores the stride / 4 at +0x3268 and the ring end at +0x3614; (device, primitive r4, count r5, stride r6)
+D3DDevice_ClearF                   820D7738 (device, flags r4, rect r5, colour r6, Z f1, stencil r8); 820D7E78, the game's one caller, is a wrapper that makes the rect and calls it
+D3DDevice_Resolve                  820DC3D0 the 12-argument form: r3 to r10, f1, and 476(r1) / 484(r1) of its 384-byte frame (the stencil and the parameters, after f1's slot at +84)
+D3DDevice_BlockUntilIdle           820DF0A8 KickOff when the ring is past its guarantee, a wait-for-idle packet, CDevice::BlockOnFence(current fence, 4); (device)
+D3DDevice_IsFencePending           820DF160 takes the fence, reads the device through the VdGlobalDevice import (0x82000A04 / 0x82000A08 by process type), kicks off when the fence is the current one
+D3D_CDevice_KickOff                820DEB98 (device), returns m_pRing (lwz r3,48(r31)); tests +13600 (in a kick-off) first
+D3D_CDevice_BeginRingBig           820DD4E8 (device, count): m_pRing + 4 * count against m_pRingLimit, KickOff, then the allocator; returns m_pRing
+D3D_CDevice_AllocateInlineData     820DDAE0 (device, dwords, alignment): KickOff's caller hands it (device, 4, 4)
+D3D_CDevice_BlockOnFence           820DEC98 (device, fence, type, no kick-off): compares against the completed fence at [+0x2B10], calls KickOff and the GPU wait poll 820DF6B0
+D3D_XenonGpu_Initialize            820F3178 Direct3D_CreateDevice calls it with the device, before InitializeApiState; stores +0x2B24 and +0x2FD8
+D3D_InitializeApiState             820EC168 (device): stores exactly the fields the handler does (+0x3118, +0x311C, +0x3130, +0x3134, +0x3148 to +0x3160, +0x3208, +0x36B0, +0x5F48)
+D3D_InitializePresentationParameters 820EC448 (device, parameters): reads the D3DPRESENT_PARAMETERS at r4 and stores the automatic surfaces at +0x3B7C, +0x3B80, +0x3B84
+# Resources. None takes the device.
+D3DDevice_CreateTexture            820D1BC0 allocates 52 bytes and calls SetTextureHeader(type r10, width r3, height r4, depth r5, levels r6, usage r7, format r8, ...): (width, height, depth, levels, usage, format, pool, type), the handler's order
+D3D_SetTextureHeader               820D1540 14 arguments: r3 to r10 and 340(r1) to 380(r1) of its 256-byte frame
+D3DDevice_CreateSurface            820D1CE0 allocates 48 bytes, calls the surface header function 820D1838; (width, height, format, multisample, parameters); sets the HiZ owner word 0x84CFDE18
+D3DTexture_GetSurfaceLevel         820D1AB8 allocates 48 bytes, stores the texture at +24 and the level in the top bits of +28, AddRef of the texture; (texture, level)
+D3DDevice_CreatePixelShader        820DB2F0 (function): copies the container, calls the pixel shader header function
+D3DDevice_CreateVertexShader       820DB6D0 (function): the same with 872 bytes of header
+D3DDevice_CreateVertexDeclaration  820DBB08 (elements): counts 12-byte elements up to stream 255, allocates 56 + 12 a piece
+XGRegisterPixelShader              820DB2B8 (shader, physical): type 7, reference count 1, the microcode's address at +24; aw-recomp's "pixel shader's header init"
+XGRegisterVertexShader             820DB5D8 (shader, physical): CreateVertexShader's call after its copy
+D3D_UnlockResource                 820D26D0 (resource, base address, mip address): D3DArrayTexture_UnlockRect's tail call
+D3DResource_AddRef                 820D28E8 atomic +1 at +4, and the parent texture's for a level surface; (resource)
+D3DResource_Release                820D2960 atomic -1 at +4, the parent's, then Destroy at 0; (resource)
+D3DResource_Destroy                820D20B8 Release's call at 0: a switch on the type (common & 15); (resource)
+D3DSurface_GetDesc                 820D1E48 (surface, desc): a level surface asks Get2DSurfaceDesc(texture at +24, level)
+D3DVolume_GetDesc                  820D1EE0 (volume, desc): the same through Get3DSurfaceDesc
+D3D_Get2DSurfaceDesc               820D0CD8 (texture, level, desc): calls the level layout function
+D3D_Get3DSurfaceDesc               820D0DD8 (texture, level, desc)
+D3D_GetLevelLayout                 820D0908 (texture, level, five out pointers r5 to r9)
+D3D_GetSubresourceLayout           820D0ED8 11 arguments: r3 to r10 and 372(r1), 380(r1), 388(r1) of its 288-byte frame
+D3D_GetTextureDimensions           820D0678 (texture, width, height, depth): by the dimension bits of +48
+D3D_GetGpuTextureDimensions        820D0710 the same on a fetch constant (+8, +12, +20 where the texture's are +36, +40, +48)
+D3D_GetMaxMipLevels                820D0108 (width, height, depth, border), leaf: log2 of the largest side less the border
+D3D_Lock3DSurface                  820D14A0 (texture, level, locked box, box, flags): calls the surface lock 820D1358 and writes row pitch, slice pitch, address

@@ -6,9 +6,10 @@ Renut stands at Beautiful Katamari's XDK 2.0.5632, 369 hook lines. No tree of a 
 which compare two generated trees, have no reference: the hooks are placed from this executable alone, each with its
 evidence, and their argument registers are read by hand.
 
-State on 2026-11-29: **230 of the 369 hook lines placed** (222 state functions, 8 by hand), 139 unhooked. Nothing
-is registered yet: the build still has `KATAMARI_RENUT_HOOKS=OFF`, and the PC runs use `--gpu_plugin=xenos
---banjo_renderer=emulated`.
+State on 2026-11-29, second pass: **281 of the 369 hook lines placed** (222 state functions, 59 by hand), 88
+unhooked; the device layout is in (`d3d.h`, `d3d_native.h` and the hooks' private offsets). `tools/post_codegen.py`
+ran in full after the placement and `tools/hook_bypass_check.py` reads "311 hooked addresses, 0 bypassed". Whether a
+build with `KATAMARI_RENUT_HOOKS=ON` draws is in "The state of a build with the hooks on" below.
 
 ## How a hook is placed
 
@@ -68,18 +69,69 @@ rehatched-nx's 2.0.9407 are 0x6080 too, `docs/xdk-notes.md`). Its entry reads r4
 flags, parameters and out pointer in the handler's order. `d3d.h`'s `kDeviceAllocSize` is still Katamari's: step 1
 below.
 
+## The device layout: asura-nx's
+
+asura-nx (github.com/BanhMi93P/asura-nx at `8c329d3`, Asura's Wrath, XDK 2.0.20871, also D3D9LTCG, the same
+0x6080-byte device) binds Renut two XDK builds before this one. Its offsets were tested against this executable
+before any was taken: for each one the function of this library that stores it was found (a table of every
+function's stores and loads at device displacements, made from the generator's comments) and read.
+
+| Offset (asura-nx) | Here |
+|---|---|
+| creation thread +11016, title process +11020, behaviour flags +24392 | `Direct3D_CreateDevice` (820DFAB0) stores all three |
+| vertex declaration +0x2FD0, index buffer +0x320C, depth +0x3220, pixel / vertex shader +0x330C / +0x3310 | one setter each (820DB9C8, 820D6390, 820D67B8, 820DB3E0, 820DB7C0) |
+| render targets +0x3210, stream sources +0x3224, textures +0x3278 | `(index + 3204) * 4`, `(stream + 3209) * 4`, `(sampler + 3230) * 4` in 820D6428, 820D61E8, 820D1F28 |
+| stream strides +0x3268, vertices' ring end +0x3614 | `D3DDevice_BeginVertices` (820D98F0) |
+| viewport +0x32E0, scissor +0x32FC, scissor test +0x3000 | 820D3B00, 820D6070 |
+| swap count +0x4248, swap fence +0x2B30, present fence +0x3BF0, fence tag +0x2B1C | `D3DDevice_Swap` (820D9030); the resource fence checks |
+| command buffer +0x3660 | 820E0748 loads it first |
+| present interval +0x36B0 | aw-recomp's +14000 |
+| `D3D_InitializeApiState`'s fields (+0x3118, +0x311C, +0x3130, +0x3134, +0x3148 to +0x3160, +0x3208) | 820EC168 stores exactly these |
+| blend +0x2FF8 / +0x2FFC, colour write +0x3004, Z +0x3014, stencil +0x3018, point +0x301C to +0x302C, high precision blend +0x3078, mip levels +0x3044 / +0x305E | the state table's setters |
+
+None disagreed, so the layout is taken whole. `tools/renut_layout_port.py --from <asura-nx>/app/src/renut_engine/gpu`
+does it: the base's lines marked `katamari-nx: <N&B's>-><Katamari's>` take asura-nx's line of the same code (127
+lines), then the lines the base does not mark, by position (32 lines: the public part's +0x80, the delta chain's
+private bounds 11008 / 12224, the device's own declaration +0x3118). By hand: `kStateTagChunks`, the 40 read chunks,
+the scaler parameters +0x3730, the gamma update word +0x42DC.
+
+Game addresses, each from this image: the state tables (render `0x82836708`, entered as record 0's place 120 bytes
+before it, as asura-nx does; sampler `0x82836B50`), the format table `0x82081280` (64 words: 0001 0001 2008 2010 ...;
+the surface lock reads it as `lis -32248; addi 4736`), the full viewport `0x82081304` (the only
+`{0, 0, 0xFFFF, 0xFFFF, 0.0, 1.0}` in the image), the global qword `0x82836D10`, the `VdGlobalDevice` import slot
+`0x82000A08` (`0x82000A04` for process type 2), the HiZ owner word `0x84CFDE18`. Not looked for: the D3DCAPS9
+constant and XPhysicalAlloc's large-page word (both 0: unused).
+
+## The second pass: 51 more by hand
+
+`tools/renut_hook_map_aw.txt` has each with its evidence and argument registers. The setters, draws, the clear and
+the resolve, the ring (`KickOff`, `BeginRingBig`, `AllocateInlineData`, `BlockOnFence`, `IsFencePending`,
+`BlockUntilIdle`), the device's three initialisers, the creates, the reference counts and the layout helpers. Forms
+LTCG left as the handlers take them: `DrawIndexedVertices` has its base vertex (asura-nx's has not), `Resolve` all
+12 arguments, `ClearF` its stencil, `CreateTexture` 8. `SetTexture` and `SetStreamSource` carry a tag mask in one more
+register, which the handlers do not take.
+
+Found and **not** hooked, because the form differs from the handler's and needs a wrapper first:
+
+| Function | Here | Handler |
+|---|---|---|
+| `D3D_LockResource` 820D23B0 | (resource, mip lock, base address, mip address, address, size, flags) | 9 arguments (type and cache flags too) |
+| `D3D_LockSurface` 820D1358 | (texture, level, flags, address, row pitch, slice bytes, tail): the slice is always 0 | 8 |
+| `D3D_Lock2DSurface` 820D1410 | (texture, level, locked rect, rect, flags) | 6 (slice) |
+| `D3DDevice_BeginIndexedVertices` 820D9DF8 | (device, primitive, base vertex, vertices, indices, index format, stride, two out pointers) | a raw hook at Katamari's registers |
+| `D3DDevice_BeginCommandBuffer` 820E01D8, `EndCommandBuffer` 820E0748, the two runners 820E0B80 / 820E1758, the buffer's creator 820E0158 | the game records and runs command buffers (callers 8258EAA0, 8258EB10, 825F1058, 825F0178) | the base's are `_SHARED` forms (N&B's own renderer hooked them too), registered by nothing here |
+| `D3DDevice_InsertFence` 820DF128, the surface header 820D1838, `D3D_SetSurfaceInfo` + clip in one (820D3788) | | no handler of that shape |
+
+The game's draws do not all come through `DrawIndexedVertices`: 820E1DF8 has ten callers in the game's renderer
+and one function calls `DrawIndexedVertices` (825D64F0). It was not read.
+
 ## Next, in order
 
-1. The device layout into `d3d.h` / `d3d_native.h` (the snapshot size, the declaration, viewport, targets, shaders,
-   textures, streams): from the functions already placed and aw-recomp's two fields, a source for every offset.
-2. The 140 unhooked: device and ring (`CreateDevice`, `KickOff`, `BeginRing*`, `BlockOnFence`, ...), draws, resources
-   (`CreateTexture`, the locks, `Resolve`, `Clear`), shaders, the setters that are not state records (`SetTexture`,
-   `SetStreamSource`, `SetIndices`, `SetVertexDeclaration`, `SetViewport`, `SetRenderTarget`, the constants).
-   bo2-360-nx's `bo2zm_d3d_native.cpp` describes the same LTCG forms in Black Ops II (SetTexture(device, stage,
-   texture, dirty bit), DrawIndexedVertices(device, type, base vertex, start index, count), SetVertexShader /
-   SetPixelShader(device, shader)): shapes to look for, not addresses.
-3. Each placed hook's argument registers against its handler's signature, before `KATAMARI_RENUT_HOOKS=ON`.
-4. Then `tools/post_codegen.py` in full and `tools/hook_bypass_check.py` (0 bypassed), Renut on the PC behind
-   `--banjo_renderer`, against the Xenos picture.
-5. A signature table for this XDK (`tools/xdk_sigmatch.py hooks ... --xdk 2.0.21256`) once the hooks run, for the
-   multiplayer's executable and title update 17.
+1. The command buffers: this engine draws through them, so Renut's `guest/command_buffers.cpp` has to be bound
+   (Begin, End, Run at this XDK's forms and the buffer's layout) before a frame can be right.
+2. The wrappers of the table above, then 820E1DF8 and the other callers of the ring from the game's side
+   (820E22F8, 820E25A8, 820DFC88).
+3. The 88 unhooked that this library has at all (the constants' setters are inline in the game: Renut reads the
+   device's deltas for those).
+4. Renut on the PC behind `--banjo_renderer=renut`, against the Xenos picture; then the signature table for this XDK
+   (`tools/xdk_sigmatch.py hooks ... --xdk 2.0.21256`) for the multiplayer's executable and title update 17.
