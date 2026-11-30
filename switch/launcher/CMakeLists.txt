@@ -26,9 +26,16 @@ set(NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/../icon.jpg")
 if(NOT EXISTS "${NRO_ICON}")
     set(NRO_ICON "${NX_DEFAULT_ICON}")
 endif()
-nx_generate_nacp(OUTPUT "${CMAKE_BINARY_DIR}/aw-nx.nacp"
-    NAME "Call of Duty: Advanced Warfare" AUTHOR "aw-nx" VERSION "${AW_NX_VERSION}")
+# The Switch 2's is aw-nx2 (sdmc:/switch/aw-nx2/aw-nx2.nro, its files in
+# sdmc:/aw-nx2), so one card can carry both builds.
+if(NINTENDO_SWITCH2)
+    set(AW_NX_NAME aw-nx2)
+else()
+    set(AW_NX_NAME aw-nx)
+endif()
+nx_generate_nacp(OUTPUT "${CMAKE_BINARY_DIR}/${AW_NX_NAME}.nacp"
+    NAME "Call of Duty: Advanced Warfare" AUTHOR "${AW_NX_NAME}" VERSION "${AW_NX_VERSION}")
 nx_create_nro(launcher
-    OUTPUT "${CMAKE_BINARY_DIR}/aw-nx.nro"
-    NACP "${CMAKE_BINARY_DIR}/aw-nx.nacp"
+    OUTPUT "${CMAKE_BINARY_DIR}/${AW_NX_NAME}.nro"
+    NACP "${CMAKE_BINARY_DIR}/${AW_NX_NAME}.nacp"
     ICON "${NRO_ICON}")

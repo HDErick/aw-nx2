@@ -1403,6 +1403,9 @@ namespace
             vk::hud::Shown(shown.serial);
             vk::hud::Record({ g.device, g.physical, frame.commands, g.frameIndex, image, g.swapchainFormat, g.extent });
         }
+        if (vk::hud::LoadingOn())
+            vk::hud::RecordLoading({ g.device, g.physical, frame.commands, g.frameIndex, image, g.swapchainFormat,
+                                     g.extent });
 
         vk::util::Barrier(frame.commands, image, VK_IMAGE_ASPECT_COLOR_BIT,
                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,

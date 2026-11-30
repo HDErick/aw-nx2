@@ -21,6 +21,15 @@
 
 #ifdef MW2_HAVE_VULKAN
 
+namespace
+{
+    // Set at the first streak of world frames (play has begun), for the
+    // presenter's thread: the loading bar is the start-up's only.
+    std::atomic<bool> g_inPlay{ false };
+}
+
+bool vk::renderer::InPlay() { return g_inPlay.load(std::memory_order_relaxed); }
+
 namespace vk::renderer::detail
 {
     namespace
@@ -622,6 +631,7 @@ namespace vk::renderer::detail
                 g.firstWorldAt = g.streakFrom;
                 g.lastWorldAt = now;
                 g.worldFrames = State::kPlayStreak;
+                g_inPlay.store(true, std::memory_order_relaxed);
             }
         }
         else g.worldStreak = 0;

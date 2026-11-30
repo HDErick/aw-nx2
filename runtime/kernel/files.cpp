@@ -20,6 +20,7 @@
 #include "../env.h"
 #include "../log.h"
 #include "../movie_trace.h"
+#include "../loading_progress.h"
 
 #include <algorithm>
 #include <cctype>
@@ -128,7 +129,7 @@ namespace
         uint32_t ptr = s->pointer;
         uint16_t len = s->length;
         if (!ptr || !len) return {};
-        return std::string(reinterpret_cast<const char*>(guest::Base() + ptr), len);
+        return std::string(reinterpret_cast<const char*>(guest::Base() + guest::Fold(ptr)), len);
     }
 
     // A path below a device, as the object manager reads it (Xenia's
@@ -685,7 +686,14 @@ PPC_FUNC(__imp__NtReadFile)
         }
         if (movies::On())
             movies::Read(file->path.filename().string().c_str(), length, offset, movies::Clock() - began);
-        std::memcpy(guest::Base() + buffer, bounce.data(), got);
+        // The zones' share of a load, for the bar over the start-up's logo.
+        {
+            const uint64_t size = file->entry ? file->entry->size : file->size;
+            const uint64_t at = file->entry ? file->position
+                              : uint64_t(std::max<long long>(0, (long long)std::ftell(file->handle)));
+            loading::Read(file->path.filename().string().c_str(), size, at);
+        }
+        std::memcpy(guest::Base() + guest::Fold(buffer), bounce.data(), got);
         gpu::watch::Wrote(buffer, uint32_t(got));
         uint32_t status = (got == 0 && length != 0) ? X_STATUS_END_OF_FILE : X_STATUS_SUCCESS;
         if (iosb) { iosb->status = status; iosb->information = uint32_t(got); }
@@ -741,7 +749,7 @@ PPC_FUNC(__imp__NtWriteFile)
     const int64_t offset = offsetPtr ? int64_t(uint64_t(*GuestPtr<be64>(offsetPtr))) : -1;
     if (offset >= 0) Seek(file->handle, offset);
     else std::fseek(file->handle, 0, SEEK_CUR);          // the same rule, the other way round
-    const size_t put = std::fwrite(guest::Base() + buffer, 1, length, file->handle);
+    const size_t put = std::fwrite(guest::Base() + guest::Fold(buffer), 1, length, file->handle);
     std::fflush(file->handle);
     const uint64_t end = Tell(file->handle);
     if (end > file->size) file->size = end;
