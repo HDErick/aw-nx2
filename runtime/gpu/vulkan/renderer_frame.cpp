@@ -10,7 +10,6 @@
 #include "../../hang_marks.h"
 #include "../../pacing_trace.h"
 #include "../../report.h"
-#include "../../splash.h"
 
 #include <algorithm>
 #include <atomic>
@@ -599,8 +598,6 @@ namespace vk::renderer::detail
         }
         pacing::Note(pacing::kFrame, worldDrawn ? 1 : 0);
         stutters::Finished(g.frames, worldDrawn);
-        // The title's first frame with something drawn in it ends the splash.
-        if (g.draws) splash::Drawn();
         report::Done({ g.draws, g.segments, g.arenaWritten[kArenaConstants],
                        g.arenaWritten[kArenaVertices], g.arenaWritten[kArenaIndices] });
         report::Frame(worldDrawn);

@@ -11,7 +11,7 @@ title update 17) start, load and play, at **720p** by default with a fixed
 resolution. In play both held about **59.5 frames a second** even with the
 heavier 1080p setting. The first start of each title compiles its shaders
 and stays on the Advanced Warfare logo for a while; later starts take the
-cache. A splash covers the black screen before the logo.
+cache.
 
 Never share the programs you build (`aw.nro`, `awmp.nro`, `awmp17.nro`) or
 the game's files: they contain the game's code.
@@ -91,12 +91,10 @@ powershell -ExecutionPolicy Bypass -File switch\windows\build.ps1 `
     -CopyGame
 ```
 
-`-Icon <a 256x256 PNG or JPEG>` sets the launcher's Homebrew Menu icon and the
-splash the game shows before its first logo (`sdmc:/aw-nx2/splash.png`);
+`-Icon <a 256x256 PNG or JPEG>` sets the launcher's Homebrew Menu icon;
 without it an `icon.png` (or `icon.jpg`) in the folder that holds the
-repository is used, and with neither the launcher gets devkitPro's icon and
-the game no splash. The picture is the player's own and is not in the
-repository.
+repository is used, and devkitPro's icon otherwise. The picture is the
+player's own and is not in the repository.
 
 Without `-Dlc` it builds the campaign and the disc's multiplayer only.
 `-CopyGame` also copies the Game Disc and your packages into the SD card's
@@ -141,7 +139,6 @@ sdmc:/switch/aw-nx2/aw-nx2.nro   the launcher (the Homebrew Menu's entry)
 sdmc:/aw-nx2/bin/                aw.nro, awmp.nro, awmp17.nro
 sdmc:/aw-nx2/game/               the Game Disc's files
 sdmc:/aw-nx2/dlc/                your title update and packs
-sdmc:/aw-nx2/splash.png          the splash before the first logo (from -Icon)
 ```
 
 `aw-nx2` goes at the root of the card. When `sdmc:/aw-nx2/game` has no
@@ -207,9 +204,6 @@ Upstream builds for the Switch 1 under Atmosphère. On the Switch 2:
   (`runtime/console.cpp`: the game's `bind_swap BUTTON_A BUTTON_B` and
   `BUTTON_X BUTTON_Y` after each `exec buttons_<layout>`); the controller
   itself goes by the letters, so every menu keeps A to confirm.
-- **Splash** (`runtime/splash.cpp`): `splash.png` in the middle of a black
-  window from the renderer's start until the game's first drawn frame, faded
-  out as the logo comes (`MW2_SPLASH=0` leaves it out).
 - **Names**: `sdmc:/aw-nx2` and `aw-nx2.nro`, so one card can hold the
   Switch 1 build too.
 

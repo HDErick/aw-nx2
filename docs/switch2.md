@@ -18,7 +18,6 @@ Switch build.
 | Drawing | the console's 1280x720, Adaptive by default | **720p by default; 1080p draws the frame at twice the size and takes it down to the window; no dynamic resolution** |
 | Anti-aliasing | none (the title draws with no multisampling) | FXAA in the presenter's pass when asked for (`MW2_FXAA=1`, `gpu/vulkan/shaders/sharpen.frag`); off by default |
 | Buttons | by letter | by letter in the menus; **in play the Switch layout**: the game's bindings with A and B, X and Y swapped (`bind_swap`, `runtime/console.cpp`; `MW2_BUTTONS=letters` leaves them) |
-| Start-up | black until the first logo | a splash (`splash.png`, `runtime/splash.cpp`) until the game's first drawn frame (`MW2_SPLASH=0` leaves it out) |
 | Exit | `svcExitProcess` | Close Software ends the process at once through ISelfController's Exit, with none of the run's end |
 | Adaptive, dynamic scene | on by default | off, whatever `.env` or the launcher says |
 | Clocks | Horizon-OC's overclock or the stock rates | the system's (`MW2_CLOCKS=0`): the Switch's clock tables are not this console's |

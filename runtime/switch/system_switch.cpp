@@ -288,9 +288,6 @@ void horizon::ApplyDefaults()
     // The title draws its frame with no multisampling; MW2_FXAA=1 (the
     // launcher's Anti-aliasing) smooths its edges on the way to the window
     // (gpu/vulkan/sharpen.cpp). Off by default.
-    // The splash over the start-up's black screen (splash.h): the player's
-    // picture beside the game's folder, when there is one.
-    setenv("MW2_SPLASH_IMAGE", home::At("splash.png"), 0);
     // The Switch 1's clock tables and Horizon-OC are not this console's.
     setenv("MW2_CLOCKS", "0", 1);
     {

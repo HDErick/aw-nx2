@@ -10,7 +10,6 @@
 #include "../../friends.h"
 #include "../../guide.h"
 #include "../../signin.h"
-#include "../../splash.h"
 #include "../../render_size.h"
 #include "backdrop.h"
 #include "hud.h"
@@ -142,7 +141,7 @@ namespace
         // buffer it goes by.
         struct Overlay
         {
-            screen::Image splash, signin, friends, guide;
+            screen::Image signin, friends, guide;
             const screen::Image* shown = nullptr;   // the picture the image holds
             float outline = 0;                      // and its outline's width
             VkImage image = VK_NULL_HANDLE;
@@ -1125,7 +1124,6 @@ namespace
         const screen::Image* picture = signin::Picture(g.extent.height, o.signin)    ? &o.signin
                                      : friends::Picture(g.extent.height, o.friends) ? &o.friends
                                      : guide::Picture(g.extent.height, o.guide)     ? &o.guide
-                                     : splash::Picture(g.extent.width, g.extent.height, o.splash) ? &o.splash
                                                                                      : nullptr;
         const bool layered = vk::backdrop::Create(g.device, g.physical, g.swapchainFormat);
         // The fade goes on after the screen shuts, with the picture it last had.
