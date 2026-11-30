@@ -1004,6 +1004,16 @@ PPC_FUNC(__imp__NetDll_WSACreateEvent)
     ctx.r3.u64 = kernel::InsertHandle(event);
 }
 
+// WSACloseEvent(caller, event): the event WSACreateEvent made, let go. TRUE,
+// as the console answers. The logging stub's 0 is FALSE, a failed close:
+// Advanced Warfare's multiplayer closed one moments before it ended its
+// DemonWare connection with EXE_DEMONWARE_DISCONNECT.
+PPC_FUNC(__imp__NetDll_WSACloseEvent)
+{
+    kernel::CloseHandle(ctx.r4.u32);
+    ctx.r3.u64 = 1;
+}
+
 // __WSAFDIsSet(SOCKET, fd_set*): fd_set is { u_int count; SOCKET array[] }
 // in guest memory, big-endian. The socket is set when it is in the first
 // `count` entries.

@@ -201,9 +201,21 @@ Upstream builds for the Switch 1 under Atmosphère. On the Switch 2:
   governor, the system's clocks, every application core; FXAA in the
   presenter's pass, off by default (`runtime/gpu/vulkan/shaders/sharpen.frag`).
 - **Buttons**: the Switch layout swaps the game's bindings in play only
-  (`runtime/console.cpp`: the game's `bind_swap BUTTON_A BUTTON_B` and
-  `BUTTON_X BUTTON_Y` after each `exec buttons_<layout>`); the controller
-  itself goes by the letters, so every menu keeps A to confirm.
+  (`runtime/console.cpp`): each time the game puts its gamepad layout into
+  effect (`T_Gamepad_ApplyConfig` in `runtime/title.h`, at the profile's load
+  and at each change in the options) the runtime runs the game's own
+  `bind_swap BUTTON_A BUTTON_B` and `bind_swap BUTTON_X BUTTON_Y` after it,
+  as the layout itself is run. The controller itself goes by the letters,
+  so every menu keeps A to confirm. It is set in the launcher's Settings,
+  Button layout; the game's own options are unchanged.
+- **Start-up**: Mesa's disk cache of shaders (`sdmc:/config/mesa/shader-cache`)
+  is off (`MESA_SHADER_CACHE_DISABLE`): it was read whole before the first
+  frame (466 MB after a few sessions) and holds what the runtime's pipeline
+  cache (`cache/pipeline-uniform.vkcache`) already does.
+- **Online**: `NetDll_WSACloseEvent` closes the event and answers TRUE; its
+  stub's FALSE came moments before the multiplayer dropped DemonWare
+  (`EXE_DEMONWARE_DISCONNECT`). The relay is `MW2_NETWORK=server`,
+  `MW2_SERVER=mw3.yassin.app:3074`, the launcher's defaults.
 - **Names**: `sdmc:/aw-nx2` and `aw-nx2.nro`, so one card can hold the
   Switch 1 build too.
 

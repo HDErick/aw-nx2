@@ -290,6 +290,12 @@ void horizon::ApplyDefaults()
     // (gpu/vulkan/sharpen.cpp). Off by default.
     // The Switch 1's clock tables and Horizon-OC are not this console's.
     setenv("MW2_CLOCKS", "0", 1);
+    // Mesa's own disk cache of shaders (sdmc:/config/mesa/shader-cache) is
+    // read whole as the device is made: 466 MB after a few sessions, which
+    // with the pipeline cache's 300 MB was most of the black screen before
+    // the first frame. The pipeline cache (MW2_PIPELINE_CACHE) holds the same
+    // compiled shaders and NVK takes them from it, so Mesa's is not kept.
+    setenv("MESA_SHADER_CACHE_DISABLE", "true", 0);
     {
         uint32_t width = 0, height = 0;
         horizon::ScreenSize(width, height);
