@@ -427,12 +427,12 @@ namespace
                     { "110", "110" }, { "120", "120" } },
                   "" },
 #if defined(__SWITCH2__)
-                // The game's Switch layout (runtime/switch/input_switch.cpp):
-                // its Default with A and B, and X and Y, swapped.
+                // The game's Switch layout (runtime/console.cpp's ButtonLayout):
+                // its bindings with A and B, and X and Y, swapped; not the menus.
                 { "MW2_BUTTONS", "Button layout",
-                  "Switch: the game's Default layout with A and B, and X and Y, swapped: B is where the Xbox's A is "
-                  "(jump, and confirm in the game's menus). Default: the button a prompt names is the one with "
-                  "that letter.",
+                  "Switch: in play, the layout chosen in the game's options with A and B, and X and Y, swapped: "
+                  "B jumps where the Xbox's A is. The menus keep A to confirm and B to go back. Default: the "
+                  "game's layout as it is.",
                   { { "", "Switch" }, { "letters", "Default" } }, "" },
 #else
                 { "MW2_BUTTONS", "Buttons",
@@ -469,8 +469,9 @@ namespace
                   "1920x1080: sharper, and the graphics chip has more to do.",
                   { { "", "720p" }, { "2", "1080p" } }, "" },
                 { "MW2_FXAA", "Anti-aliasing",
-                  "FXAA smooths the jagged edges the game draws, for a fraction of a millisecond a frame.",
-                  { { "", "FXAA" }, { "0", "Off" } }, "" },
+                  "FXAA smooths the jagged edges the game draws, for a fraction of a millisecond a frame, and "
+                  "softens the picture a little.",
+                  { { "", "Off" }, { "1", "FXAA" } }, "" },
 #endif
                 { kLogKey, "Log",
                   "What the game does, in sdmc:/aw-nx/aw.log, with the run before kept as aw-previous.log: what a "

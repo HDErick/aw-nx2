@@ -4,7 +4,7 @@
 
 > **Nintendo Switch 2 (this fork, aw-nx2):** native Switch 2 programs
 > (libounce, the Switch 2 Horizon Mesa's NVK) that play under kaiHEN: a fixed
-> 720p (or 1080p) with no dynamic resolution, FXAA, built under Windows with no
+> 720p (or 1080p) with no dynamic resolution, built under Windows with no
 > WSL by `switch/windows/build.ps1`, in `sdmc:/aw-nx2` and
 > `sdmc:/switch/aw-nx2/aw-nx2.nro`. How it was built, the Mesa files it needs
 > and what changed: [README-switch2.md](README-switch2.md).

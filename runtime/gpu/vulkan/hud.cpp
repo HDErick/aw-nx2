@@ -298,16 +298,10 @@ bool vk::hud::LoadingOn()
 
 void vk::hud::RecordLoading(const Draw& draw)
 {
-    if (!LoadingOn() || !draw.commands || !draw.target) return;
-    // The start-up's only: once play has begun the title's own loading
-    // screens say how far a level has got.
+    // The start-up's splash screens only, until the first menu is up: the
+    // first lull of four seconds with nothing read and nothing compiling (the
+    // menu waiting for the player), or play begun, ends it for good.
     if (g.loadDone) return;
-    if (vk::renderer::InPlay())
-    {
-        g.loadDone = true;
-        LOGI("loading: play has begun; the loading bar is not drawn again");
-        return;
-    }
     const loading::Progress zones = loading::Now();
     uint32_t asked = 0, built = 0;
     uint64_t longest = 0;
@@ -315,7 +309,16 @@ void vk::hud::RecordLoading(const Draw& draw)
     // With a build under way: a pipeline the driver never finished would keep
     // the count short for good.
     const bool compiling = asked > built && longest > 0;
-    if (!zones.active && !compiling) return;
+    if (vk::renderer::InPlay() || (zones.started && zones.idleSeconds >= 4.0 && !compiling))
+    {
+        g.loadDone = true;
+        loading::End();
+        LOGI("loading: the start-up is over (%s); the loading bar is not drawn again",
+             vk::renderer::InPlay() ? "play has begun" : "nothing read for four seconds");
+        return;
+    }
+    // Ended as above with the bar left out too, so the reads stop being counted.
+    if (!zones.started || !LoadingOn() || !draw.commands || !draw.target) return;
     bool bgra = false;
     if (!ByteOrder(draw.format, bgra)) return;
 
@@ -345,10 +348,8 @@ void vk::hud::RecordLoading(const Draw& draw)
         }
     }
 
-    // Never back down within a load; a new load starts from its own nothing.
-    const float fraction = std::clamp(zones.fraction, 0.0f, 1.0f);
-    if (fraction + 0.3f < g.loadShown) g.loadShown = fraction;
-    else g.loadShown = std::max(g.loadShown, fraction);
+    // Never back down.
+    g.loadShown = std::max(g.loadShown, std::clamp(zones.fraction, 0.0f, 1.0f));
 
     Pixels p{ s.mapped, width, height, bgra };
     p.Fill(0, 0, int(width), int(height), 12, 12, 16);

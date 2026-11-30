@@ -1403,9 +1403,9 @@ namespace
             vk::hud::Shown(shown.serial);
             vk::hud::Record({ g.device, g.physical, frame.commands, g.frameIndex, image, g.swapchainFormat, g.extent });
         }
-        if (vk::hud::LoadingOn())
-            vk::hud::RecordLoading({ g.device, g.physical, frame.commands, g.frameIndex, image, g.swapchainFormat,
-                                     g.extent });
+        // Every frame: it also says when the start-up is over, bar or not.
+        vk::hud::RecordLoading({ g.device, g.physical, frame.commands, g.frameIndex, image, g.swapchainFormat,
+                                 g.extent });
 
         vk::util::Barrier(frame.commands, image, VK_IMAGE_ASPECT_COLOR_BIT,
                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
@@ -1801,7 +1801,14 @@ namespace
             g.shown = true;
             // The applet's messages. The HOME menu's close is an exit request,
             // the exit being held for it (horizon::Initialise).
-            if (!horizon::Pump()) crash::RequestExit("the system asked the game to close");
+            if (!horizon::Pump())
+            {
+#if defined(MW2_SWITCH2)
+                horizon::CloseNow("the system asked the game to close");
+#else
+                crash::RequestExit("the system asked the game to close");
+#endif
+            }
             // In the HOME menu's background a present waits for a screen the
             // game does not have: the frames are let go, as on a phone whose
             // activity is paused.

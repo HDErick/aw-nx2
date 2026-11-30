@@ -30,15 +30,10 @@ namespace
     void Start()
     {
         const char* layout = std::getenv("MW2_BUTTONS");
-#if defined(__SWITCH2__)
-        // The Switch 2's default is the Switch layout: the title's own (its
-        // Default button layout) with A and B, and X and Y, swapped -- B where
-        // the 360's A is. MW2_BUTTONS=letters (the launcher's Default) goes by
-        // the letters instead.
-        g_byPosition = !layout || std::strcmp(layout, "letters") != 0;
-#else
+        // The Switch 2's Switch layout (its default) is not made here: the
+        // menus keep the letters, and the title's gameplay bindings are
+        // swapped instead (console.cpp's ButtonLayout).
         g_byPosition = layout && std::strcmp(layout, "positions") == 0;
-#endif
         padConfigureInput(4, HidNpadStyleSet_NpadStandard);
         padInitialize(&g_pads[0], HidNpadIdType_No1, HidNpadIdType_Handheld);
         padInitialize(&g_pads[1], HidNpadIdType_No2);

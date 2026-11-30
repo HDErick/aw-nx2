@@ -16,10 +16,10 @@ Switch build.
 | Guest memory | mapped with the loader's SVCs, the bank at two addresses | **one 4 GB block of the heap; the bank's second window folded at every access** (below) |
 | Window | 1280x720 | **1280x720 by default, 1920x1080 with Resolution 1080p**, handheld and docked (`nwindowSetModeDimensions`) |
 | Drawing | the console's 1280x720, Adaptive by default | **720p by default; 1080p draws the frame at 2x (2560x1440) and takes it down to the window; no dynamic resolution** |
-| Anti-aliasing | none (the title draws with no multisampling) | **FXAA** in the presenter's pass (`MW2_FXAA`, `gpu/vulkan/shaders/sharpen.frag`) |
-| Buttons | by letter | **the Switch layout**: A and B, X and Y swapped from the letters (`MW2_BUTTONS=letters` for those) |
-| Start-up | | a loading bar over the logo until play begins (`gpu/vulkan/hud.cpp`, `MW2_LOADING_BAR=0` leaves it out) |
-| Exit | `svcExitProcess` | ISelfController's Exit first: the process ended alone crashed at Close Software |
+| Anti-aliasing | none (the title draws with no multisampling) | FXAA in the presenter's pass when asked for (`MW2_FXAA=1`, `gpu/vulkan/shaders/sharpen.frag`); off by default |
+| Buttons | by letter | by letter in the menus; **in play the Switch layout**: the game's bindings with A and B, X and Y swapped (`bind_swap`, `runtime/console.cpp`; `MW2_BUTTONS=letters` leaves them) |
+| Start-up | | a loading bar over the splash screens until the first menu is up (`gpu/vulkan/hud.cpp`, `MW2_LOADING_BAR=0` leaves it out) |
+| Exit | `svcExitProcess` | Close Software ends the process at once through ISelfController's Exit, with none of the run's end |
 | Adaptive, dynamic scene | on by default | off, whatever `.env` or the launcher says |
 | Clocks | Horizon-OC's overclock or the stock rates | the system's (`MW2_CLOCKS=0`): the Switch's clock tables are not this console's |
 | Threads | cores 0 to 2 (3 with a patched `hbl.nsp`) | every core the application's mask has |
@@ -130,7 +130,7 @@ in its place. Choose **Call of Duty: Advanced Warfare**.
   got to.
 - **Audio**: `audout` plays, but ran dry about 2,600 times over a ten-minute
   campaign run.
-- **Exit**: the fix for Close Software (ISelfController's Exit) is not yet
-  tested on the console.
+- **Exit**: the immediate close from Close Software is not yet tested on
+  the console.
 - **Speed**: what the folded accesses cost the recompiled code has not been
   measured against a build without them.

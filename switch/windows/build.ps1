@@ -40,6 +40,9 @@ param(
     [string] $DevkitPro = 'C:\devkitPro',
     # Where the SD card's files go; with -CopyGame the Game Disc's and -Dlc's files too.
     [string] $Sd = '',
+    # The launcher's Homebrew Menu icon: a 256x256 PNG or JPEG. Default: an
+    # icon.png (or icon.jpg) in the folder that holds the repository.
+    [string] $Icon = '',
     [switch] $CopyGame
 )
 $ErrorActionPreference = 'Stop'
@@ -158,7 +161,30 @@ foreach ($t in $Titles) {
 }
 Step 'aw-nx2.nro, the launcher'
 $launcher = Posix (Join-Path $Out 'switch2-launcher')
-Msys ("cmake -S '$(Posix "$Repo\switch\launcher")' -B '$launcher' -G Ninja -DCMAKE_BUILD_TYPE=Release " +
+# The icon as the NRO takes it: a 256x256 baseline JPEG.
+if (-not $Icon) {
+    $Icon = @('icon.png', 'icon.jpg') | ForEach-Object { Join-Path (Split-Path $Repo) $_ } |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+$iconArg = ''
+if ($Icon) {
+    if (-not (Test-Path $Icon)) { throw "-Icon $Icon is missing" }
+    Add-Type -AssemblyName System.Drawing
+    $source = [System.Drawing.Image]::FromFile((Resolve-Path $Icon).Path)
+    $square = New-Object System.Drawing.Bitmap 256, 256
+    $draw = [System.Drawing.Graphics]::FromImage($square)
+    $draw.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $draw.DrawImage($source, 0, 0, 256, 256)
+    $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+    $quality = New-Object System.Drawing.Imaging.EncoderParameters 1
+    $quality.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 95L
+    $iconJpg = Join-Path $Out 'icon.jpg'
+    $square.Save($iconJpg, $jpeg, $quality)
+    $draw.Dispose(); $square.Dispose(); $source.Dispose()
+    $iconArg = "-DAW_NX_ICON='$(Posix $iconJpg)' "
+    Write-Host "icon: $Icon"
+}
+Msys ("cmake -S '$(Posix "$Repo\switch\launcher")' -B '$launcher' -G Ninja -DCMAKE_BUILD_TYPE=Release $iconArg" +
       "-DCMAKE_TOOLCHAIN_FILE=`$DEVKITPRO/libounce/cmake/Switch2.cmake`nninja -C '$launcher'") 'switch2_launcher.log'
 
 # ---- 5. the SD card's files -------------------------------------------------

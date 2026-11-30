@@ -10,7 +10,7 @@ builder.
 title update 17) start, load and play. In play both measured about **59.5
 frames a second** (drawn at 2560x1440); the default is now 720p. The first
 start of each title compiles its shaders and sits at the logo for a while (a
-loading bar shows how far it has got).
+loading bar shows how far the start-up has got).
 
 Never share the programs you build (`aw.nro`, `awmp.nro`, `awmp17.nro`) or
 the game's files: they contain the game's code.
@@ -90,6 +90,11 @@ powershell -ExecutionPolicy Bypass -File switch\windows\build.ps1 `
     -CopyGame
 ```
 
+`-Icon <a 256x256 PNG or JPEG>` sets the launcher's Homebrew Menu icon; without it
+an `icon.png` (or `icon.jpg`) in the folder that holds the repository is used,
+and devkitPro's icon otherwise. The picture is the player's own and is not in
+the repository.
+
 Without `-Dlc` it builds the campaign and the disc's multiplayer only.
 `-CopyGame` also copies the Game Disc and your packages into the SD card's
 folder. Every step whose output is there is skipped, so a second run only
@@ -149,8 +154,8 @@ opens in its place) and choose *Call of Duty: Advanced Warfare*.
 | Setting | Default | |
 | --- | --- | --- |
 | Resolution | **720p** | 1080p draws the frame at 2560x1440 and shows it at 1920x1080 (`MW2_SCALE=2`) |
-| Anti-aliasing | **FXAA** | the title draws with no multisampling; FXAA smooths its edges on the way to the screen (`MW2_FXAA`) |
-| Button layout | **Switch** | the game's Default layout with A and B, and X and Y, swapped: B is where the Xbox's A is. Default goes by the letters (`MW2_BUTTONS=letters`) |
+| Anti-aliasing | **Off** | the title draws with no multisampling; FXAA smooths its edges on the way to the screen (`MW2_FXAA=1`) |
+| Button layout | **Switch** | in play, the layout picked in the game's options with A and B, and X and Y, swapped (B jumps where the Xbox's A is), through the game's own `bind_swap`; the menus keep A to confirm. Default leaves the layout as it is (`MW2_BUTTONS=letters`) |
 | Frame rate counter | Off | frames shown in the last second, the longest frame, a graph (`MW2_SHOW_FPS=1`) |
 
 ---
@@ -182,19 +187,25 @@ Upstream builds for the Switch 1 under Atmosphère. On the Switch 2:
   serves a block aligned beyond 64 KB from a pool of at most 128 MB: the 4 GB
   block is a plain `malloc`, aligned by hand. `mallinfo` does not describe
   this heap; `heapGetFreeSize()` (`switch2/memory/heap.h`) does.
-- **Exit**. Ending the process with `svcExitProcess` alone crashed at the
-  HOME menu's Close Software; the runtime asks the system to close the
-  application first (ISelfController's Exit), as bo2-switch-port does.
+- **Exit**. The HOME menu's Close Software gives a game a few seconds; the
+  run's end (the GPU's shutdown, a 290 MB pipeline cache, the reports) took
+  longer, and the system's end of the process was a crash at the HOME menu.
+  Now a close from the system ends the process at once, asking the system to
+  close the application (ISelfController's Exit, as bo2-switch-port does);
+  the caches are saved every ten seconds as the game goes.
 - **The log** is written to the card at every start-up step, so a process
   kaiHEN ends still says where it was; the crash report skips the SVCs the
   loader does not hint.
 - **Display**: a fixed resolution with no dynamic resolution, no adaptive
   governor, the system's clocks, every application core; FXAA in the
-  presenter's pass (`runtime/gpu/vulkan/shaders/sharpen.frag`).
-- **The loading bar** over the start-up (`runtime/gpu/vulkan/hud.cpp`,
-  `runtime/loading_progress.cpp`): the zones read of their sizes, and the
-  driver's pipelines still to build; gone once play begins
-  (`MW2_LOADING_BAR=0` leaves it out).
+  presenter's pass, off by default (`runtime/gpu/vulkan/shaders/sharpen.frag`).
+- **The loading bar** over the start-up's splash screens only
+  (`runtime/gpu/vulkan/hud.cpp`, `runtime/loading_progress.cpp`): every file
+  the title reads until its first menu is up, as a share of what the last
+  start-up read (remembered in `cache/startup-<title>.txt`), and the driver's
+  pipelines still to build. It ends for good at the first four seconds with
+  nothing read or compiled, or when play begins (`MW2_LOADING_BAR=0` leaves
+  it out).
 - **Names**: `sdmc:/aw-nx2` and `aw-nx2.nro`, so one card can hold the
   Switch 1 build too.
 

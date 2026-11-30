@@ -75,8 +75,8 @@ namespace
     }
 
     // MW2_FXAA=1: the frame's edges smoothed on its way to the window, in
-    // place of the sharpening (shaders/sharpen.frag's Smoothed). The Switch 2
-    // has it by default (runtime/switch/system_switch.cpp).
+    // place of the sharpening (shaders/sharpen.frag's Smoothed): the Switch
+    // 2 launcher's Anti-aliasing. Off unless asked for.
     bool Smoothing()
     {
         static const bool on = env::Flag("MW2_FXAA");

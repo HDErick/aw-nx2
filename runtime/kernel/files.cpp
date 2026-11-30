@@ -686,12 +686,14 @@ PPC_FUNC(__imp__NtReadFile)
         }
         if (movies::On())
             movies::Read(file->path.filename().string().c_str(), length, offset, movies::Clock() - began);
-        // The zones' share of a load, for the bar over the start-up's logo.
+        // The start-up's reads, for the bar over its splash screens; nothing
+        // once it has ended.
+        if (!loading::Ended())
         {
             const uint64_t size = file->entry ? file->entry->size : file->size;
             const uint64_t at = file->entry ? file->position
                               : uint64_t(std::max<long long>(0, (long long)std::ftell(file->handle)));
-            loading::Read(file->path.filename().string().c_str(), size, at);
+            loading::Read(file->path.generic_string().c_str(), size, at, got);
         }
         std::memcpy(guest::Base() + guest::Fold(buffer), bounce.data(), got);
         gpu::watch::Wrote(buffer, uint32_t(got));

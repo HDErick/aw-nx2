@@ -285,10 +285,18 @@ void horizon::ApplyDefaults()
     unsetenv("MW2_SCENE_SHARE");
     unsetenv("MW2_RENDER");
     setenv("MW2_SCALE", "1", 0);
-    // The title draws its frame with no multisampling: its edges are
-    // smoothed on the way to the window (gpu/vulkan/sharpen.cpp). MW2_FXAA=0
-    // (the launcher's Anti-aliasing) copies it as it is.
-    setenv("MW2_FXAA", "1", 0);
+    // The title draws its frame with no multisampling; MW2_FXAA=1 (the
+    // launcher's Anti-aliasing) smooths its edges on the way to the window
+    // (gpu/vulkan/sharpen.cpp). Off by default.
+    // What the start-up read the time before, for its loading bar's share
+    // (loading_progress.h): a file a title.
+#if defined(AW_TITLE_TU17)
+    setenv("MW2_LOADING_FILE", home::At("cache/startup-awmp17.txt"), 0);
+#elif defined(AW_TITLE_MP)
+    setenv("MW2_LOADING_FILE", home::At("cache/startup-awmp.txt"), 0);
+#else
+    setenv("MW2_LOADING_FILE", home::At("cache/startup-aw.txt"), 0);
+#endif
     // The Switch 1's clock tables and Horizon-OC are not this console's.
     setenv("MW2_CLOCKS", "0", 1);
     {
@@ -559,21 +567,40 @@ bool online::EnterSteamNamespace(int&) { return true; }
 // still running the game; the whole process ends instead.
 extern "C" void aw_nx_report_exit(const char* how, int code);
 
+namespace
+{
+    [[noreturn]] void EndProcess()
+    {
+#if defined(__SWITCH2__)
+        // Under kaiHEN the process is a game's, taken over: ended without
+        // asking the system to close the application, it was a crash at the
+        // HOME menu (bo2-switch-port met the same). ISelfController's Exit
+        // asks, and the system ends the process meanwhile.
+        appletUnlockExit();
+        if (R_SUCCEEDED(serviceDispatch(appletGetServiceSession_SelfController(), 0)))
+            svcSleepThread(20'000'000'000ll);
+#endif
+        svcExitProcess();
+        __builtin_unreachable();
+    }
+}
+
 extern "C" [[noreturn]] void __libnx_exit(int code)
 {
     aw_nx_report_exit("exit", code);
     std::fflush(nullptr);
-#if defined(__SWITCH2__)
-    // Under kaiHEN the process is a game's, taken over: ended without asking
-    // the system to close the application, it was a crash at the HOME
-    // menu's Close Software (bo2-switch-port met the same). ISelfController's
-    // Exit asks, and the system ends the process meanwhile.
-    appletUnlockExit();
-    if (R_SUCCEEDED(serviceDispatch(appletGetServiceSession_SelfController(), 0)))
-        svcSleepThread(20'000'000'000ll);
-#endif
-    svcExitProcess();
-    __builtin_unreachable();
+    EndProcess();
+}
+
+void horizon::CloseNow(const char* why)
+{
+    static std::atomic<bool> once{ false };
+    if (once.exchange(true))
+        for (;;) svcSleepThread(1'000'000'000ll);   // the first caller is ending it
+    LOGI("--------------------------------------------------");
+    LOGI("exiting: %s; closing at once (the caches are saved as the game goes)", why);
+    std::fflush(nullptr);
+    EndProcess();
 }
 
 // abort() and an exception nobody caught: newlib's abort raises a signal no
