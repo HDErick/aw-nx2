@@ -1028,3 +1028,29 @@ PPC_FUNC(__imp__NetDll___WSAFDIsSet)
         if (uint32_t(set[1 + i]) == socket) { present = true; break; }
     ctx.r3.u64 = present ? 1 : 0;
 }
+
+// Who ends the online game: every way out goes through this function (title.h),
+// and the log names the caller and the guest's callers above it, so a
+// disconnect that comes with no other line says where it was decided.
+#if defined(T_Online_Disconnect)
+GUEST_HOOK(T_Online_Disconnect)
+{
+    char chain[96] = "";
+    size_t used = 0;
+    // The back chain: each frame's first word is the caller's stack pointer,
+    // and the caller's return address is saved 8 bytes below that.
+    uint32_t sp = ctx.r1.u32;
+    for (int depth = 0; depth < 5 && sp >= 0x1000 && used < sizeof chain - 12; depth++)
+    {
+        const uint32_t up = *GuestPtr<be32>(sp);
+        if (up <= sp || up - sp > 0x100000) break;
+        const uint32_t lr = *GuestPtr<be32>(up - 8);
+        used += size_t(std::snprintf(chain + used, sizeof chain - used, " %08X", lr));
+        sp = up;
+    }
+    const std::string message = ctx.r4.u32 ? GuestAnsi(ctx.r4.u32) : std::string("(the default)");
+    LOGW("online: the title ends its online game (client %u, called from %08X;%s), message %s", ctx.r3.u32,
+         uint32_t(ctx.lr), chain, message.c_str());
+    GUEST_ORIG(T_Online_Disconnect)(ctx, base);
+}
+#endif

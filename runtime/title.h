@@ -82,6 +82,11 @@
 // layout follows it with the title's bind_swap (console.cpp).
 #define T_Gamepad_ApplyConfig  8259F2B0
 #define T_Cmd_ExecuteSingleCommand 82473B48
+// The function every way out of an online game goes through: it shuts the
+// session and the DemonWare connection down and raises Com_Error with
+// its message, EXE_DEMONWARE_DISCONNECT when it is given none (r4 in title
+// update 17). online/demonware.cpp logs who called it.
+#define T_Online_Disconnect    822C89F0
 #define T_D3D_Present          82119608   // the disc's, instruction for instruction (2096 bytes)
 #define T_D3D_ArenaWait        8210D670   // the same (180 bytes)
 #define T_D3D_GpuWaitPoll      82119F00   // the disc's sub_8210EFD8, instruction for instruction
@@ -361,6 +366,11 @@
 // layout follows it with the title's bind_swap (console.cpp).
 #define T_Gamepad_ApplyConfig  825ED3D0
 #define T_Cmd_ExecuteSingleCommand 824A3458
+// The function every way out of an online game goes through: it shuts the
+// session and the DemonWare connection down and raises Com_Error with
+// its message, EXE_DEMONWARE_DISCONNECT when it is given none (r4 in title
+// update 17). online/demonware.cpp logs who called it.
+#define T_Online_Disconnect    822CFA28
 #define T_D3D_Present          8210E6E0   // the one caller of VdSwap
 #define T_D3D_ArenaWait        82102508
 // The poll every one of D3D's waits on the GPU calls between checks: it
