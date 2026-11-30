@@ -212,10 +212,16 @@ Upstream builds for the Switch 1 under Atmosphère. On the Switch 2:
   is off (`MESA_SHADER_CACHE_DISABLE`): it was read whole before the first
   frame (466 MB after a few sessions) and holds what the runtime's pipeline
   cache (`cache/pipeline-uniform.vkcache`) already does.
-- **Online**: `NetDll_WSACloseEvent` closes the event and answers TRUE; its
-  stub's FALSE came moments before the multiplayer dropped DemonWare
-  (`EXE_DEMONWARE_DISCONNECT`). The relay is `MW2_NETWORK=server`,
-  `MW2_SERVER=mw3.yassin.app:3074`, the launcher's defaults.
+- **Online**: the relay is `MW2_NETWORK=server`,
+  `MW2_SERVER=mw3.yassin.app:3074`, the launcher's defaults. Title update
+  17 asks the DemonWare stand-in for `social_tu20.cfg` and
+  `playlists_tu20.aggr` (a version 2 aggregate with one recipe); answered
+  with the disc's names only, Xbox LIVE ended in `EXE_DEMONWARE_DISCONNECT`.
+  `runtime/online/demonware.cpp` has aw-recomp's fix (e1068a5).
+  `NetDll_WSACloseEvent` is implemented too. Every end of an online game
+  logs who ended it (`online: the title ends its online game`), and
+  `MW2_TRACE_DW=1` (on by default on the Switch 2 for now) logs each
+  DemonWare task.
 - **Names**: `sdmc:/aw-nx2` and `aw-nx2.nro`, so one card can hold the
   Switch 1 build too.
 
