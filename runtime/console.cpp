@@ -104,7 +104,52 @@ GUEST_HOOK(T_Cbuf_AddText)
 // bind_swap exchanges the two buttons' bindings, run as the layout itself was.
 // MW2_BUTTONS=letters (the launcher's Default) leaves the layout as it is.
 #if defined(MW2_SWITCH2) && defined(T_Gamepad_ApplyConfig) && defined(T_Cmd_ExecuteSingleCommand)
+#include <algorithm>
 #include <cstdlib>
+#include <ppc_config.h>
+namespace
+{
+    // The prompts in play show the button a command is bound to, by the
+    // title's table of the keys' localised names: { name, key } pairs,
+    // "KEY_BUTTON_A" for key 1 (BUTTON_A), _B 2, _X 3, _Y 4 (the campaign's at
+    // 82748A80). With the bindings swapped, the prompt for the jump would name
+    // B, the reload Y: the buttons the player presses, by their letters. The
+    // Switch layout shows them as the layout has them instead -- the jump A,
+    // the reload X, the button where the Xbox's is -- by giving each pair of
+    // names the other's key in that table. Only the names shown change: a
+    // binding or a configuration names a key through the other table, of
+    // "BUTTON_A" and the rest. Found in the image rather than written down,
+    // so the three executables are one code.
+    void SwapPromptNames()
+    {
+        uint8_t* image = static_cast<uint8_t*>(guest::Translate(uint32_t(PPC_IMAGE_BASE)));
+        uint8_t* const end = image + PPC_IMAGE_SIZE;
+        const char* const names[4] = { "KEY_BUTTON_A", "KEY_BUTTON_B", "KEY_BUTTON_X", "KEY_BUTTON_Y" };
+        uint8_t* entries[4]{};
+        for (int i = 0; i < 4; i++)
+        {
+            const size_t length = std::strlen(names[i]) + 1;   // with its terminator
+            uint8_t* text = std::search(image, end, names[i], names[i] + length);
+            if (text == end) break;
+            const uint32_t at = uint32_t(PPC_IMAGE_BASE) + uint32_t(text - image);
+            const uint8_t pair[8] = { uint8_t(at >> 24), uint8_t(at >> 16), uint8_t(at >> 8), uint8_t(at),
+                                      0, 0, 0, uint8_t(i + 1) };
+            uint8_t* entry = std::search(image, end, pair, pair + 8);
+            if (entry == end) break;
+            entries[i] = entry;
+        }
+        if (!entries[0] || !entries[1] || !entries[2] || !entries[3])
+        {
+            LOGW("buttons: the prompts' table of button names was not found; they name the buttons pressed");
+            return;
+        }
+        const uint8_t key[4] = { 2, 1, 4, 3 };   // A shows for B's key, B for A's, X for Y's, Y for X's
+        for (int i = 0; i < 4; i++) entries[i][7] = key[i];
+        LOGI("buttons: the prompts name the Switch layout's buttons as the game's layout has them (table at %08X)",
+             uint32_t(PPC_IMAGE_BASE) + uint32_t(entries[0] - image));
+    }
+}
+
 GUEST_HOOK(T_Gamepad_ApplyConfig)
 {
     const uint32_t controller = ctx.r3.u32, sp = ctx.r1.u32;
@@ -114,6 +159,8 @@ GUEST_HOOK(T_Gamepad_ApplyConfig)
         return !layout || std::strcmp(layout, "letters") != 0;
     }();
     if (!swapped || sp < 0x1000) return;
+    static const bool named = (SwapPromptNames(), true);
+    (void)named;
     const PPCContext saved = ctx;
     for (const char* line : { "bind_swap BUTTON_A BUTTON_B", "bind_swap BUTTON_X BUTTON_Y" })
     {
