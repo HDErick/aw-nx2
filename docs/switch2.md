@@ -15,10 +15,10 @@ Switch build.
 | Recompiled code | `-mcpu=cortex-a57` | `-mcpu=cortex-a78c+crypto` (`switch/cmake/switch-clang.cmake`, `AW_NX_SWITCH2`) |
 | Guest memory | mapped with the loader's SVCs, the bank at two addresses | **one 4 GB block of the heap; the bank's second window folded at every access** (below) |
 | Window | 1280x720 | **1280x720 by default, 1920x1080 with Resolution 1080p**, handheld and docked (`nwindowSetModeDimensions`) |
-| Drawing | the console's 1280x720, Adaptive by default | **720p by default; 1080p draws the frame at 2x (2560x1440) and takes it down to the window; no dynamic resolution** |
+| Drawing | the console's 1280x720, Adaptive by default | **720p by default; 1080p draws the frame at twice the size and takes it down to the window; no dynamic resolution** |
 | Anti-aliasing | none (the title draws with no multisampling) | FXAA in the presenter's pass when asked for (`MW2_FXAA=1`, `gpu/vulkan/shaders/sharpen.frag`); off by default |
 | Buttons | by letter | by letter in the menus; **in play the Switch layout**: the game's bindings with A and B, X and Y swapped (`bind_swap`, `runtime/console.cpp`; `MW2_BUTTONS=letters` leaves them) |
-| Start-up | | a loading bar over the splash screens until the first menu is up (`gpu/vulkan/hud.cpp`, `MW2_LOADING_BAR=0` leaves it out) |
+| Start-up | black until the first logo | a splash (`splash.png`, `runtime/splash.cpp`) until the game's first drawn frame (`MW2_SPLASH=0` leaves it out) |
 | Exit | `svcExitProcess` | Close Software ends the process at once through ISelfController's Exit, with none of the run's end |
 | Adaptive, dynamic scene | on by default | off, whatever `.env` or the launcher says |
 | Clocks | Horizon-OC's overclock or the stock rates | the system's (`MW2_CLOCKS=0`): the Switch's clock tables are not this console's |

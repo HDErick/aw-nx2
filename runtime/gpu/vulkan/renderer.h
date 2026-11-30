@@ -54,8 +54,6 @@ namespace vk::renderer
     // has taken (0: none is): for the log's line about a window that has had
     // no frame for a while (gpu::WatchFrames). Any thread.
     void PipelineWork(uint32_t& asked, uint32_t& built, uint64_t& longestBuildingMs);
-    // Play has begun: the title has drawn its world for a few frames running.
-    bool InPlay();
 
     // What the draw packet carries that the register file does not.
     struct DrawCall

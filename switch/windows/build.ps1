@@ -180,6 +180,9 @@ if ($Icon) {
     $quality.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 95L
     $iconJpg = Join-Path $Out 'icon.jpg'
     $square.Save($iconJpg, $jpeg, $quality)
+    # And the splash the game shows over its start-up's black screen
+    # (runtime/splash.h), in the game's folder.
+    $square.Save((Join-Path $Out 'splash.png'), [System.Drawing.Imaging.ImageFormat]::Png)
     $draw.Dispose(); $square.Dispose(); $source.Dispose()
     $iconArg = "-DAW_NX_ICON='$(Posix $iconJpg)' "
     Write-Host "icon: $Icon"
@@ -192,6 +195,7 @@ Step "the SD card's files, in $Sd"
 New-Item -ItemType Directory -Force "$Sd\switch\aw-nx2", "$Sd\aw-nx2\bin", "$Sd\aw-nx2\dlc" | Out-Null
 Copy-Item -Force "$Out\switch2-launcher\aw-nx2.nro" "$Sd\switch\aw-nx2\aw-nx2.nro"
 foreach ($t in $Titles) { Copy-Item -Force "$Out\switch2-$t\$t.nro" "$Sd\aw-nx2\bin\$t.nro" }
+if ($Icon -and (Test-Path "$Out\splash.png")) { Copy-Item -Force "$Out\splash.png" "$Sd\aw-nx2\splash.png" }
 if ($CopyGame) {
     Step 'the Game Disc''s files and your packages (robocopy)'
     robocopy $GameDisc "$Sd\aw-nx2\game" /E /XD '$SystemUpdate' /NFL /NDL /NJH /NJS /NP | Out-Null

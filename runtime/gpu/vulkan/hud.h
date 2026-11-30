@@ -25,14 +25,6 @@ namespace vk::hud
         VkExtent2D extent;
     };
     void Record(const Draw& draw);
-
-    // The start-up's loading bar (on by default on the Switch, MW2_LOADING_BAR
-    // elsewhere; MW2_LOADING_BAR=0 leaves it out): while the title reads its
-    // zones before play begins, how far the load has got
-    // (loading_progress.h), and the driver's pipelines still to build, low
-    // in the middle of the window. Gone for good once play has begun.
-    bool LoadingOn();
-    void RecordLoading(const Draw& draw);
     void Destroy(VkDevice device);
 }
 #endif

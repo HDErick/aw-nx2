@@ -7,10 +7,11 @@ Everything here was built on Windows itself, with no WSL and no online
 builder.
 
 **Status (November 2026):** the campaign and Exo Zombies (multiplayer with
-title update 17) start, load and play. In play both measured about **59.5
-frames a second** (drawn at 2560x1440); the default is now 720p. The first
-start of each title compiles its shaders and sits at the logo for a while (a
-loading bar shows how far the start-up has got).
+title update 17) start, load and play, at **720p** by default with a fixed
+resolution. In play both held about **59.5 frames a second** even with the
+heavier 1080p setting. The first start of each title compiles its shaders
+and stays on the Advanced Warfare logo for a while; later starts take the
+cache. A splash covers the black screen before the logo.
 
 Never share the programs you build (`aw.nro`, `awmp.nro`, `awmp17.nro`) or
 the game's files: they contain the game's code.
@@ -90,10 +91,12 @@ powershell -ExecutionPolicy Bypass -File switch\windows\build.ps1 `
     -CopyGame
 ```
 
-`-Icon <a 256x256 PNG or JPEG>` sets the launcher's Homebrew Menu icon; without it
-an `icon.png` (or `icon.jpg`) in the folder that holds the repository is used,
-and devkitPro's icon otherwise. The picture is the player's own and is not in
-the repository.
+`-Icon <a 256x256 PNG or JPEG>` sets the launcher's Homebrew Menu icon and the
+splash the game shows before its first logo (`sdmc:/aw-nx2/splash.png`);
+without it an `icon.png` (or `icon.jpg`) in the folder that holds the
+repository is used, and with neither the launcher gets devkitPro's icon and
+the game no splash. The picture is the player's own and is not in the
+repository.
 
 Without `-Dlc` it builds the campaign and the disc's multiplayer only.
 `-CopyGame` also copies the Game Disc and your packages into the SD card's
@@ -138,6 +141,7 @@ sdmc:/switch/aw-nx2/aw-nx2.nro   the launcher (the Homebrew Menu's entry)
 sdmc:/aw-nx2/bin/                aw.nro, awmp.nro, awmp17.nro
 sdmc:/aw-nx2/game/               the Game Disc's files
 sdmc:/aw-nx2/dlc/                your title update and packs
+sdmc:/aw-nx2/splash.png          the splash before the first logo (from -Icon)
 ```
 
 `aw-nx2` goes at the root of the card. When `sdmc:/aw-nx2/game` has no
@@ -153,8 +157,8 @@ opens in its place) and choose *Call of Duty: Advanced Warfare*.
 
 | Setting | Default | |
 | --- | --- | --- |
-| Resolution | **720p** | 1080p draws the frame at 2560x1440 and shows it at 1920x1080 (`MW2_SCALE=2`) |
-| Anti-aliasing | **Off** | the title draws with no multisampling; FXAA smooths its edges on the way to the screen (`MW2_FXAA=1`) |
+| Resolution | **720p** | the game's own 1280x720 in a 720p window, which the system scales to the screen (`MW2_SCALE=1`). 1080p draws the frame at twice the size and shows it in a 1920x1080 window: sharper, and more for the graphics chip (`MW2_SCALE=2`) |
+| Anti-aliasing | **Off** | the title draws with no multisampling; FXAA (`MW2_FXAA=1`) smooths its edges on the way to the screen |
 | Button layout | **Switch** | in play, the layout picked in the game's options with A and B, and X and Y, swapped (B jumps where the Xbox's A is), through the game's own `bind_swap`; the menus keep A to confirm. Default leaves the layout as it is (`MW2_BUTTONS=letters`) |
 | Frame rate counter | Off | frames shown in the last second, the longest frame, a graph (`MW2_SHOW_FPS=1`) |
 
@@ -196,16 +200,16 @@ Upstream builds for the Switch 1 under Atmosphère. On the Switch 2:
 - **The log** is written to the card at every start-up step, so a process
   kaiHEN ends still says where it was; the crash report skips the SVCs the
   loader does not hint.
-- **Display**: a fixed resolution with no dynamic resolution, no adaptive
+- **Display**: 720p by default with no dynamic resolution, no adaptive
   governor, the system's clocks, every application core; FXAA in the
   presenter's pass, off by default (`runtime/gpu/vulkan/shaders/sharpen.frag`).
-- **The loading bar** over the start-up's splash screens only
-  (`runtime/gpu/vulkan/hud.cpp`, `runtime/loading_progress.cpp`): every file
-  the title reads until its first menu is up, as a share of what the last
-  start-up read (remembered in `cache/startup-<title>.txt`), and the driver's
-  pipelines still to build. It ends for good at the first four seconds with
-  nothing read or compiled, or when play begins (`MW2_LOADING_BAR=0` leaves
-  it out).
+- **Buttons**: the Switch layout swaps the game's bindings in play only
+  (`runtime/console.cpp`: the game's `bind_swap BUTTON_A BUTTON_B` and
+  `BUTTON_X BUTTON_Y` after each `exec buttons_<layout>`); the controller
+  itself goes by the letters, so every menu keeps A to confirm.
+- **Splash** (`runtime/splash.cpp`): `splash.png` in the middle of a black
+  window from the renderer's start until the game's first drawn frame, faded
+  out as the logo comes (`MW2_SPLASH=0` leaves it out).
 - **Names**: `sdmc:/aw-nx2` and `aw-nx2.nro`, so one card can hold the
   Switch 1 build too.
 

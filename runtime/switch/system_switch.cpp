@@ -288,15 +288,9 @@ void horizon::ApplyDefaults()
     // The title draws its frame with no multisampling; MW2_FXAA=1 (the
     // launcher's Anti-aliasing) smooths its edges on the way to the window
     // (gpu/vulkan/sharpen.cpp). Off by default.
-    // What the start-up read the time before, for its loading bar's share
-    // (loading_progress.h): a file a title.
-#if defined(AW_TITLE_TU17)
-    setenv("MW2_LOADING_FILE", home::At("cache/startup-awmp17.txt"), 0);
-#elif defined(AW_TITLE_MP)
-    setenv("MW2_LOADING_FILE", home::At("cache/startup-awmp.txt"), 0);
-#else
-    setenv("MW2_LOADING_FILE", home::At("cache/startup-aw.txt"), 0);
-#endif
+    // The splash over the start-up's black screen (splash.h): the player's
+    // picture beside the game's folder, when there is one.
+    setenv("MW2_SPLASH_IMAGE", home::At("splash.png"), 0);
     // The Switch 1's clock tables and Horizon-OC are not this console's.
     setenv("MW2_CLOCKS", "0", 1);
     {
