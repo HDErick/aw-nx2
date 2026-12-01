@@ -207,8 +207,10 @@ Upstream builds for the Switch 1 under Atmosphère. On the Switch 2:
   `bind_swap BUTTON_A BUTTON_B` and `bind_swap BUTTON_X BUTTON_Y` after it,
   as the layout itself is run. The controller itself goes by the letters,
   so every menu keeps A to confirm. The prompts in play name the buttons as
-  the game's layout has them (the jump A, the reload X): the title's table
-  of the keys' shown names gives A's and B's, X's and Y's to each other. It is set in the launcher's Settings,
+  the game's layout has them (the jump A, the reload X): the title's
+  Key_KeynumToString (`T_Key_KeynumToString`) is asked for the other button
+  of each pair, which covers the prompts drawn from a key's shown name and
+  the ones drawn from its name (the reload on the weapon, the exo descent). It is set in the launcher's Settings,
   Button layout; the game's own options are unchanged.
 - **Start-up**: Mesa's disk cache of shaders (`sdmc:/config/mesa/shader-cache`)
   is off (`MESA_SHADER_CACHE_DISABLE`): it was read whole before the first
@@ -222,8 +224,7 @@ Upstream builds for the Switch 1 under Atmosphère. On the Switch 2:
   `runtime/online/demonware.cpp` has aw-recomp's fix (e1068a5).
   `NetDll_WSACloseEvent` is implemented too. Every end of an online game
   logs who ended it (`online: the title ends its online game`), and
-  `MW2_TRACE_DW=1` (on by default on the Switch 2 for now) logs each
-  DemonWare task.
+  `MW2_TRACE_DW=1` in `.env` logs each DemonWare task.
 - **Names**: `sdmc:/aw-nx2` and `aw-nx2.nro`, so one card can hold the
   Switch 1 build too.
 

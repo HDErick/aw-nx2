@@ -296,9 +296,6 @@ void horizon::ApplyDefaults()
     // the first frame. The pipeline cache (MW2_PIPELINE_CACHE) holds the same
     // compiled shaders and NVK takes them from it, so Mesa's is not kept.
     setenv("MESA_SHADER_CACHE_DISABLE", "true", 0);
-    // Bringing Xbox LIVE up under kaiHEN: a line for each DemonWare task, until
-    // Find Match works (online/demonware.cpp). MW2_TRACE_DW=0 in .env quietens it.
-    setenv("MW2_TRACE_DW", "1", 0);
     {
         uint32_t width = 0, height = 0;
         horizon::ScreenSize(width, height);
