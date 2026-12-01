@@ -82,8 +82,6 @@
 // layout follows it with the title's bind_swap (console.cpp).
 #define T_Gamepad_ApplyConfig  8259F2B0
 #define T_Cmd_ExecuteSingleCommand 82473B48
-// Key_KeynumToString(key, translate): a key's shown or written name (console.cpp).
-#define T_Key_KeynumToString   825B4338
 // The function every way out of an online game goes through: it shuts the
 // session and the DemonWare connection down and raises Com_Error with
 // its message, EXE_DEMONWARE_DISCONNECT when it is given none (r4 in title
@@ -368,8 +366,6 @@
 // layout follows it with the title's bind_swap (console.cpp).
 #define T_Gamepad_ApplyConfig  825ED3D0
 #define T_Cmd_ExecuteSingleCommand 824A3458
-// Key_KeynumToString(key, translate): a key's shown or written name (console.cpp).
-#define T_Key_KeynumToString   82604370
 // The function every way out of an online game goes through: it shuts the
 // session and the DemonWare connection down and raises Com_Error with
 // its message, EXE_DEMONWARE_DISCONNECT when it is given none (r4 in title
@@ -582,7 +578,8 @@
 // layout follows it with the title's bind_swap (console.cpp).
 #define T_Gamepad_ApplyConfig  8224FC20
 #define T_Cmd_ExecuteSingleCommand 82409FD8
-// Key_KeynumToString(key, translate): a key's shown or written name (console.cpp).
+// Key_KeynumToString(key, translate): a key's shown name (translate) or its
+// name (0), which some prompts draw by themselves (console.cpp).
 #define T_Key_KeynumToString   8223FFE0
 // The Lua library's error function, luaL_error: the variadic function with the
 // most callers in the executable (874, all in the interpreter's library); it

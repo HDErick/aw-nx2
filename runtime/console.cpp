@@ -140,23 +140,25 @@ GUEST_HOOK(T_Gamepad_ApplyConfig)
     LOGI("buttons: the Switch layout: A and B, X and Y swapped in play (controller %u)", controller);
 }
 
-// And the prompts: a button is named by the title's Key_KeynumToString (key,
-// translate) -- the shown name (KEY_BUTTON_A, drawn as its glyph) or the
-// name (BUTTON_A, which some prompts draw by themselves: the reload on the
-// weapon, the exo suit's descent). With the bindings swapped they named the
-// button pressed by its letter; the Switch layout names it as the game's
-// layout has it, where the Xbox's is -- the jump A, the reload X -- by
-// asking for the other button of each pair. Keys 1 to 4 are BUTTON_A, _B, _X
-// and _Y in all three executables. A key is turned into a name only to be
-// shown or written out: bindings and configurations are read through
-// Key_StringToKeynum, which is not touched.
+// And the prompts. A button is named by the title's Key_KeynumToString (key,
+// translate): its shown name (translate: KEY_BUTTON_A, drawn as its glyph) or
+// its name (0: BUTTON_A). The prompts drawn from the shown name -- picking up a
+// weapon, vaulting -- name the key the command is bound to, so with the
+// bindings swapped they already name the Switch button pressed. The ones drawn
+// from the name -- the reload on the weapon, the exo suit's descent in the
+// campaign's first mission -- name the key of the game's layout, so they ask
+// here for the other button of each pair (keys 1 to 4 are BUTTON_A, _B, _X and
+// _Y) and name the Switch button pressed too. Bindings and configurations are
+// read through Key_StringToKeynum, which is not touched. Only the campaign's
+// is hooked: the multiplayer's (title update 17's sub_825B4338, the disc's
+// sub_82604370) gives shown names alone.
 #if defined(T_Key_KeynumToString)
 GUEST_HOOK(T_Key_KeynumToString)
 {
     if (SwitchLayout())
     {
         static constexpr uint32_t kOther[5] = { 0, 2, 1, 4, 3 };
-        if (ctx.r3.u32 >= 1 && ctx.r3.u32 <= 4) ctx.r3.u64 = kOther[ctx.r3.u32];
+        if (ctx.r4.u32 == 0 && ctx.r3.u32 >= 1 && ctx.r3.u32 <= 4) ctx.r3.u64 = kOther[ctx.r3.u32];
     }
     GUEST_ORIG(T_Key_KeynumToString)(ctx, base);
 }
