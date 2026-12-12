@@ -50,18 +50,35 @@ for x in default default_mp; do
     python3 tools/check_aw_xex.py aw/tu0/$x.xex || { rm -f aw/tu0/$x.xex; exit 1; }
 done
 
-if [ ! -x "$XENON_EXE" ] || [ ! -x "$ANALYSE_EXE" ]; then
-    if [ ! -f "$XENON/CMakeLists.txt" ]; then
-        step "clone XenonRecomp at ${XENON_COMMIT:0:12} and patch it"
-        git clone -q -c core.autocrlf=false https://github.com/hedge-dev/XenonRecomp.git "$XENON"
-        git -C "$XENON" checkout -q "$XENON_COMMIT"
-        git -C "$XENON" submodule update -q --init --recursive
-        git -C "$XENON" apply "$PATCH"
-    fi
+# XenonRecomp must be cloned AND patched. The patch redirects the recompiled
+# mftb from __rdtsc() -- a raw "mrs cntvct_el0" that TRAPS on Switch, because
+# CNTVCT access is not enabled for the homebrew EL0 context -- to
+# PPC_QUERY_TIMEBASE(), the runtime's 50 MHz counter backed by clock_gettime
+# (a Horizon service, always available). v0.3.3 shipped a trapping binary
+# because the old guard patched only on a fresh clone: a pre-existing,
+# unpatched XenonRecomp/ (or a prebuilt recompiler) was silently used, so the
+# emitted mftb kept the raw counter read. Apply the patch whenever it is not
+# already present, and rebuild whenever we patch or the binaries are missing.
+if [ ! -f "$XENON/CMakeLists.txt" ]; then
+    step "clone XenonRecomp at ${XENON_COMMIT:0:12}"
+    git clone -q -c core.autocrlf=false https://github.com/hedge-dev/XenonRecomp.git "$XENON"
+    git -C "$XENON" checkout -q "$XENON_COMMIT"
+    git -C "$XENON" submodule update -q --init --recursive
+fi
+recomp_patched=0
+if ! grep -q 'PPC_QUERY_TIMEBASE' "$XENON/XenonRecomp/recompiler.cpp" 2>/dev/null; then
+    step "patch XenonRecomp (mftb __rdtsc -> PPC_QUERY_TIMEBASE)"
+    git -C "$XENON" apply "$PATCH" || {
+        echo "recomp.sh: $PATCH did not apply to XenonRecomp at $(git -C "$XENON" rev-parse --short HEAD 2>/dev/null); refusing to build an unpatched recompiler" >&2
+        exit 1
+    }
+    recomp_patched=1
+fi
+if [ "$recomp_patched" = 1 ] || [ ! -x "$XENON_EXE" ] || [ ! -x "$ANALYSE_EXE" ]; then
     step "build XenonRecomp ($CLANG)"
     cmake -S "$XENON" -B "$XENON/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         "-DCMAKE_C_COMPILER=${CLANG/++/}" "-DCMAKE_CXX_COMPILER=$CLANG" > "$LOGS/xenon_configure.log"
-    cmake --build "$XENON/build" --target XenonAnalyse XenonRecomp -j "$JOBS" > "$LOGS/xenon_build.log"
+    cmake --build "$XENON/build" --target XenAnalyse XenonRecomp -j "$JOBS" > "$LOGS/xenon_build.log"
 fi
 
 # The multiplayer as title update 17 makes it: the update's own patch applied

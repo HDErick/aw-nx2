@@ -5,6 +5,26 @@ port's changes, which this fork shares its runtime with, are in
 [docs/CHANGELOG-android.md](docs/CHANGELOG-android.md) and in
 [aw-recomp](https://github.com/yassinsolim/aw-recomp/blob/main/CHANGELOG.md).
 
+## 0.3.4
+
+- **The game no longer ends at its start with an instruction abort on the
+  Switch.** The recompiled game code read the console's timebase with a raw
+  `mrs cntvct_el0` (`__rdtsc()` in `XenonUtils/ppc_context.h`), and CNTVCT
+  access is not enabled for the homebrew EL0 context, so the first `mftb` the
+  recompiled code ran trapped at guest entry. The runtime's own timebase was
+  untouched because its `steady_clock::now()` compiles to `clock_gettime`, a
+  Horizon service. The correction was already in the recompiler patch
+  (`patches/xenonrecomp-mw2.patch`, which sends `mftb` to `PPC_QUERY_TIMEBASE()`,
+  the runtime's 50 MHz counter over `clock_gettime`); `switch/recomp.sh` applied
+  that patch only on a fresh clone of XenonRecomp, so a build that reused an
+  existing unpatched `XenonRecomp/`, or a prebuilt recompiler, silently skipped
+  it and shipped the trapping read. The build now applies the patch whenever the
+  `PPC_QUERY_TIMEBASE` marker is absent from `recompiler.cpp`, rebuilds when it
+  does, and fails loudly if the patch will not apply. Verified by disassembly:
+  the rebuilt `aw.nro`'s guest timebase function (`sub_8263E7C0`) is
+  `bl PPC_QueryTimebase` at both of its timebase reads, with no raw
+  `mrs cntvct_el0`.
+
 ## 0.3.3
 
 Faster play at the console's own clocks in the campaign: Induction's street
