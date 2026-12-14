@@ -1102,6 +1102,18 @@ void horizon::ApplyDefaults()
     // (both turns with the forms on) and 3.0 +- 3.1 in Outbreak (against
     // none: the same sign, within its noise).
     setenv("MW2_POST_SCENE", "1", 0);
+    // MW2_CHIP_CUTS, the campaign's third: the colour table in one pass, and
+    // no clear of a depth target nothing was drawn into. 2.0 +- 0.8 ms a frame
+    // off the chip in multiplayer on Terrace and Retreat (both turns with the
+    // forms on), 1.6 +- 3.3 in Outbreak (against none, inside its noise).
+    setenv("MW2_CHIP_CUTS", "all", 0);
+    // Left off here, measured the same way: MW2_VIEW_CULL took 1.2 +- 0.3 ms
+    // more off the chip in multiplayer but put 2.6 +- 1.7 on it in Outbreak and
+    // 0.6 +- 1.1 on the renderer's thread; the renderer's own thread's levers
+    // (MW2_TEXTURE_DESTROYER, MW2_TEXTURE_TRUST_WATCH, MW2_WATCH_WIDE) took
+    // 3.0 +- 1.4 ms off that thread in multiplayer and nothing in Outbreak
+    // (+0.2 +- 3.1), where the chip sets the pace, and only 1.6 +- 1.1 ms off
+    // the frame of the multiplayer's 24.
 #endif
     LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s, post effects %s, no MSAA %s, no shadow %s,"
          " host-order vertices %s, adaptive %s, detail bias %s",

@@ -34,6 +34,21 @@ port's changes, which this fork shares its runtime with, are in
   ms of the chip, the same sign inside its noise. `MW2_POST_SCENE=0` in
   `.env` turns it off.
 
+- **Multiplayer and Exo Zombies: the colour table in one pass and no clear of
+  an untouched depth target, 2.0 ms of the graphics chip a frame in
+  multiplayer (`MW2_CHIP_CUTS`).** The campaign's lever of December. On the
+  console at its own clocks, the lever and none taking turns in one launch
+  with the vertex shaders' forms on in both, each pair of turns compared (14
+  December 2026): multiplayer on Terrace and Retreat 19.6 to 17.0 ms of the
+  chip (2.0 +- 0.8) and 23.9 to 21.9 ms a frame (1.2 +- 1.1); Exo Zombies'
+  Outbreak 1.6 +- 3.3 ms of the chip, the same sign inside its noise. The
+  other levers stay off there, measured the same way: the view cull took 1.2
+  +- 0.3 ms more off the chip in multiplayer but put 2.6 +- 1.7 on it in
+  Outbreak, and the renderer thread's (`MW2_TEXTURE_DESTROYER`,
+  `MW2_TEXTURE_TRUST_WATCH`, `MW2_WATCH_WIDE`) took 3.0 +- 1.4 ms off that
+  thread in multiplayer and nothing in Outbreak, where the chip sets the pace.
+  `MW2_CHIP_CUTS=0` in `.env` turns it off.
+
 - **Clocks: Handheld boost, the graphics chip at 460.8 MHz in the hand (off
   unless you choose it).** In the hand the console gives a game the graphics
   chip at 307.2 MHz, and that is what this game waits for most there: in
