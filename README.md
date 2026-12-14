@@ -580,7 +580,7 @@ the console's meshes.
 | `nxdev.py` | PC client: `info`, `ls`, `put`, `puttree`, `get`, `cat`, `rm`, `mkdir`, `mv`, `launch`, `reboot`. |
 | `stage.py` | Pushes a folder to the SD card through nxdev, resumably. |
 | `bot.py` | sys-botbase client (TCP 6000): screenshots and button presses. |
-| `recover.py` | Hands-free recovery after a run: HOME menu, close the title, hbmenu by title takeover, nxdev back by nxlink, every step checked against a screenshot. |
+| `recover.py` | Hands-free recovery after a run: HOME menu, close the title, hbmenu by title takeover, nxdev back by nxlink, every step checked against a screenshot. The tile it takes over is found by its picture in HOME's row (`ref/home_tiles.json`; `--save-ref NAME --host` adds a game), never by counting button presses, so it does not matter how many tiles HOME has or in what order. `--dry-run` only says which buttons it would press; `--home` only moves the selection. |
 | `hbl_core3.py` | Patches `hbl.nsp`'s NPDM so homebrew may use core 3 (see [Overclock with Horizon-OC](#overclock-with-horizon-oc)). |
 
 A test cycle writes `.env`, pushes the NRO if it changed, launches, drives the
