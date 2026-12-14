@@ -7,6 +7,20 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **Multiplayer and Exo Zombies: vertex shaders drawn in the forms made for
+  their draws (`MW2_LEAN_VS`), 7.4 ms of the graphics chip's 29.8 a frame in
+  Exo Zombies.** The campaign has had it since 8 December; the multiplayer
+  programs had it off, for it had not been measured there. On the console at
+  its own clocks (handheld, on the charger, 14 December 2026), the lever and
+  none taking turns in one launch and each pair of turns compared: Exo
+  Zombies' Outbreak 29.8 to 22.6 ms of the chip (7.4 +- 2.3 paired) and 31.0
+  to 25.3 ms a frame (5.9 +- 2.7), about 32 to 39 frames a second in the same
+  stretches; multiplayer on Terrace and Retreat 21.5 to 19.6 ms of the chip
+  (1.9 +- 0.7), where the title's own thread sets the pace at about 24 ms a
+  frame and the rate moves by 0.4 +- 0.8 ms. The picture is the same. A form
+  is one more library: the 432 Outbreak asked for in ten minutes added 4.5 MB
+  to the pipeline cache. `MW2_LEAN_VS=0` in `.env` turns it off.
+
 - **Clocks: Handheld boost, the graphics chip at 460.8 MHz in the hand (off
   unless you choose it).** In the hand the console gives a game the graphics
   chip at 307.2 MHz, and that is what this game waits for most there: in

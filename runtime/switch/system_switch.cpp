@@ -1087,6 +1087,15 @@ void horizon::ApplyDefaults()
     // without, and where the chip sets it (Atlas's play, 48 frames a second)
     // it waits for room the chip does not have. 0 in .env turns it off.
     setenv("MW2_SCENE_SHARPEN", "40", 0);
+#else
+    // The multiplayer programs and Exo Zombies (awmp, awmp17). The graphics
+    // chip holds their frames back at the console's own clocks as well (Exo
+    // Zombies' Outbreak 29.8 ms of it a frame, Terrace and Retreat 21.5), and
+    // the campaign's vertex shaders' forms (MW2_LEAN_VS, above) took 7.4 ms of
+    // it in Outbreak and 1.9 in multiplayer, each measured on the console with
+    // the lever and without it taking turns in one launch (14 December 2026),
+    // the picture the same. 0 in .env turns it off.
+    setenv("MW2_LEAN_VS", "1", 0);
 #endif
     LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s, post effects %s, no MSAA %s, no shadow %s,"
          " host-order vertices %s, adaptive %s, detail bias %s",
