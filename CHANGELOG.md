@@ -21,6 +21,19 @@ port's changes, which this fork shares its runtime with, are in
   is one more library: the 432 Outbreak asked for in ten minutes added 4.5 MB
   to the pipeline cache. `MW2_LEAN_VS=0` in `.env` turns it off.
 
+- **Multiplayer and Exo Zombies: the post effects at the scene's size, 2.7 ms
+  of the graphics chip a frame in multiplayer (`MW2_POST_SCENE`).** The
+  campaign's lever of December: where the scene is drawn smaller than the
+  frame, which these two do nearly all the time (58 % of its width), the
+  title's post composite and its bloom draw into an image of the scene's own
+  size and one stretch takes it over the frame. On the console at its own
+  clocks, the lever and none taking turns in one launch with the vertex
+  shaders' forms on in both, each pair of turns compared (14 December 2026):
+  multiplayer on Terrace and Retreat 19.6 to 16.6 ms of the chip (2.7 +- 0.7)
+  and 23.9 to 22.4 ms a frame (0.9 +- 1.1); Exo Zombies' Outbreak 3.0 +- 3.1
+  ms of the chip, the same sign inside its noise. `MW2_POST_SCENE=0` in
+  `.env` turns it off.
+
 - **Clocks: Handheld boost, the graphics chip at 460.8 MHz in the hand (off
   unless you choose it).** In the hand the console gives a game the graphics
   chip at 307.2 MHz, and that is what this game waits for most there: in

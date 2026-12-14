@@ -1040,9 +1040,9 @@ void horizon::ApplyDefaults()
     // colour table in one pass with no clear of an untouched depth target
     // (MW2_CHIP_CUTS, -0.9 ms): 44.6 ms and 23 fps together. Where the
     // renderer's thread holds the frame back instead (the street below the
-    // owner's checkpoint, 31 fps) the rate stays as it was. Not measured in the
-    // multiplayer programs, so theirs stay off. A line in .env with 0 turns
-    // each off.
+    // owner's checkpoint, 31 fps) the rate stays as it was. The multiplayer
+    // programs' own measurements are with their defaults, below. A line in
+    // .env with 0 turns each off.
     setenv("MW2_VIEW_CULL", "1", 0);
     setenv("MW2_POST_SCENE", "1", 0);
     setenv("MW2_CHIP_CUTS", "all", 0);
@@ -1096,6 +1096,12 @@ void horizon::ApplyDefaults()
     // the lever and without it taking turns in one launch (14 December 2026),
     // the picture the same. 0 in .env turns it off.
     setenv("MW2_LEAN_VS", "1", 0);
+    // MW2_POST_SCENE, the campaign's lever too: the post effects at the
+    // scene's size, stretched over the frame once. Taking turns, it took
+    // 2.7 +- 0.7 ms a frame off the chip in multiplayer on Terrace and Retreat
+    // (both turns with the forms on) and 3.0 +- 3.1 in Outbreak (against
+    // none: the same sign, within its noise).
+    setenv("MW2_POST_SCENE", "1", 0);
 #endif
     LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s, post effects %s, no MSAA %s, no shadow %s,"
          " host-order vertices %s, adaptive %s, detail bias %s",
