@@ -1534,9 +1534,11 @@ namespace
                  " the file is read as it was", (unsigned long long)(found.bytes / 1024), path.c_str());
             break;
         case cache_file::Settled::Left:
-            LOGW("pipeline: the last run wrote %llu KB of %s whole and they could not be put in place (%s); the"
-                 " file is read as it was", (unsigned long long)(found.bytes / 1024), path.c_str(),
-                 found.why.c_str());
+            LOGW("pipeline: the last run wrote %llu KB of %s whole and they could not be put in place (%s); %s",
+                 (unsigned long long)(found.bytes / 1024), path.c_str(), found.why.c_str(),
+                 found.gone ? "the file's name was cleared for them and is gone, so this run starts with no pipeline"
+                              " cache, and the next start takes them up"
+                            : "the file is read as it was");
             break;
         }
     }
@@ -2093,6 +2095,14 @@ namespace
         // With no budget nothing closes, and nothing needs the cache's size
         // until it is to be written: asking it walks every object in it.
         if (!last && !budget && sinceWriteMs < rule.everyMs) return;
+        // A write in play that failed is not tried again at once, and after
+        // some in a row not again in this run (pipeline_cache_rules.h,
+        // FailedWriteWaitMs): asked before the cache is measured or copied.
+        static int failures = 0;
+        static int64_t failedAt = 0;
+        if (!last &&
+            !cache_rules::WriteAfterFailures(failures, uint64_t(std::max<int64_t>(0, NowMs() - failedAt))))
+            return;
 
         const auto unsavedKB = [](size_t size) {
             return (size > g.cacheSavedBytes ? size - g.cacheSavedBytes : 0) / 1024;
@@ -2330,8 +2340,26 @@ namespace
                          unsavedKB(size));
                     return;
                 }
-                // ReplaceFile has said what failed.
-                if (wrote.how != cache_file::Wrote::Done) return;
+                if (wrote.how != cache_file::Wrote::Done)
+                {
+                    // ReplaceFile has said what failed. In play the next is
+                    // tried later each time, and after the last of them not
+                    // at all.
+                    if (!last)
+                    {
+                        failedAt = NowMs();
+                        const uint64_t wait = cache_rules::FailedWriteWaitMs(++failures);
+                        if (wait == cache_rules::kNoMoreWrites)
+                            LOGW("pipeline: %d writes of the pipeline cache in a row have failed: no more is tried while"
+                                 " the game runs; its %zu unwritten KB are tried once more as the game closes",
+                                 failures, unsavedKB(size));
+                        else
+                            LOGW("pipeline: %d in a row of the pipeline cache's writes failed: the next is tried in"
+                                 " %llu s at the earliest", failures, (unsigned long long)(wait / 1000));
+                    }
+                    return;
+                }
+                failures = 0;
                 written = ended;
                 g.cacheSavedBytes = got;
                 if (asDelta)

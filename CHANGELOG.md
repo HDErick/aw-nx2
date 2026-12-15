@@ -98,6 +98,11 @@ port's changes, which this fork shares its runtime with, are in
   `tests/pipeline_cache_test.cpp` ends a run at every operation of the write
   and of the two starts after it, on a file system that renames over a file
   and on one that will not.
+  A write in play that fails (a card with no room, a card that takes nothing)
+  is tried again 10 s later, then after twice as long each time, 10 minutes
+  at most, and after eight in a row not again before the close: it was tried
+  every 10 s for as long as the game ran, with a whole copy of the cache and
+  a write up to the card's last free byte each time.
 
 - **The Switch's pipeline cache is a main file and a chain of small deltas
   once it is large, and is written in play at a menu.** NVK answers every

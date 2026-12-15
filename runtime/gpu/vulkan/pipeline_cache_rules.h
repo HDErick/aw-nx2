@@ -701,4 +701,32 @@ namespace vk::pipeline::cache_rules
     // close's is not paced: it has seconds, not minutes.
     constexpr uint64_t kPlayPieceBytes = 512u << 10;
     constexpr uint64_t kPlayPauseMs = 25;
+
+    // A write in play that failed -- a card with no room, a card that takes
+    // nothing -- is not asked again by the saver's next call, 10 s on: each
+    // ask copies the whole cache and writes until the card refuses. After
+    // the `failures`th in a row the next waits this long: 10 s, then twice
+    // the last, 10 minutes at most; after `kFailedWritesMost` in a row no
+    // more is tried in this run (`kNoMoreWrites`). A write that is done
+    // starts the count again, and the close's is tried whatever came before:
+    // it is one write, and the last chance.
+    constexpr uint64_t kFailedWriteWaitMs = 10000;
+    constexpr uint64_t kFailedWriteWaitMostMs = 600000;
+    constexpr int kFailedWritesMost = 8;
+    constexpr uint64_t kNoMoreWrites = ~uint64_t(0);
+    constexpr uint64_t FailedWriteWaitMs(int failures)
+    {
+        if (failures <= 0) return 0;
+        if (failures >= kFailedWritesMost) return kNoMoreWrites;
+        uint64_t wait = kFailedWriteWaitMs;
+        for (int n = 1; n < failures && wait < kFailedWriteWaitMostMs; ++n) wait *= 2;
+        return wait < kFailedWriteWaitMostMs ? wait : kFailedWriteWaitMostMs;
+    }
+    // Whether a write in play may be tried `sinceFailedMs` after the last of
+    // `failures` in a row.
+    constexpr bool WriteAfterFailures(int failures, uint64_t sinceFailedMs)
+    {
+        const uint64_t wait = FailedWriteWaitMs(failures);
+        return wait != kNoMoreWrites && sinceFailedMs >= wait;
+    }
 }

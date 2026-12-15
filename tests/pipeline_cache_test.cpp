@@ -654,6 +654,47 @@ namespace
         Check(rules::WriteGoesOn(299, 300) && !rules::WriteGoesOn(300, 300), "the write's time can be set");
     }
 
+    // A write in play that failed, and when the next is tried
+    // (pipeline_cache_rules.h).
+    void FailedWriteRule()
+    {
+        Check(rules::FailedWriteWaitMs(0) == 0 && rules::WriteAfterFailures(0, 0),
+              "with no write failed none waits");
+        const uint64_t want[] = { 10000, 20000, 40000, 80000, 160000, 320000, 600000 };
+        bool doubled = rules::kFailedWritesMost == 8;
+        for (int n = 1; n < rules::kFailedWritesMost && doubled; ++n) doubled = rules::FailedWriteWaitMs(n) == want[n - 1];
+        Check(doubled, "after a failed write the next waits 10 s, then twice as long each time, 10 minutes at most");
+        Check(!rules::WriteAfterFailures(1, 9999) && rules::WriteAfterFailures(1, 10000) &&
+                  !rules::WriteAfterFailures(3, 39999) && rules::WriteAfterFailures(3, 40000) &&
+                  !rules::WriteAfterFailures(7, 599999) && rules::WriteAfterFailures(7, 600000),
+              "none is tried before its wait is over, and one is when it is");
+        Check(rules::FailedWriteWaitMs(8) == rules::kNoMoreWrites && !rules::WriteAfterFailures(8, ~uint64_t(0) - 1) &&
+                  !rules::WriteAfterFailures(9, 3600000),
+              "after the eighth in a row none is tried again in the run");
+        // The saver as it calls, every 10 s for an hour, with a card that
+        // refuses every write: it copied the cache and wrote 361 times.
+        const auto hour = [](bool heals) {
+            int writes = 0, failures = 0;
+            uint64_t failedAt = 0, lastAt = 0;
+            for (uint64_t at = 0; at <= 3600000; at += 10000)
+            {
+                if (!rules::WriteAfterFailures(failures, at - failedAt)) continue;
+                ++writes;
+                lastAt = at;
+                // The card that heals takes the fourth write and every one after.
+                if (heals && writes >= 4) failures = 0;
+                else ++failures, failedAt = at;
+            }
+            return std::pair<int, uint64_t>(writes, lastAt);
+        };
+        Check(hour(false) == std::pair<int, uint64_t>(8, 1230000),
+              "a card that refuses every write is written to 8 times in an hour, the last 1230 s in, and not 361 times");
+        // 3 failed (at 0, 10, 30 s), the fourth done at 70 s; from there the
+        // saver's every call may write again (PlayWriteDue says which do).
+        Check(hour(true) == std::pair<int, uint64_t>(3 + (3600000 - 70000) / 10000 + 1, 3600000),
+              "a write that is done starts the count again");
+    }
+
     // When the cache is written while the game is played (pipeline_cache_rules.h).
     void PlayWriteRule()
     {
@@ -1171,6 +1212,20 @@ namespace
                 files, kCache, [&files](const std::string& p) { return LooksWhole(files.files.at(p)); });
             Check(found.how == file::Settled::Left && files.files.at(kFinished) == fresh && !found.why.empty(),
                   "a finished cache that cannot be put in place stays where it is, and the start says why");
+            Check(found.gone && !files.files.count(kCache),
+                  "where the old file was removed for it first, the start knows there is no cache to read");
+        }
+        {
+            FakeFiles files;
+            files.renameReplaces = false;
+            files.files[kCache] = old;
+            files.files[kFinished] = fresh;
+            files.failing = "remove " + std::string(kCache);
+            const file::Found found = file::Settle(
+                files, kCache, [&files](const std::string& p) { return LooksWhole(files.files.at(p)); });
+            Check(found.how == file::Settled::Left && !found.gone && files.files.at(kCache) == old &&
+                      files.files.at(kFinished) == fresh,
+                  "where the old file could not be removed either, it is the cache the start reads");
         }
 
         // goOn is asked before every piece and no oftener.
@@ -1437,6 +1492,7 @@ int main()
     DeltaRule();
     CopyRule();
     CloseRule();
+    FailedWriteRule();
     PlayWriteRule();
     FileProtocol();
     VerifiedWrite();

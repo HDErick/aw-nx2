@@ -253,6 +253,9 @@ namespace vk::pipeline::cache_file
         Settled how = Settled::Nothing;
         uint64_t bytes = 0;
         std::string why;
+        // With `Left`: `<path>` was removed to make way and the finished
+        // file still could not take its name, so there is no `<path>` now.
+        bool gone = false;
     };
 
     // What a start does about what the last run left beside `<path>`, before
@@ -285,6 +288,7 @@ namespace vk::pipeline::cache_file
         }
         found.how = Settled::Left;
         found.why = files.Why();
+        found.gone = !files.Exists(path);
         return found;
     }
 }
