@@ -1694,8 +1694,9 @@ What is written and when:
   piece, its file as it was.
 - **In play**, for a cache the heap has a block for (a few levels in, 341 MB
   of it has none: the census at the end of a level had malloc's largest free
-  piece at 0.3 MB and the zone's at 24 MB), when 8 MB have been added, 120 s
-  after the last write and 3 s after the last compile, **and the game is in a
+  piece at 0.3 MB and the zone's at 24 MB), when 1 MB has been added, 120 s
+  after the last write (it does not wait for the compiling to stop: a first
+  run compiles through every lobby and scoreboard), **and the game is in a
   menu**: the lobby or a scoreboard, not a level loading or drawn (48 MB
   unwritten are written in a level too: a first run compiles all the time).
   A write in a level is made of 512 KB pieces with 25 ms between them.

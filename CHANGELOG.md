@@ -117,8 +117,8 @@ port's changes, which this fork shares its runtime with, are in
   (`MW2_PIPELINE_CACHE_DELTA_KB`), and removes them. At the console's own
   clocks the close of a match on that cache wrote its 72 new objects, 317 KB,
   in 72 ms and was done 787 ms after the system asked. In play the cache is
-  written at a menu (the lobby, a scoreboard) after 8 MB, 120 s and 3 s
-  without a compile, or in a level only when 48 MB are unwritten, in pieces
+  written at a menu (the lobby, a scoreboard) once 1 MB is unwritten and 120 s
+  after the last write, or in a level only when 48 MB are unwritten, in pieces
   with a pause between them while a level is played
   (`MW2_PIPELINE_CACHE_SAFE_POINTS`, `MW2_PIPELINE_CACHE_PACE_MS`), and only
   where the heap has a block for the copy; the log says what was written and
