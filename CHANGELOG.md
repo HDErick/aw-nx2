@@ -63,7 +63,7 @@ port's changes, which this fork shares its runtime with, are in
   on differs from the frames beside it with them off by what two frames of
   one arm differ by (1.1 and 0.9 against 1.0 of 255 on Terrace, three to five
   frames apart). The post effects at the scene's size move the whole picture
-  up and to the left, by 1.0 pixel across and 1.1 down on Terrace and 0.6 and
+  up and to the left, by 1.0 pixel across and 1.1 up on Terrace and 0.6 and
   0.7 at Outbreak's spawn, and the same frames then differ by 2.9 of 255 and
   1.4 (against 1.0 and 0.6); the move is toward where the whole-size scene
   puts the picture, from which the title's own pass at 58 % leaves it 0.7
@@ -98,6 +98,65 @@ port's changes, which this fork shares its runtime with, are in
   request a moment later, are
   [bo2-360-nx](https://github.com/AlvaroEPena/bo2-360-nx)'s findings
   ([THIRD_PARTY.md](THIRD_PARTY.md)).
+
+- **The Switch's close from the HOME menu no longer drops the pipeline cache
+  without a word, and its file is never left torn.** Six closes of 3 and 4 Dec
+  wrote no cache and logged nothing about it, the one after thirteen maps in
+  one launch among them: the 15 MB compiled in its last 911 s were built again
+  at the next start. The driver is asked how large its cache is and then for
+  the bytes; the shader workers and the optimiser, told to stop at such a
+  close and left to finish the pipeline they are in, add to it in between;
+  the driver answers that the bytes did not all fit (`VK_INCOMPLETE`), and
+  that answer was taken for a failure and the save given up silently. The
+  copy now has room for what is added meanwhile, a copy that is short all the
+  same is written as the cache it is, and whatever comes of a save that was
+  due is a line of the log: written, not begun, given up or failed, each with
+  what the file is then. The write has the first 10 of the system's 15 s
+  (`MW2_PIPELINE_CACHE_CLOSE_MS`) and is begun whatever the cache's size,
+  and one under way -- the close's, or one begun in play as the system asks,
+  which took up to 41 s under a level's own reads -- is given up at its next
+  4 MB piece, with the file left whole as it was. (It was begun only if it
+  would be done by then at 32 MB a second, which refused every cache over 319
+  MB: a console's of 325 MB was never written again.) The file is replaced
+  through a `.partial` that no start reads, whatever its length, and a `.new`
+  that is whole by its name (Horizon will not rename over a file, so the old
+  one has to go first): a start removes the one and puts the other in place
+  (`runtime/gpu/vulkan/cache_file.h`), and every write is read back before it
+  replaces the file (its length, its first and last 64 KB).
+  `tests/pipeline_cache_test.cpp` ends a run at every operation of the write
+  and of the two starts after it, on a file system that renames over a file
+  and on one that will not.
+  A write in play that fails (a card with no room, a card that takes nothing)
+  is tried again 10 s later, then after twice as long each time, 10 minutes
+  at most, and after eight in a row not again before the close: it was tried
+  every 10 s for as long as the game ran, with a whole copy of the cache and
+  a write up to the card's last free byte each time.
+
+- **The Switch's pipeline cache is a main file and a chain of small deltas
+  once it is large, and is written in play at a menu.** NVK answers every
+  creation with success, found or compiled (none of 2,559 creations a start
+  asked with the compile-required flag said so, and 2,172 of them took 117 ms
+  on average), so the phones' answer to a cache that grows, several files
+  asked one after the other, cannot work there: a start with the cache in a
+  closed file drew nothing for 77 s. One file written whole was left, and the
+  real cache of a console that had played for weeks, 341 MB, took 8.3 s of the
+  close's 10 to write for 391 KB of growth, and at the next close, the card at
+  31 MB a second instead of 41, was given up with 307 of 342 MB written, for
+  298 KB. From 16 MB on a write, in play or at the close, is now only the
+  objects no file holds yet, found by their keys in the copy of the driver's
+  blob, as `<file>.delta`, then `<file>.delta.1` and so on, and a start loads
+  them all; it is a start that writes the main file whole again, when the
+  deltas together have reached an eighth of it
+  (`MW2_PIPELINE_CACHE_DELTA_KB`), and removes them. At the console's own
+  clocks the close of a match on that cache wrote its 72 new objects, 317 KB,
+  in 72 ms and was done 787 ms after the system asked. In play the cache is
+  written at a menu (the lobby, a scoreboard) once 1 MB is unwritten and 120 s
+  after the last write, or in a level only when 48 MB are unwritten, in pieces
+  with a pause between them while a level is played
+  (`MW2_PIPELINE_CACHE_SAFE_POINTS`, `MW2_PIPELINE_CACHE_PACE_MS`), and only
+  where the heap has a block for the copy; the log says what was written and
+  when. [docs/rendering.md](docs/rendering.md#the-switchs-cache-a-main-file-and-a-delta-and-when-they-are-written)
+  has the measurements.
 
 ## 0.3.4
 

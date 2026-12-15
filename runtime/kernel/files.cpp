@@ -470,6 +470,15 @@ namespace
                                          name.compare(dot, std::string::npos, ".bik") != 0))
             return;
         name.resize(dot);
+        // Advanced Warfare's multiplayer menus are drawn over a level of their
+        // own, the lobby's room: its fastfiles ("mp_vlobby_room.ff", the
+        // update's and the language's beside it) are asked for at the start
+        // and after every match, and there is no _load for it.
+        if (name.find("vlobby_room") != std::string::npos)
+        {
+            vk::renderer::LobbyLoading();
+            return;
+        }
         static const std::string kEnd = "_load";
         if (name.size() <= kEnd.size() || name.compare(name.size() - kEnd.size(), kEnd.size(), kEnd) != 0) return;
         name.resize(name.size() - kEnd.size());

@@ -4,6 +4,7 @@
 #include "../../env.h"
 #include "../../log.h"
 #include "../../report.h"
+#include "cache_file.h"
 #include "pipeline_cache_rules.h"
 
 #ifndef MW2_HAVE_VULKAN
@@ -93,10 +94,15 @@ void vk::pipeline::OnDeviceLost(void (*)(const char*)) {}
 #include <shared_mutex>
 #include <string>
 #include <system_error>
+#include <thread>
+#include <utility>
 #include <vector>
 #include <unordered_set>
 #ifdef MW2_ANDROID
 #include "../../android/android.h"
+#endif
+#ifdef MW2_SWITCH
+#include "../../switch/horizon.h"
 #endif
 #include "../../env.h"
 
@@ -113,6 +119,7 @@ namespace { bool OpenVulkan() { return true; } }
 namespace
 {
     namespace bindings = vk::bindings;
+    namespace cache_file = vk::pipeline::cache_file;
     namespace cache_rules = vk::pipeline::cache_rules;
 
     struct State
@@ -1178,6 +1185,10 @@ namespace
         uint32_t session = 1;
         uint32_t lastNumber = 0;
         std::atomic<uint64_t> found{ 0 }, foundClosed{ 0 }, compiled{ 0 };
+        // When a creation last had to be compiled (NowMs): a level's compiles
+        // are over when none has been made for a few seconds, and that is when
+        // the cache is written in play (pipeline_cache_rules.h, PlayWrite).
+        std::atomic<int64_t> lastCompile{ 0 };
         // What the index and the log last said.
         uint64_t indexed = 0, logged = 0;
         std::chrono::steady_clock::time_point said{};
@@ -1212,8 +1223,10 @@ namespace
     std::string ClosedPath(const char* path, uint32_t number) { return std::string(path) + "." + std::to_string(number); }
 
     // A cache file, past the runtime's header, if it was written by this
-    // driver for this device; `payload` is what follows the header.
-    std::FILE* OpenCacheFile(const std::string& path, uint64_t& payload)
+    // driver for this device and is as long as that header says; `payload`
+    // is what follows the header. `quiet`: one that is not is not spoken of
+    // (SettleFile asks it of what a write may have left half done).
+    std::FILE* OpenCacheFile(const std::string& path, uint64_t& payload, bool quiet = false)
     {
         payload = 0;
         std::FILE* f = std::fopen(path.c_str(), "rb");
@@ -1223,8 +1236,8 @@ namespace
         PipelineCacheHeader header{};
         if (ec || fileSize <= sizeof header || std::fread(&header, sizeof header, 1, f) != 1)
         {
-            if (fileSize) LOGW("pipeline: cache file %s size invalid (%llu bytes), ignoring", path.c_str(),
-                               (unsigned long long)fileSize);
+            if (fileSize && !quiet) LOGW("pipeline: cache file %s size invalid (%llu bytes), ignoring", path.c_str(),
+                                         (unsigned long long)fileSize);
         }
         else if (header.magic != PipelineCacheHeader{}.magic || header.version != 1 ||
                  header.vendorID != g.deviceProperties.vendorID || header.deviceID != g.deviceProperties.deviceID ||
@@ -1232,8 +1245,9 @@ namespace
                  std::memcmp(header.pipelineCacheUUID, g.deviceProperties.pipelineCacheUUID, VK_UUID_SIZE) != 0 ||
                  header.dataSize != fileSize - sizeof header)
         {
-            LOGW("pipeline: cache header in %s invalidated (driver/device update or UUID mismatch), starting fresh",
-                 path.c_str());
+            if (!quiet)
+                LOGW("pipeline: cache header in %s invalidated (driver/device update or UUID mismatch), starting"
+                     " fresh", path.c_str());
         }
         else
         {
@@ -1315,21 +1329,25 @@ namespace
     constexpr size_t kStreamReadBytes = 1u << 20;
 
     // The file handed to the driver whole; `bytes`, its payload, is 0 where
-    // nothing of it was taken.
-    VkPipelineCache LoadWhole(const std::string& path, uint64_t& bytes)
+    // nothing of it was taken. `keys`, if there is one, is given the hash of
+    // every object it holds (pipeline_cache_rules.h, KeySet).
+    VkPipelineCache LoadWhole(const std::string& path, uint64_t& bytes, cache_rules::KeySet* keys = nullptr)
     {
         bool taken = false;
         const std::vector<uint8_t> data = ReadCacheFile(path);
         const VkPipelineCache cache = MakeCache(data, taken);
         bytes = taken ? data.size() : 0;
+        if (keys)
+            *keys = taken ? cache_rules::KeysOf(data.data(), data.size()) : cache_rules::KeySet();
         return cache;
     }
 
     // A cache made from the file at `path`, as LoadWhole.
-    VkPipelineCache LoadCache(const std::string& path, uint64_t& bytes)
+    VkPipelineCache LoadCache(const std::string& path, uint64_t& bytes, cache_rules::KeySet* keys = nullptr)
     {
         bytes = 0;
-        if (!StreamCache()) return LoadWhole(path, bytes);
+        if (keys) keys->Clear();
+        if (!StreamCache()) return LoadWhole(path, bytes, keys);
 
         uint64_t payload = 0;
         std::FILE* f = OpenCacheFile(path, payload);
@@ -1362,11 +1380,15 @@ namespace
                 }
                 vkMergePipelineCaches(g.device, cache, 1, &part);
                 vkDestroyPipelineCache(g.device, part, nullptr);
+            },
+            [keys](const uint8_t* head, const uint8_t* key, size_t keySize) {
+                if (keys) keys->Add(cache_rules::ObjectKeyHash(head, key, keySize));
             });
         std::fclose(f);
         if (streamed.whole && !refused)
         {
             if (streamed.objects) bytes = payload;
+            if (keys) keys->Seal();
             return cache;
         }
         // Not laid out as Mesa's blob is known to be (a driver update), or a
@@ -1377,7 +1399,8 @@ namespace
              path.c_str(), (unsigned long long)streamed.objects, (unsigned long long)streamed.chunks,
              (unsigned long long)refused, streamed.whole ? "" : ", stopped inside an object");
         vkDestroyPipelineCache(g.device, cache, nullptr);
-        return LoadWhole(path, bytes);
+        if (keys) keys->Clear();
+        return LoadWhole(path, bytes, keys);
     }
 
     size_t CacheBytes(VkPipelineCache cache)
@@ -1386,28 +1409,138 @@ namespace
         return vkGetPipelineCacheData(g.device, cache, &size, nullptr) == VK_SUCCESS ? size : 0;
     }
 
-    // Beside it first, then in its place: a run that ends halfway through
-    // the write leaves the file it had, not a broken one.
-    bool ReplaceFile(const std::string& path, const void* first, size_t firstBytes, const void* rest,
-                     size_t restBytes)
+    // `first` and then `rest` in place of `path`'s contents, a piece at a
+    // time with `goOn()` asked before each (cache_file.h): a run that ends
+    // half way through leaves the file it had, not a broken one, and so does
+    // a write that is given up or fails, which is said here. `verify(file)`,
+    // if there is one, is asked of the finished file before it is put in
+    // place.
+    template <class GoOn, class Verify = cache_file::NoVerify>
+    cache_file::Result ReplaceFile(const std::string& path, const void* first, size_t firstBytes, const void* rest,
+                                   size_t restBytes, GoOn&& goOn, size_t pieceBytes = cache_file::kPieceBytes,
+                                   Verify&& verify = Verify{})
     {
-        const std::string partial = path + ".partial";
-        std::FILE* f = std::fopen(partial.c_str(), "wb");
-        if (!f) return false;
-        const bool written = std::fwrite(first, 1, firstBytes, f) == firstBytes &&
-                             (!restBytes || std::fwrite(rest, 1, restBytes, f) == restBytes);
+        cache_file::StdFiles files;
+        const cache_file::Result result =
+            cache_file::Replace(files, path, first, firstBytes, rest, restBytes, goOn, pieceBytes, verify);
+        if (result.how == cache_file::Wrote::Failed)
+            LOGW("pipeline: %s is not written: %s (%s); %s", path.c_str(), result.step, result.why.c_str(),
+                 result.whole ? "the whole of it is beside it as .new, which the next start puts in place"
+                              : "the file is as it was");
+        return result;
+    }
+
+    // The Switch's cache as a main file and its deltas
+    // (pipeline_cache_rules.h): once the main file is as large as
+    // kDeltaMainBytes, what a run compiled is written beside it, each write
+    // a file of what no file held (`<file>.delta`, `<file>.delta.1`, ...),
+    // and the main file whole again only by a start that finds them grown
+    // to an eighth of it. MW2_PIPELINE_CACHE_DELTA=0 writes the one file
+    // whole, as the phones always did (they have a budget, which is their
+    // answer to a cache that grows).
+    struct DeltaFiles
+    {
+        // The objects the main file holds, as it was loaded or written, and
+        // the ones its deltas hold: an object in neither is in no file.
+        cache_rules::KeySet main, beside;
+        uint64_t mainBytes = 0;    // its payload
+        uint64_t deltaBytes = 0;   // the deltas' payloads together, 0 where there is none
+        uint32_t deltas = 0;       // how many there are
+        uint32_t next = 0;         // one past the last of them: the number of the next
+    } g_files;
+
+    std::string DeltaPath(const char* path, uint32_t number = 0)
+    {
+        std::string name = std::string(path) + ".delta";
+        if (number) name += "." + std::to_string(number);
+        return name;
+    }
+
+    // The deltas numbered `from` to `to` - 1, removed, the last first: a run
+    // that ends in the middle leaves the first ones, which the next start
+    // reads and finds it has no use for, and none behind a gap it would not
+    // look past.
+    void RemoveDeltas(const char* path, uint32_t from, uint32_t to)
+    {
         std::error_code ec;
-        if (std::fclose(f) != 0 || !written)
+        for (uint32_t number = to; number-- > from;) std::filesystem::remove(DeltaPath(path, number), ec);
+    }
+
+    // Whether a write may be a delta.
+    bool DeltaEnabled()
+    {
+#ifdef MW2_SWITCH
+        constexpr uint64_t kOn = 1;
+#else
+        constexpr uint64_t kOn = 0;
+#endif
+        static const bool on = env::Number("MW2_PIPELINE_CACHE_DELTA", kOn) != 0;
+        return on && !CacheBudget();
+    }
+
+    // Whether a delta beside the main file is read at a start, and removed
+    // once the main file holds what it held: wherever one may be written,
+    // and on the Switch with MW2_PIPELINE_CACHE_DELTA=0 too, where a run
+    // before that switch was set may have left one.
+    bool DeltaRead()
+    {
+#ifdef MW2_SWITCH
+        return !CacheBudget();
+#else
+        return DeltaEnabled();
+#endif
+    }
+
+    // MW2_PIPELINE_CACHE_DELTA_KB: another size than an eighth of the main
+    // file from which a start writes the two as one (a test of that write).
+    uint64_t AskedDeltaBytes()
+    {
+        static const uint64_t asked = env::Number("MW2_PIPELINE_CACHE_DELTA_KB", 0) << 10;
+        return asked;
+    }
+
+    // A start that found the deltas grown (WholeAtStart), or too many of
+    // them (DeltasAsOne): defined below, with the rest of the writes.
+    void WriteWholeAtStart(const char* path);
+    void WriteDeltasAsOneAtStart(const char* path);
+
+    // What a run that ended while it wrote `path` left beside it, before the
+    // file is read (cache_file.h, Settle). `cache`: the file is the driver's
+    // cache, whose header says whether this device can read it; the index
+    // beside it is a few lines of text and is taken as it is.
+    void SettleFile(const std::string& path, bool cache)
+    {
+        cache_file::StdFiles files;
+        const cache_file::Found found = cache_file::Settle(files, path, [cache](const std::string& finished) {
+            if (!cache) return true;
+            uint64_t payload = 0;
+            std::FILE* f = OpenCacheFile(finished, payload, true);
+            if (f) std::fclose(f);
+            return f != nullptr;
+        });
+        if (found.unfinished)
+            LOGI("pipeline: the last run ended %llu KB into a write of %s; what it left is removed and the file is"
+                 " read as it was before that write", (unsigned long long)(found.unfinishedBytes / 1024),
+                 path.c_str());
+        switch (found.how)
         {
-            std::filesystem::remove(partial, ec);
-            LOGW("pipeline: failed to write %s", path.c_str());
-            return false;
+        case cache_file::Settled::Nothing: break;
+        case cache_file::Settled::TakenUp:
+            LOGI("pipeline: the last run wrote %llu KB of %s whole and ended before they were put in place; they are"
+                 " that file now", (unsigned long long)(found.bytes / 1024), path.c_str());
+            break;
+        case cache_file::Settled::Removed:
+            LOGW("pipeline: the %llu KB the last run finished beside %s are no cache of this driver's; removed, and"
+                 " the file is read as it was", (unsigned long long)(found.bytes / 1024), path.c_str());
+            break;
+        case cache_file::Settled::Left:
+            LOGW("pipeline: the last run wrote %llu KB of %s whole and they could not be put in place (%s); %s",
+                 (unsigned long long)(found.bytes / 1024), path.c_str(), found.why.c_str(),
+                 found.gone ? "the file's name was cleared for them and is gone, so this run starts with no pipeline"
+                              " cache, and the next start takes them up"
+                            : "the file is read as it was");
+            break;
         }
-        std::filesystem::rename(partial, path, ec);
-        // Horizon's file system will not rename over a file that is there.
-        if (ec && std::filesystem::remove(path, ec)) std::filesystem::rename(partial, path, ec);
-        if (ec) LOGW("pipeline: %s could not be put in place (%s)", path.c_str(), ec.message().c_str());
-        return !ec;
     }
 
     struct Used
@@ -1444,7 +1577,8 @@ namespace
             text += "closed " + std::to_string(closed.number) + " " + std::to_string(closed.lastUsed) + " " +
                     std::to_string(closed.found) + "\n";
         }
-        if (ReplaceFile(std::string(path) + ".index", text.data(), text.size(), nullptr, 0))
+        if (ReplaceFile(std::string(path) + ".index", text.data(), text.size(), nullptr, 0, [] { return true; }).how ==
+            cache_file::Wrote::Done)
             c.indexed = c.foundClosed.load(std::memory_order_relaxed);
     }
 
@@ -1556,9 +1690,72 @@ namespace
         if (path)
         {
             LOGI("pipeline: checking persistent pipeline cache at: %s", path);
-            g.cache = LoadCache(path, loaded);
+            SettleFile(path, true);
+            SettleFile(std::string(path) + ".index", false);
+            g.cache = LoadCache(path, loaded, DeltaEnabled() ? &g_files.main : nullptr);
             taken = loaded != 0;
+            g_files.mainBytes = loaded;
             if (g.cacheControl) OpenClosedCaches(path, loaded);
+            // What earlier runs compiled and wrote beside the main file, put
+            // into the cache made from it: they are objects of the same
+            // driver, and the files' own keys are what tells them apart at
+            // the next write. The deltas are numbered without a gap, so the
+            // first that is not there is the end of them.
+            bool gap = false;
+            if (DeltaRead() && g.cache)
+            {
+                for (uint32_t number = 0; number < cache_rules::kDeltaFilesMost; number++)
+                {
+                    const std::string deltaPath = DeltaPath(path, number);
+                    SettleFile(deltaPath, true);
+                    std::error_code ec;
+                    if (!std::filesystem::exists(deltaPath, ec)) break;
+                    uint64_t deltaLoaded = 0;
+                    cache_rules::KeySet deltaKeys;
+                    const VkPipelineCache extra =
+                        LoadCache(deltaPath, deltaLoaded, DeltaEnabled() ? &deltaKeys : nullptr);
+                    // A delta the files before it have every object of: what
+                    // a start left that wrote them all as one file and ended
+                    // before they were removed. It is of no use, and taken
+                    // for deltas that have grown it would have the main file
+                    // written again.
+                    const bool stale = deltaLoaded && loaded && deltaKeys.Size() &&
+                                       !deltaKeys.NotIn(g_files.main, &g_files.beside);
+                    if (extra)
+                    {
+                        if (deltaLoaded && !stale) vkMergePipelineCaches(g.device, g.cache, 1, &extra);
+                        vkDestroyPipelineCache(g.device, extra, nullptr);
+                    }
+                    if (stale)
+                    {
+                        std::filesystem::remove(deltaPath, ec);
+                        LOGI("pipeline: %s removed: the files before it hold every one of its %zu objects",
+                             deltaPath.c_str(), deltaKeys.Size());
+                        gap = true;
+                        continue;
+                    }
+                    // One this device cannot read stays until a write takes its number.
+                    if (!deltaLoaded)
+                    {
+                        gap = true;
+                        continue;
+                    }
+                    g_files.beside.Join(deltaKeys);
+                    g_files.deltaBytes += deltaLoaded;
+                    g_files.deltas++;
+                    g_files.next = number + 1;
+                    // A delta after one that is gone: written as one with
+                    // the rest (below), so that none is left behind a gap.
+                    if (gap) g_files.next = cache_rules::kDeltaFilesMost;
+                    taken = true;
+                }
+                if (g_files.deltas)
+                    LOGI("pipeline: %llu KB more loaded from %u delta%s (%s%s), what the runs since the main file's %llu"
+                         " KB compiled", (unsigned long long)(g_files.deltaBytes / 1024), g_files.deltas,
+                         g_files.deltas == 1 ? "" : "s", DeltaPath(path).c_str(),
+                         g_files.deltas == 1 ? "" : " and the ones numbered after it",
+                         (unsigned long long)(g_files.mainBytes / 1024));
+            }
         }
         else
         {
@@ -1585,6 +1782,17 @@ namespace
                  (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
                                                                                   began).count(),
                  StreamCache() ? " a piece at a time" : "");
+        }
+        // The main file and deltas that have grown, as one file again, before
+        // the game goes on (pipeline_cache_rules.h, WholeAtStart); or more
+        // deltas than a start should open, as one delta (DeltasAsOne).
+        if (path && g.cache)
+        {
+            if (cache_rules::WholeAtStart(DeltaEnabled(), g_files.mainBytes, g_files.deltaBytes, AskedDeltaBytes()))
+                WriteWholeAtStart(path);
+            else if (g_files.deltas &&
+                     (cache_rules::DeltasAsOne(g_files.deltas) || !cache_rules::DeltaJoinsChain(g_files.next)))
+                WriteDeltasAsOneAtStart(path);
         }
     }
 
@@ -1621,57 +1829,253 @@ namespace
     // for kSayEvery, since the warm-up saves after every few pipelines.
     constexpr auto kSayEvery = std::chrono::seconds(10);
 
-    // How long, at least, between two writes of the cache's file while the
-    // run goes on, MW2_PIPELINE_CACHE_SAVE_SECONDS. On the Switch the cache
-    // is one file of 140 MB a few matches in, and a handful of new pipelines
-    // wrote all of it again every 30 seconds: three seconds of the SD card
-    // each time. The run's end writes it whatever this says.
-    std::chrono::seconds CacheWriteEvery()
+    // When the cache's file is written while the run goes on
+    // (pipeline_cache_rules.h, PlayWrite): how long, at least, between two
+    // writes, MW2_PIPELINE_CACHE_SAVE_SECONDS, how much it has to have
+    // grown, MW2_PIPELINE_CACHE_SAVE_KB, and whether it waits for a menu,
+    // MW2_PIPELINE_CACHE_SAFE_POINTS (1: a level in play only gets a 48 MB
+    // write). On the Switch the cache is one file of 140 MB a few matches
+    // in, and a handful of new pipelines wrote all of it again every 30
+    // seconds: three seconds of the SD card each time, and frames of 60 to
+    // 130 ms as the level's own reads from the card waited. What is left is
+    // written as the game closes (the HOME menu's close too, held for it:
+    // horizon::Initialise); were it lost, the list in shaders.bin, written
+    // every few seconds, has the loading screen build it again.
+    const cache_rules::PlayWrite& PlayRule()
     {
+        static const cache_rules::PlayWrite rule = [] {
+            cache_rules::PlayWrite r;
 #ifdef MW2_SWITCH
-        constexpr uint64_t kSeconds = 120;
-#else
-        constexpr uint64_t kSeconds = 0;
+            r = cache_rules::kSwitchPlayWrite;
 #endif
-        static const uint64_t seconds = env::Number("MW2_PIPELINE_CACHE_SAVE_SECONDS", kSeconds);
-        return std::chrono::seconds(seconds);
+            r.everyMs = env::Number("MW2_PIPELINE_CACHE_SAVE_SECONDS", r.everyMs / 1000) * 1000;
+            r.growthBytes = env::Number("MW2_PIPELINE_CACHE_SAVE_KB", r.growthBytes >> 10) << 10;
+            r.safePointsOnly = env::Number("MW2_PIPELINE_CACHE_SAFE_POINTS", r.safePointsOnly ? 1 : 0) != 0;
+            return r;
+        }();
+        return rule;
     }
 
-    // And how much it has to have grown, MW2_PIPELINE_CACHE_SAVE_KB, while
-    // the game is played. A match on a map played before adds 400 KB to the
-    // Switch's 140 MB, and the 3.6 seconds of writing it all made frames of
-    // 60 to 130 ms as the level's own reads from the card waited. What is
-    // left is written as the game closes (the HOME menu's close too, held
-    // for it: horizon::Initialise); were it lost, the list in shaders.bin,
-    // written every few seconds, has the loading screen build it again.
-    size_t CacheWriteGrowth()
+    // The Switch's close from the HOME menu: when the system asked
+    // (vk::pipeline::CloseAsked), on this file's clock, for a write that has
+    // to be over in the first part of the system's 15 s
+    // (pipeline_cache_rules.h). A write under way as the system asks is held
+    // to the same time: the saver's thread is waited for before the close
+    // goes on, and one of its writes took 41 s under a level's own reads.
+    constexpr int64_t kNoClose = INT64_MIN;
+    std::atomic<int64_t> g_closeAsked{ kNoClose };
+
+    int64_t NowMs()
     {
-#ifdef MW2_SWITCH
-        constexpr uint64_t kKilobytes = 8192;
-#else
-        constexpr uint64_t kKilobytes = 0;
-#endif
-        static const uint64_t kilobytes = env::Number("MW2_PIPELINE_CACHE_SAVE_KB", kKilobytes);
-        return size_t(kilobytes) << 10;
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
-    // The Switch's close from the HOME menu: when the system asked, for a
-    // write that has to be done in what is left of its 15 s, and a way to
-    // make room for the cache's copy. The copy is as large as the cache and
-    // malloc has to have it in one piece: at the close of a session of three
-    // matches (2 Dec 2026) the heap had 140 MB free in pieces of 32 MB for a
-    // cache of 137, and the cache was written only because the teardown
-    // before it had given the textures and the frame arena back -- the
-    // teardown such a close no longer makes. Not copied into the arena
-    // itself: read back from that memory the card got 0.7 MB a second
-    // (3 Dec, 10 MB of 148 written when the system's 15 s were over).
-    struct Closing
+    // The milliseconds since the system asked; under 0 while it has not.
+    int64_t CloseGoneMs()
     {
-        std::chrono::steady_clock::time_point asked;
-        void (*makeRoom)() = nullptr;
-    };
+        const int64_t asked = g_closeAsked.load(std::memory_order_relaxed);
+        return asked == kNoClose ? -1 : std::max<int64_t>(0, NowMs() - asked);
+    }
 
-    void SaveCache(bool last = false, const Closing* closing = nullptr)
+    // How many of them the cache's write has, MW2_PIPELINE_CACHE_CLOSE_MS.
+    uint64_t CloseWriteMs()
+    {
+        static const uint64_t ms = env::Number("MW2_PIPELINE_CACHE_CLOSE_MS", cache_rules::kCloseWriteMs);
+        return ms;
+    }
+
+    // What the card holds of a cache file just written, before it is put in
+    // place (cache_file.h, Replace): as long as it was meant to be and a cache
+    // of this device by its headers (OpenCacheFile), and its bytes the ones
+    // that were written -- a file can have its whole length and not its
+    // bytes, and a write that the card took only in part is no cache. Every
+    // byte of a file of 1 MB or less, which is what a session adds to a
+    // cache that has been played with; of a larger one its first and last
+    // 64 KB and fourteen pieces between them (pipeline_cache_rules.h,
+    // ReadBack).
+    bool WrittenAsMeant(const std::string& file, const uint8_t* data, size_t bytes)
+    {
+        uint64_t payload = 0;
+        std::FILE* f = OpenCacheFile(file, payload, true);
+        if (!f) return false;
+        bool ok = payload == bytes;
+        // Past the runtime's header, where the bytes written begin.
+        const long base = std::ftell(f);
+        const cache_rules::ReadBack plan{ bytes };
+        std::vector<uint8_t> back(std::min(bytes, cache_rules::kReadBackPiece));
+        for (size_t i = 0; ok && base >= 0 && i < plan.Pieces(); i++)
+        {
+            const size_t at = plan.At(i), count = plan.Count(i);
+            ok = std::fseek(f, base + long(at), SEEK_SET) == 0 && std::fread(back.data(), 1, count, f) == count &&
+                 std::memcmp(back.data(), data + at, count) == 0;
+        }
+        std::fclose(f);
+        return ok && base >= 0;
+    }
+
+    // The runtime's header of a cache file this device writes, less its
+    // payload's size.
+    PipelineCacheHeader HeaderOfThisDevice()
+    {
+        PipelineCacheHeader header{};
+        header.vendorID = g.deviceProperties.vendorID;
+        header.deviceID = g.deviceProperties.deviceID;
+        header.driverVersion = g.deviceProperties.driverVersion;
+        std::memcpy(header.pipelineCacheUUID, g.deviceProperties.pipelineCacheUUID, VK_UUID_SIZE);
+        return header;
+    }
+
+    // What the main file's deltas hold of the cache, forgotten: they are
+    // removed (the main file has it all now), or about to be written as one.
+    void NoDeltas()
+    {
+        g_files.beside.Clear();
+        g_files.deltaBytes = 0;
+        g_files.deltas = g_files.next = 0;
+    }
+
+    // The whole of the cache, copied for a write a start makes. Empty, and
+    // `why` said, where the driver or the heap does not give it.
+    std::unique_ptr<uint8_t[]> CopyAtStart(size_t& got, const char*& why)
+    {
+        const size_t size = CacheBytes(g.cache);
+        got = 0;
+        why = "the cache is empty";
+        if (!size) return nullptr;
+        const size_t room = cache_rules::CopyRoom(size);
+        std::unique_ptr<uint8_t[]> data(new (std::nothrow) uint8_t[room]);
+        got = data ? room : 0;
+        const VkResult result =
+            data ? vkGetPipelineCacheData(g.device, g.cache, &got, data.get()) : VK_ERROR_OUT_OF_HOST_MEMORY;
+        if (cache_rules::CopyTaken(result == VK_SUCCESS, result == VK_INCOMPLETE, got) == cache_rules::Copy::Whole)
+            return data;
+        why = data ? Explain(result) : "the heap has no room for the cache's copy";
+        return nullptr;
+    }
+
+    // A start that found the deltas grown to where the main file is written
+    // whole again (pipeline_cache_rules.h, WholeAtStart): the cache just
+    // made from them all, written as one main file, and the deltas removed.
+    // Here and nowhere else, because here the heap has the block for the
+    // copy, no level's reads wait for the card and nothing has to be done in
+    // 10 s. It is given up when the system asks the game to close. Whatever
+    // comes of it the log says, and where it is not written the files are
+    // as they were and the next start tries again. The caller holds the
+    // caches' lock, and no other thread adds to the cache yet.
+    void WriteWholeAtStart(const char* path)
+    {
+        const uint64_t mainWas = g_files.mainBytes, deltaWas = g_files.deltaBytes;
+        const uint32_t deltasWere = g_files.deltas;
+        size_t got = 0;
+        const char* why = "";
+        const std::unique_ptr<uint8_t[]> data = CopyAtStart(got, why);
+        if (!data)
+        {
+            LOGW("pipeline: the main file's %llu KB and its %u delta%s' %llu KB are not written as one file at this"
+                 " start: %s; they are as they were", (unsigned long long)(mainWas / 1024), deltasWere,
+                 deltasWere == 1 ? "" : "s", (unsigned long long)(deltaWas / 1024), why);
+            return;
+        }
+        PipelineCacheHeader header = HeaderOfThisDevice();
+        header.dataSize = got;
+        const auto began = std::chrono::steady_clock::now();
+        const cache_file::Result wrote = ReplaceFile(
+            path, &header, sizeof header, data.get(), got, [] { return CloseGoneMs() < 0; }, cache_file::kPieceBytes,
+            [&](const std::string& file) { return WrittenAsMeant(file, data.get(), got); });
+        const long long took = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - began).count();
+        if (wrote.how == cache_file::Wrote::GivenUp)
+        {
+            LOGW("pipeline: the main file is not written whole at this start: the system asked the game to close"
+                 " %llu KB into its %zu KB; it and its deltas are as they were",
+                 (unsigned long long)(wrote.bytes / 1024), (got + sizeof header) / 1024);
+            return;
+        }
+        // ReplaceFile has said what failed.
+        if (wrote.how != cache_file::Wrote::Done) return;
+        if (DeltaEnabled()) g_files.main = cache_rules::KeysOf(data.get(), got);
+        g_files.mainBytes = got;
+        g.cacheSavedBytes = got;
+        RemoveDeltas(path, 0, cache_rules::kDeltaFilesMost);
+        NoDeltas();
+        LOGI("pipeline: wrote the main file whole again at this start, %zu KB in %lld ms: the %u delta%s beside its"
+             " %llu KB had grown to %llu KB; %s removed", (got + sizeof header) / 1024, took, deltasWere,
+             deltasWere == 1 ? "" : "s", (unsigned long long)(mainWas / 1024), (unsigned long long)(deltaWas / 1024),
+             deltasWere == 1 ? "it is" : "they are");
+    }
+
+    // The objects of `data`, a whole copy of the cache, that the main file
+    // lacks, as its first delta, and the others removed: every delta as one
+    // file. `goOn`, `pieceBytes`: ReplaceFile's. False, the files as they
+    // were, where it was not written (`wrote` says how far it came).
+    template <class GoOn>
+    bool WriteDeltasAsOne(const char* path, const uint8_t* data, size_t got, GoOn&& goOn, size_t pieceBytes,
+                          cache_rules::NewObjects& fresh, cache_file::Result& wrote)
+    {
+        wrote = cache_file::Result{};
+        fresh = cache_rules::MeasureNew(data, got, g_files.main);
+        if (!fresh.whole || !fresh.fresh) return false;
+        std::unique_ptr<uint8_t[]> blob(new (std::nothrow) uint8_t[fresh.bytes]);
+        if (!blob || !cache_rules::WriteNew(data, got, g_files.main, blob.get(), fresh.bytes)) return false;
+        PipelineCacheHeader header = HeaderOfThisDevice();
+        header.dataSize = fresh.bytes;
+        wrote = ReplaceFile(DeltaPath(path), &header, sizeof header, blob.get(), fresh.bytes, goOn, pieceBytes,
+                            [&](const std::string& file) { return WrittenAsMeant(file, blob.get(), fresh.bytes); });
+        if (wrote.how != cache_file::Wrote::Done) return false;
+        RemoveDeltas(path, 1, cache_rules::kDeltaFilesMost);
+        g_files.beside = cache_rules::KeysOf(blob.get(), fresh.bytes);
+        g_files.deltaBytes = fresh.bytes;
+        g_files.deltas = g_files.next = 1;
+        return true;
+    }
+
+    // A start that found more deltas than a start should open, and not
+    // enough in them for the main file to be written again
+    // (pipeline_cache_rules.h, DeltasAsOne): written as one. Where it is not
+    // written they are as they were, and the next start tries again.
+    void WriteDeltasAsOneAtStart(const char* path)
+    {
+        const uint64_t deltaWas = g_files.deltaBytes;
+        const uint32_t deltasWere = g_files.deltas;
+        size_t got = 0;
+        const char* why = "";
+        const std::unique_ptr<uint8_t[]> data = CopyAtStart(got, why);
+        cache_rules::NewObjects fresh;
+        cache_file::Result wrote;
+        const auto began = std::chrono::steady_clock::now();
+        if (data && WriteDeltasAsOne(path, data.get(), got, [] { return CloseGoneMs() < 0; }, cache_file::kPieceBytes,
+                                     fresh, wrote))
+        {
+            g.cacheSavedBytes = got;
+            LOGI("pipeline: wrote the %u deltas beside the main file's %llu KB as one at this start, %llu objects (%zu"
+                 " KB) in %lld ms; the others are removed", deltasWere, (unsigned long long)(g_files.mainBytes / 1024),
+                 (unsigned long long)fresh.fresh, fresh.bytes / 1024,
+                 (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                                                  began).count());
+            return;
+        }
+        LOGW("pipeline: the %u deltas beside the main file (%llu KB) are not written as one at this start: %s; they are"
+             " as they were", deltasWere, (unsigned long long)(deltaWas / 1024),
+             !data ? why : wrote.how == cache_file::Wrote::GivenUp ? "the system asked the game to close"
+                                                                    : "the objects could not be gathered or written");
+    }
+
+    // `makeRoom`: a way to make room for the cache's copy, the close's. The
+    // copy is as large as the cache and malloc has to have it in one piece:
+    // at the close of a session of three matches (2 Dec 2026) the heap had
+    // 140 MB free in pieces of 32 MB for a cache of 137, and the cache was
+    // written only because the teardown before it had given the textures and
+    // the frame arena back -- the teardown such a close no longer makes. Not
+    // copied into the arena itself: read back from that memory the card got
+    // 0.7 MB a second (3 Dec, 10 MB of 148 written when the system's 15 s
+    // were over).
+    //
+    // Whatever comes of a save that was due, the log says: written, given up
+    // or failed with the file as it was, or not begun and why. At the run's
+    // end that is the only word there will be on what was compiled since the
+    // file was last written.
+    void SaveCache(bool last = false, void (*makeRoom)() = nullptr)
     {
         const heap::Owned owned(heap::kPipelineCache);
         // A Mali under a driver older than r38 keeps it within the run only
@@ -1684,17 +2088,40 @@ namespace
         static std::chrono::steady_clock::time_point written = std::chrono::steady_clock::now();
         std::lock_guard one(saving);
         const uint64_t budget = CacheBudget();
+        const cache_rules::PlayWrite& rule = PlayRule();
         const auto now = std::chrono::steady_clock::now();
+        const uint64_t sinceWriteMs =
+            uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(now - written).count());
         // With no budget nothing closes, and nothing needs the cache's size
         // until it is to be written: asking it walks every object in it.
-        if (!last && !budget && now - written < CacheWriteEvery()) return;
+        if (!last && !budget && sinceWriteMs < rule.everyMs) return;
+        // A write in play that failed is not tried again at once, and after
+        // some in a row not again in this run (pipeline_cache_rules.h,
+        // FailedWriteWaitMs): asked before the cache is measured or copied.
+        static int failures = 0;
+        static int64_t failedAt = 0;
+        if (!last &&
+            !cache_rules::WriteAfterFailures(failures, uint64_t(std::max<int64_t>(0, NowMs() - failedAt))))
+            return;
 
+        const auto unsavedKB = [](size_t size) {
+            return (size > g.cacheSavedBytes ? size - g.cacheSavedBytes : 0) / 1024;
+        };
         size_t size = 0, got = 0;
+        // The copy holds every object the cache held as it was made.
+        bool wholeCopy = false;
+        // What the file does not have yet, when it is to be written, and
+        // what the game was doing.
+        uint64_t unsaved = 0;
+        int64_t sinceCompileMs = 0;
+        bool inLevel = false;
         std::unique_ptr<uint8_t[]> data;
         {
-            // Shared, and only while the copy is made: a creation is held
-            // back by it (alone, under NVK), and was by the write to storage
-            // as well -- the 1.9 second stalls of a Switch match.
+            // Shared, and only while the copy is made: the threads that
+            // compile hold it the same way, so none waits here for the write
+            // to storage -- the 1.9 second stalls of a Switch match -- and
+            // any of them can add to the cache between its being measured
+            // and its being copied (CopyRoom).
             std::shared_lock lock(c.lock);
             if (!g.cache) return;
             size = CacheBytes(g.cache);
@@ -1704,62 +2131,305 @@ namespace
             // not they were in it already -- 147 times in a hundred seconds of a
             // level played before, 10 MB to the phone's storage each time.
             const bool closes = budget && size >= budget / kCacheParts;
-            const bool grown = size >= g.cacheSavedBytes + CacheWriteGrowth();
-            const bool due = last || closes || (now - written >= CacheWriteEvery() && grown);
-            if (size != g.cacheSavedBytes && due)
+            unsaved = size > g.cacheSavedBytes ? size - g.cacheSavedBytes : 0;
+            sinceCompileMs = NowMs() - c.lastCompile.load(std::memory_order_relaxed);
+            inLevel = vk::pipeline::InALevel();
+            const bool due = last || closes ||
+                             cache_rules::PlayWriteDue(rule, unsaved, sinceWriteMs,
+                                                       uint64_t(std::max<int64_t>(0, sinceCompileMs)), inLevel);
+            // What is due by its size and its time and waits for a menu or for the compiling to be over is said
+            // once a minute: the log has to say what is not written as well as what is.
+            if (!due && size != g.cacheSavedBytes && unsaved >= rule.growthBytes && sinceWriteMs >= rule.everyMs)
             {
-                if (closing)
+                static int64_t saidWaiting = INT64_MIN / 2;
+                const int64_t at = NowMs();
+                if (at - saidWaiting >= 60000)
                 {
-                    const uint64_t gone = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - closing->asked).count());
-                    if (!cache_rules::WriteFitsTheClose(size, gone))
-                    {
-                        LOGW("pipeline: %zu KB of pipeline cache are not written: %llu ms of the close's 15 s are"
-                             " gone and the card would not be done in time; what was compiled since its file was"
-                             " written (%zu KB) is built again at the next start",
-                             size / 1024, (unsigned long long)gone,
-                             (size > g.cacheSavedBytes ? size - g.cacheSavedBytes : 0) / 1024);
-                        return;
-                    }
+                    saidWaiting = at;
+                    LOGI("pipeline: %llu KB of pipeline cache wait to be written, %llu s after the last write: %s",
+                         (unsigned long long)(unsaved / 1024), (unsigned long long)(sinceWriteMs / 1000),
+                         rule.safePointsOnly && inLevel ? "a level is loading or drawn" : "the game is compiling");
                 }
-                got = size;
-                // The copy is as large as the cache, 48 MB a level in on the
-                // Switch; with no room for it the save waits for the next one
-                // instead of ending the game.
-                data.reset(new (std::nothrow) uint8_t[size]);
-                if (!data && closing && closing->makeRoom)
+            }
+            if (size == g.cacheSavedBytes)
+            {
+                if (last)
+                    LOGI("pipeline: nothing to write as the run ends: the cache's file holds all %zu KB of it",
+                         size / 1024);
+            }
+            else if (due)
+            {
+                // Whatever its size: a write is begun if there is time, and given up if it runs out of it.
+                const int64_t gone = CloseGoneMs();
+                if (gone >= 0 && !cache_rules::WriteGoesOn(uint64_t(gone), CloseWriteMs()))
                 {
-                    closing->makeRoom();
-                    data.reset(new (std::nothrow) uint8_t[size]);
+                    LOGW("pipeline: %zu KB of pipeline cache are not written: %lld ms of the close's 15 s are gone"
+                         " and the write has %llu; its file is left as it was, and what was compiled since it was"
+                         " written (%zu KB) is built again at the next start",
+                         size / 1024, (long long)gone, (unsigned long long)CloseWriteMs(), unsavedKB(size));
+                    return;
+                }
+                // The copy is as large as the cache and a little over, 48 MB
+                // a level in on the Switch; with no room for it the save
+                // waits for the next one instead of ending the game. In play
+                // it is made only where the heap keeps room beside it, and
+                // one that found none is not asked for again at once
+                // (pipeline_cache_rules.h, RoomInPlay).
+                static int64_t noRoomAt = INT64_MIN / 2;
+                if (!last && NowMs() - noRoomAt < int64_t(rule.everyMs)) return;
+                const size_t room = cache_rules::CopyRoom(size);
+                bool headroom = true;
+#ifdef MW2_SWITCH
+                if (!last) headroom = cache_rules::RoomInPlay(horizon::HeapFree(), room);
+#endif
+                if (headroom) data.reset(new (std::nothrow) uint8_t[room]);
+                if (!data && makeRoom)
+                {
+                    makeRoom();
+                    data.reset(new (std::nothrow) uint8_t[room]);
                     LOGI("pipeline: no room for a %zu KB copy of the pipeline cache; the frame arena given back, %s",
-                         size / 1024, data ? "and there is" : "and still none");
+                         room / 1024, data ? "and there is" : "and still none");
+                }
+                if (!data && last)
+                {
+                    LOGW("pipeline: no room for a %zu KB copy of the pipeline cache; it is not written: its file is"
+                         " left as it was, and what was compiled since it was written is built again at the next"
+                         " start", room / 1024);
+                    return;
                 }
                 if (!data)
                 {
-                    LOGW("pipeline: no room for a %zu KB copy of the pipeline cache; it is %s", size / 1024,
-                         closing ? "not written: what was compiled since its file was written is built again at"
-                                   " the next start"
-                                 : "saved later");
+                    noRoomAt = NowMs();
+                    LOGW("pipeline: no room for a %zu KB copy of the pipeline cache%s; its %zu unwritten KB are written"
+                         " later: asked again in %llu s, and as the game closes", room / 1024,
+                         headroom ? "" : " that leaves the heap what a level's load may ask for", unsavedKB(size),
+                         (unsigned long long)(rule.everyMs / 1000));
                     return;
                 }
-                if (vkGetPipelineCacheData(g.device, g.cache, &got, data.get()) != VK_SUCCESS) return;
+                got = room;
+                const VkResult result = vkGetPipelineCacheData(g.device, g.cache, &got, data.get());
+                switch (cache_rules::CopyTaken(result == VK_SUCCESS, result == VK_INCOMPLETE, got))
+                {
+                case cache_rules::Copy::Whole:
+                    wholeCopy = true;
+                    if (got != size)
+                        LOGI("pipeline: the driver's cache went from %zu to %zu bytes between its being measured"
+                             " and its being copied (a pipeline another thread finished); all %zu KB of it are"
+                             " written", size, got, got / 1024);
+                    // What a later look at the cache's size is held against.
+                    size = got;
+                    break;
+                case cache_rules::Copy::Short:
+                    LOGW("pipeline: the driver's cache outgrew the %zu KB its copy had room for while it was"
+                         " copied; the %zu KB that fit are written, and what was compiled in that moment %s",
+                         room / 1024, got / 1024,
+                         last ? "is built again at the next start" : "waits for the next write");
+                    break;
+                case cache_rules::Copy::None:
+                    LOGW("pipeline: the driver gave no copy of its %zu KB of pipeline cache (%s, %zu bytes); it is"
+                         " %s", size / 1024, Explain(result), got,
+                         last ? "not written: its file is left as it was, and what was compiled since it was"
+                                " written is built again at the next start"
+                              : "saved later");
+                    return;
+                }
             }
         }
         if (data)
         {
-            PipelineCacheHeader header{};
-            header.vendorID = g.deviceProperties.vendorID;
-            header.deviceID = g.deviceProperties.deviceID;
-            header.driverVersion = g.deviceProperties.driverVersion;
-            std::memcpy(header.pipelineCacheUUID, g.deviceProperties.pipelineCacheUUID, VK_UUID_SIZE);
-            header.dataSize = got;
-            const auto began = std::chrono::steady_clock::now();
-            if (!ReplaceFile(path, &header, sizeof header, data.get(), got)) return;
-            data.reset();
-            written = std::chrono::steady_clock::now();
-            g.cacheSavedBytes = size;
-            LOGI("pipeline: wrote %zu KB of pipeline cache to %s in %lld ms", (got + sizeof header) / 1024, path,
-                 (long long)std::chrono::duration_cast<std::chrono::milliseconds>(written - began).count());
+            PipelineCacheHeader header = HeaderOfThisDevice();
+
+            // The Switch's cache once its main file is large: what no file
+            // holds is written beside it, the next delta of the chain,
+            // whatever it comes to, and the main file whole again only by a
+            // start (pipeline_cache_rules.h, WhatToWrite). The copy is of the
+            // whole cache either way, and it is by its keys that the new
+            // objects are told. With the chain full the first delta is
+            // written again, holding all the main file lacks, and the others
+            // go.
+            const bool deltas = !budget && DeltaEnabled();
+            const bool joins = cache_rules::DeltaJoinsChain(g_files.next);
+            const cache_rules::KeySet* const beside = joins ? &g_files.beside : nullptr;
+            cache_rules::NewObjects fresh;
+            if (deltas && g_files.mainBytes >= cache_rules::kDeltaMainBytes)
+                fresh = cache_rules::MeasureNew(data.get(), got, g_files.main, beside);
+            cache_rules::Write what = cache_rules::WhatToWrite(deltas, g_files.mainBytes, fresh.whole, fresh.fresh);
+            if (what == cache_rules::Write::Nothing && !wholeCopy)
+            {
+                // A copy that is short of what was made meanwhile says
+                // nothing of the objects it has not got: the files stay,
+                // and the next write looks again.
+                return;
+            }
+            if (what == cache_rules::Write::Nothing)
+            {
+                // Every object is in a file: the driver's blob grew by
+                // nothing a file lacks.
+                g.cacheSavedBytes = got;
+                written = std::chrono::steady_clock::now();
+                LOGI("pipeline: nothing to write beside the main file: its %llu KB and its %u delta%s hold all %llu"
+                     " objects of the pipeline cache", (unsigned long long)(g_files.mainBytes / 1024), g_files.deltas,
+                     g_files.deltas == 1 ? "" : "s", (unsigned long long)fresh.objects);
+                data.reset();
+            }
+            else
+            {
+                std::unique_ptr<uint8_t[]> deltaBlob;
+                if (what == cache_rules::Write::Delta)
+                {
+                    deltaBlob.reset(new (std::nothrow) uint8_t[fresh.bytes]);
+                    if (deltaBlob &&
+                        cache_rules::WriteNew(data.get(), got, g_files.main, deltaBlob.get(), fresh.bytes, beside))
+                    {
+                        // The copy has given what was new in it, and the
+                        // heap has it back before the card is written: in a
+                        // level that takes its time.
+                        data.reset();
+                    }
+                    else
+                    {
+                        LOGW("pipeline: the %llu new objects of the pipeline cache could not be gathered (%zu KB); its"
+                             " main file is written whole instead", (unsigned long long)fresh.fresh, fresh.bytes / 1024);
+                        deltaBlob.reset();
+                        what = cache_rules::Write::Whole;
+                    }
+                }
+                const bool asDelta = what == cache_rules::Write::Delta;
+                const uint32_t deltasWere = g_files.deltas;
+                const std::string target = asDelta ? DeltaPath(path, joins ? g_files.next : 0) : std::string(path);
+                const uint8_t* const bytes = asDelta ? deltaBlob.get() : data.get();
+                const size_t count = asDelta ? fresh.bytes : got;
+                header.dataSize = count;
+                // In a level on the Switch the write is made of small pieces, with
+                // a pause between them for the game's own reads from the card
+                // (MW2_PIPELINE_CACHE_PACE_MS, 0 for none): a write begun in a
+                // menu goes at the card's speed until a level loads. The close's
+                // has seconds, not minutes, and is not paced
+                // (pipeline_cache_rules.h).
+#ifdef MW2_SWITCH
+                static const uint64_t pauseMs = env::Number("MW2_PIPELINE_CACHE_PACE_MS", cache_rules::kPlayPauseMs);
+                const bool pieces = !last && pauseMs > 0;
+#else
+                const uint64_t pauseMs = 0;
+                const bool pieces = false;
+#endif
+                bool first = true, paced = false;
+                const auto began = std::chrono::steady_clock::now();
+                const cache_file::Result wrote = ReplaceFile(
+                    target, &header, sizeof header, bytes, count,
+                    [&] {
+                        const int64_t gone = CloseGoneMs();
+                        if (gone >= 0) return cache_rules::WriteGoesOn(uint64_t(gone), CloseWriteMs());
+                        if (!pieces || std::exchange(first, false) || !vk::pipeline::InALevel()) return true;
+                        paced = true;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(pauseMs));
+                        return true;
+                    },
+                    pieces ? size_t(cache_rules::kPlayPieceBytes) : cache_file::kPieceBytes,
+                    [&](const std::string& file) { return WrittenAsMeant(file, bytes, count); });
+                const auto ended = std::chrono::steady_clock::now();
+                const long long took =
+                    (long long)std::chrono::duration_cast<std::chrono::milliseconds>(ended - began).count();
+                if (wrote.how == cache_file::Wrote::GivenUp)
+                {
+                    LOGW("pipeline: %zu KB of pipeline cache are not written to %s: the card had taken %llu KB of them"
+                         " in %lld ms when the %llu ms the close's write has were gone; the files are left as they"
+                         " were, and what was compiled since the last was written (%zu KB) is built again at the"
+                         " next start", (count + sizeof header) / 1024, target.c_str(),
+                         (unsigned long long)(wrote.bytes / 1024), took, (unsigned long long)CloseWriteMs(),
+                         unsavedKB(size));
+                    return;
+                }
+                if (wrote.how != cache_file::Wrote::Done)
+                {
+                    // ReplaceFile has said what failed. In play the next is
+                    // tried later each time, and after the last of them not
+                    // at all.
+                    if (!last)
+                    {
+                        failedAt = NowMs();
+                        const uint64_t wait = cache_rules::FailedWriteWaitMs(++failures);
+                        if (wait == cache_rules::kNoMoreWrites)
+                            LOGW("pipeline: %d writes of the pipeline cache in a row have failed: no more is tried while"
+                                 " the game runs; its %zu unwritten KB are tried once more as the game closes",
+                                 failures, unsavedKB(size));
+                        else
+                            LOGW("pipeline: %d in a row of the pipeline cache's writes failed: the next is tried in"
+                                 " %llu s at the earliest", failures, (unsigned long long)(wait / 1000));
+                    }
+                    return;
+                }
+                failures = 0;
+                written = ended;
+                g.cacheSavedBytes = got;
+                if (asDelta)
+                {
+                    cache_rules::KeySet held = cache_rules::KeysOf(deltaBlob.get(), count);
+                    if (joins)
+                    {
+                        g_files.beside.Join(held);
+                        g_files.deltaBytes += count;
+                        g_files.deltas++;
+                        g_files.next++;
+                    }
+                    else
+                    {
+                        // The first holds what they all held, and what was new.
+                        RemoveDeltas(path, 1, cache_rules::kDeltaFilesMost);
+                        g_files.beside = std::move(held);
+                        g_files.deltaBytes = count;
+                        g_files.deltas = g_files.next = 1;
+                    }
+                }
+                else if (DeltaRead())
+                {
+                    // The main file holds every object now, and what is
+                    // beside it is of no use -- unless the copy was short:
+                    // what it did not get may be an object only a delta has.
+                    if (deltas) g_files.main = cache_rules::KeysOf(data.get(), got);
+                    g_files.mainBytes = got;
+                    if (wholeCopy)
+                    {
+                        RemoveDeltas(path, 0, g_files.next);
+                        NoDeltas();
+                    }
+                }
+                // What was written, how long it took, and when: at the close, at
+                // the run's end, or in play.
+                const int64_t gone = CloseGoneMs();
+                char when[160];
+                if (gone >= 0)
+                    std::snprintf(when, sizeof when, "at the close, %lld ms after the system asked", (long long)gone);
+                else if (last)
+                    std::snprintf(when, sizeof when, "as the run ends");
+                else
+                    std::snprintf(when, sizeof when, "%s, %llu s after the last write and %lld s after the last"
+                                  " compile%s", inLevel ? "in a level" : "at a menu",
+                                  (unsigned long long)(sinceWriteMs / 1000),
+                                  (long long)(std::max<int64_t>(0, sinceCompileMs) / 1000), paced ? ", paced" : "");
+                if (asDelta)
+                {
+                    char beside2[120];
+                    if (joins)
+                        std::snprintf(beside2, sizeof beside2, "%u delta%s of %llu KB beside it now", g_files.deltas,
+                                      g_files.deltas == 1 ? "" : "s", (unsigned long long)(g_files.deltaBytes / 1024));
+                    else
+                        std::snprintf(beside2, sizeof beside2, "this one delta in place of the %u there were",
+                                      deltasWere);
+                    LOGI("pipeline: wrote the %llu new objects of the pipeline cache (%zu KB) to %s in %lld ms, %llu KB"
+                         " of the cache compiled since it was last written, %s; the main file's %llu KB are as they"
+                         " were, %s%s", (unsigned long long)fresh.fresh, (count + sizeof header) / 1024, target.c_str(),
+                         took, (unsigned long long)(unsaved / 1024), when,
+                         (unsigned long long)(g_files.mainBytes / 1024), beside2,
+                         cache_rules::WholeAtStart(true, g_files.mainBytes, g_files.deltaBytes, AskedDeltaBytes())
+                             ? ", and the next start writes them all as one file" : "");
+                }
+                else
+                    LOGI("pipeline: wrote %zu KB of pipeline cache to %s in %lld ms, %llu KB of it compiled since the file"
+                         " was last written, %s", (count + sizeof header) / 1024, target.c_str(), took,
+                         (unsigned long long)(unsaved / 1024), when);
+                data.reset();
+            }
         }
 
         std::unique_lock lock(c.lock);
@@ -2161,11 +2831,11 @@ void*    vk::pipeline::SetLayout(uint32_t set) { return set < 3 ? g.sets[set] : 
 void*    vk::pipeline::Layout() { return g.layout; }
 void     vk::pipeline::SaveCache() { ::SaveCache(); }
 #ifdef MW2_SWITCH
-void     vk::pipeline::SaveCacheAtEnd(uint32_t closeAskedMsAgo, void (*makeRoom)())
+void     vk::pipeline::CloseAsked(uint32_t msAgo)
 {
-    const Closing closing{ std::chrono::steady_clock::now() - std::chrono::milliseconds(closeAskedMsAgo), makeRoom };
-    ::SaveCache(true, &closing);
+    g_closeAsked.store(NowMs() - int64_t(msAgo), std::memory_order_relaxed);
 }
+void     vk::pipeline::SaveCacheAtEnd(void (*makeRoom)()) { ::SaveCache(true, makeRoom); }
 #endif
 bool     vk::pipeline::OneCreation() { return g.oneCreation; }
 
@@ -2175,6 +2845,18 @@ int vk::pipeline::CreateGraphicsPipeline(const void* createInfo, void* pipeline,
     VkPipeline* made = static_cast<VkPipeline*>(pipeline);
     if (fromCache) *fromCache = -1;
     CreationLock lock(c.lock);
+    // NVK answers success whether it found what the creation needs in the
+    // cache or compiled it, flag or none: of the 2,559 creations a start on
+    // 14 Dec 2026 made with VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_
+    // REQUIRED_BIT (1,937 libraries, 599 fast links, 23 optimised links)
+    // not one said VK_PIPELINE_COMPILE_REQUIRED, and the 2,172 that took 2 ms
+    // or more took 117 ms on average. So a creation that took that long
+    // compiled, and the cache's write in play waits for the end of it.
+    const auto began = std::chrono::steady_clock::now();
+    const auto compiledSince = [&] {
+        if (std::chrono::steady_clock::now() - began > std::chrono::milliseconds(2))
+            c.lastCompile.store(NowMs(), std::memory_order_relaxed);
+    };
     // A library of state alone and a fast link compile nothing: every cache
     // would answer them, and none would have been of use.
     const bool compiles = info.stageCount || (info.flags & VK_PIPELINE_CREATE_LINK_TIME_OPTIMIZATION_BIT_EXT);
@@ -2196,6 +2878,7 @@ int vk::pipeline::CreateGraphicsPipeline(const void* createInfo, void* pipeline,
         }
         if (result != VK_PIPELINE_COMPILE_REQUIRED)
         {
+            compiledSince();
             if (result == VK_SUCCESS)
             {
                 c.found.fetch_add(1, std::memory_order_relaxed);
@@ -2206,8 +2889,13 @@ int vk::pipeline::CreateGraphicsPipeline(const void* createInfo, void* pipeline,
         c.compiled.fetch_add(1, std::memory_order_relaxed);
         if (fromCache) *fromCache = 0;
         info.flags = flags;
+        const VkResult compiled = vkCreateGraphicsPipelines(g.device, g.cache, 1, &info, nullptr, made);
+        c.lastCompile.store(NowMs(), std::memory_order_relaxed);
+        return compiled;
     }
-    return vkCreateGraphicsPipelines(g.device, g.cache, 1, &info, nullptr, made);
+    const VkResult plain = vkCreateGraphicsPipelines(g.device, g.cache, 1, &info, nullptr, made);
+    compiledSince();
+    return plain;
 }
 
 bool vk::pipeline::CreateModule(const uint32_t* spirv, size_t words, const char** error)
