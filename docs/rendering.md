@@ -1671,7 +1671,7 @@ At the console's own clocks in the hand (1020 / 307.2 / 1331.2 MHz, 15 Dec
 | the 341 MB one, loaded in 9.9 s | at the close its 72 new objects, 317 KB, as `.delta` in 72 ms | 787 ms |
 | that and its delta, loaded in 9.7 s | at the close its 52 new objects, 221 KB, as `.delta.1` in 68 ms | 815 ms |
 | that and its two deltas of 538 KB, the limit set under them (`MW2_PIPELINE_CACHE_DELTA_KB=256`) | the start wrote the main file whole, 342,069 KB in 8.0 s, and removed the deltas; the close had nothing to write | 263 ms |
-| none, and no translated shaders; closed from the HOME menu five minutes in, before a level was played | at a menu 15.7 MB whole in 19.7 s; at the close 30.3 MB whole in 2.3 s | 2.9 s |
+| none, and no translated shaders; the level loaded in 73 s and the game was closed from the HOME menu about a minute into it, no team chosen | at a menu 15.7 MB whole in 19.7 s; at the close 30.3 MB whole in 2.3 s | 2.9 s |
 | the 30 MB of that run, loaded in 0.7 s | at a menu its 2,441 new objects, 11.5 MB, as `.delta` in 13.6 s; 2,951 more, 13.5 MB, as `.delta.1` in 15.5 s, begun 13.9 s before the system asked and done 1.6 s after; then the 168 after those, 787 KB, as `.delta.2` in 135 ms | 1.9 s |
 | none, standing in the level without bots (`MW2_PIPELINE_CACHE_SAFE_POINTS=0`) | in the level 27.7 MB whole in 35.1 s, paced; at the close its 1,230 new objects, 6.1 MB, as `.delta` in 275 ms | 889 ms |
 
