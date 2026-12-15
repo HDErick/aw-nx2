@@ -7,6 +7,34 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **The Switch's clocks no longer stay raised after HOME is pressed in the
+  first moment of a loading screen or a movie.** With the console's own
+  clocks and Horizon-OC on the console, the game raises the CPU while it
+  loads and, in the hand, the graphics chip and the memory while a level
+  loads or a movie plays, through Horizon-OC's hoc-clk, and gives them back
+  after. hoc-clk takes a request into what it applies, and into what it
+  shows, at its next tick, up to 300 ms on. A give-back that came sooner
+  after its raise than that (HOME 146 ms after a movie opened, in a test on
+  14 December) found no override of the game's there and asked for nothing;
+  the raise then landed with the game behind the HOME menu, and CPU 1785,
+  GPU 921.6 and memory 1600 MHz stayed for good, in every program, each
+  later start of the game taking them for the player's own overrides. Now a
+  give-back asks hoc-clk for what it held before also while it still shows
+  that, keeps the clock in `sdmc:/aw-nx/clocks.txt`, and looks again a tick
+  later, on the way behind the HOME menu and before the game lets go of
+  hoc-clk at its end: a rate of the game's that is still there is asked away
+  again (three requests in all; then the next start does it, as after a
+  fault), and the file goes when none is left. A raise that is on its way
+  while the game ends on another thread (a fault there, or an exit) is taken
+  back by the thread that asked for it. An override of the player's
+  own, one set before the game started or a slider moved while it plays,
+  stays as before. A start that undoes what a faulted run left no longer
+  reads that rate, which hoc-clk shows for a tick more, as an override of
+  the player's. A console the fault has already left raised is not put back
+  by this change, since the game cannot tell those overrides from ones the
+  player set: restart the console, or set the three overrides back to "do
+  not override" in Horizon-OC's overlay, once.
+
 - **Multiplayer and Exo Zombies: three of the campaign's levers for the
   graphics chip on (`MW2_LEAN_VS`, `MW2_POST_SCENE`, `MW2_CHIP_CUTS`).** The
   chip holds these programs' frames back at the console's own clocks as it
