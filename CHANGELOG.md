@@ -7,47 +7,40 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
-- **Multiplayer and Exo Zombies: vertex shaders drawn in the forms made for
-  their draws (`MW2_LEAN_VS`), 7.4 ms of the graphics chip's 29.8 a frame in
-  Exo Zombies.** The campaign has had it since 8 December; the multiplayer
-  programs had it off, for it had not been measured there. On the console at
-  its own clocks (handheld, on the charger, 14 December 2026), the lever and
-  none taking turns in one launch and each pair of turns compared: Exo
-  Zombies' Outbreak 29.8 to 22.6 ms of the chip (7.4 +- 2.3 paired) and 31.0
-  to 25.3 ms a frame (5.9 +- 2.7), about 32 to 39 frames a second in the same
-  stretches; multiplayer on Terrace and Retreat 21.5 to 19.6 ms of the chip
-  (1.9 +- 0.7), where the title's own thread sets the pace at about 24 ms a
-  frame and the rate moves by 0.4 +- 0.8 ms. The picture is the same. A form
-  is one more library: the 432 Outbreak asked for in ten minutes added 4.5 MB
-  to the pipeline cache. `MW2_LEAN_VS=0` in `.env` turns it off.
-
-- **Multiplayer and Exo Zombies: the post effects at the scene's size, 2.7 ms
-  of the graphics chip a frame in multiplayer (`MW2_POST_SCENE`).** The
-  campaign's lever of December: where the scene is drawn smaller than the
-  frame, which these two do nearly all the time (58 % of its width), the
-  title's post composite and its bloom draw into an image of the scene's own
-  size and one stretch takes it over the frame. On the console at its own
-  clocks, the lever and none taking turns in one launch with the vertex
-  shaders' forms on in both, each pair of turns compared (14 December 2026):
-  multiplayer on Terrace and Retreat 19.6 to 16.6 ms of the chip (2.7 +- 0.7)
-  and 23.9 to 22.4 ms a frame (0.9 +- 1.1); Exo Zombies' Outbreak 3.0 +- 3.1
-  ms of the chip, the same sign inside its noise. `MW2_POST_SCENE=0` in
-  `.env` turns it off.
-
-- **Multiplayer and Exo Zombies: the colour table in one pass and no clear of
-  an untouched depth target, 2.0 ms of the graphics chip a frame in
-  multiplayer (`MW2_CHIP_CUTS`).** The campaign's lever of December. On the
-  console at its own clocks, the lever and none taking turns in one launch
-  with the vertex shaders' forms on in both, each pair of turns compared (14
-  December 2026): multiplayer on Terrace and Retreat 19.6 to 17.0 ms of the
-  chip (2.0 +- 0.8) and 23.9 to 21.9 ms a frame (1.2 +- 1.1); Exo Zombies'
-  Outbreak 1.6 +- 3.3 ms of the chip, the same sign inside its noise. The
-  other levers stay off there, measured the same way: the view cull took 1.2
-  +- 0.3 ms more off the chip in multiplayer but put 2.6 +- 1.7 on it in
-  Outbreak, and the renderer thread's (`MW2_TEXTURE_DESTROYER`,
-  `MW2_TEXTURE_TRUST_WATCH`, `MW2_WATCH_WIDE`) took 3.0 +- 1.4 ms off that
-  thread in multiplayer and nothing in Outbreak, where the chip sets the pace.
-  `MW2_CHIP_CUTS=0` in `.env` turns it off.
+- **Multiplayer and Exo Zombies: three of the campaign's levers for the
+  graphics chip on (`MW2_LEAN_VS`, `MW2_POST_SCENE`, `MW2_CHIP_CUTS`).** The
+  chip holds these programs' frames back at the console's own clocks as it
+  does the campaign's, and the campaign has had the three since December:
+  the vertex shaders drawn in the forms made for their draws (the outputs
+  their pixel shaders read and no others, no window transform where the
+  viewport's is on), the post effects drawn at the scene's size where the
+  scene is smaller than the frame (nearly all the time in these two, 58 % of
+  its width), and the colour table applied in one pass with no clear of a
+  depth target nothing was drawn into. The multiplayer programs had them off,
+  for they had not been measured there. On the console at its own clocks
+  (handheld, on the charger, 14 December 2026), the three and none taking
+  turns in one launch, each pair of turns compared: Exo Zombies' Outbreak (47
+  cycles) 28.5 to 21.9 ms of the graphics chip a frame (6.6 +- 0.9) and 30.3
+  to 28.0 ms a frame (2.3 +- 0.9), 33 to 36 frames a second on average, the
+  seconds under 30 frames a second 44 % to 27 %; multiplayer on Terrace and
+  Retreat (77 cycles) 18.9 to 15.1 ms of the chip (3.7 +- 0.3) and 21.4 to
+  20.8 ms a frame (0.6 +- 0.3), its slowest seconds not faster, for there the
+  renderer's own thread holds the frame back, not the chip. One lever at a
+  time, the turns of one lever drew scenes of other sizes than the turns they
+  were compared with, so only standing still, where the scene is the same,
+  says which does what: the vertex shaders' forms carry most of it. No draw
+  is left out or added, and the picture is the same but for what moves:
+  standing still on Terrace and at Outbreak's spawn, frames the game dumped
+  with the three on differ from those beside them with all off by 0.2 to 0.8
+  of 255 more than two frames of one arm do (the weapon's sway, the airship,
+  the rain; nothing at rest changes); in screenshots at one Terrace spawn the
+  post effects at the scene's size moved edges by more, 5.1 of 255 against
+  2.8. A form
+  is one more library and pipeline: after eight different maps in one launch
+  the heap's gap between its large pieces and malloc's was 119 MB, against
+  202 on v0.3.4, and nothing ran out. `MW2_LEAN_VS=0`, `MW2_POST_SCENE=0` and
+  `MW2_CHIP_CUTS=0` in `.env` turn them off; one `.env` serves the campaign
+  and both multiplayer programs, and the launcher has no setting for them.
 
 - **Clocks: Handheld boost, the graphics chip at 460.8 MHz in the hand (off
   unless you choose it).** In the hand the console gives a game the graphics
