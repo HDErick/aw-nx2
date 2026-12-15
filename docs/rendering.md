@@ -1619,6 +1619,99 @@ The log says what was loaded, each file closed or dropped, and after a save
 by the driver". A report ends with the pipelines built and how many of them
 the driver compiled, which in a second run of the same level is none.
 
+### The Switch's cache: a main file and a delta, and when they are written
+
+The Switch has no budget and cannot have one: **NVK answers every creation
+with success, whether it found its shaders in the cache or compiled them**,
+with the flag above or without it. A start with 41 MB of closed files asked
+2,559 creations (1,937 libraries, 599 fast links, 23 optimised links) and none
+said `VK_PIPELINE_COMPILE_REQUIRED`; 2,172 of them took 2 ms or more, 117 ms
+on average, which is a compile. A closed file is never consulted, "0 in the
+closed files" is what the log counted, and what is in it is built again: the
+title drew nothing for 77 s at its start (a cache of 341 MB in one file:
+12 s). So the cache is one cache there, loaded whole, and a creation that
+took milliseconds is what a compile is (`c.lastCompile`).
+
+Written whole, it is too much for a close once it is large. The cache of a
+console that has played for weeks was 341 MB (14 Dec 2026): 8.3 s of the
+close's 10 at 41 MB a second, for 391 KB of growth, and at the next close,
+with the card at 31 MB a second, the write was given up with 307 of the 342 MB
+written, for 298 KB of growth. A session adds a few hundred KB to a cache of
+that age. So from 16 MB on a write is **only the objects no file holds yet**
+(`vk::pipeline::cache_rules`, `ExtractNew` in the tests):
+
+- The driver's blob is copied as before, which the close has room for (it
+  gives the frame arena back), and walked once: each object is found by its
+  type and its key, kept as 8 bytes of hash from the start's read (550 KB of
+  heap for the 68,400 objects of that cache).
+- The objects no file's keys have are written as a blob of their own, with
+  the driver's header, through a `.partial`, and read back: `<file>.delta`,
+  then `<file>.delta.1` and so on, one file a write and 32 at the most (the
+  write after that replaces them by one delta of all the main file lacks).
+- A start loads the main file and then every delta into one cache, and
+  writes them as one delta when it finds more than 16.
+- The main file is written whole again **only by a start**, when the deltas
+  together have reached an eighth of it (16 MB at the least;
+  `MW2_PIPELINE_CACHE_DELTA_KB`), and the deltas go with that. A write that
+  is given up leaves every file as it was.
+
+The first form of this wrote one delta again at every write, with all the
+main file lacked. That is right for an old cache and wrong for a new one,
+which grows by megabytes a minute: over three maps that delta was written at
+18, 38, 62 and 63 MB, and the close waited 4.1 s for the one in flight and
+took 1.7 s for its own (a run with hoc-clk's override on the clocks, so
+faster than the console's own). A chain's write is the size of what was
+compiled since the last one.
+
+At the console's own clocks in the hand (1020 / 307.2 / 1331.2 MHz, 15 Dec
+2026, Terrace, one run each):
+
+| The cache at the start | What the run wrote | The close, after the system asked |
+|---|---|---|
+| the 341 MB one, loaded in 9.9 s | at the close its 72 new objects, 317 KB, as `.delta` in 72 ms | 787 ms |
+| that and its delta, loaded in 9.7 s | at the close its 52 new objects, 221 KB, as `.delta.1` in 68 ms | 815 ms |
+| that and its two deltas of 538 KB, the limit set under them (`MW2_PIPELINE_CACHE_DELTA_KB=256`) | the start wrote the main file whole, 342,069 KB in 8.0 s, and removed the deltas; the close had nothing to write | 263 ms |
+| none, and no translated shaders; closed from the HOME menu five minutes in, before a level was played | at a menu 15.7 MB whole in 19.7 s; at the close 30.3 MB whole in 2.3 s | 2.9 s |
+| the 30 MB of that run, loaded in 0.7 s | at a menu its 2,441 new objects, 11.5 MB, as `.delta` in 13.6 s; 2,951 more, 13.5 MB, as `.delta.1` in 15.5 s, begun 13.9 s before the system asked and done 1.6 s after; then the 168 after those, 787 KB, as `.delta.2` in 135 ms | 1.9 s |
+| none, standing in the level without bots (`MW2_PIPELINE_CACHE_SAFE_POINTS=0`) | in the level 27.7 MB whole in 35.1 s, paced; at the close its 1,230 new objects, 6.1 MB, as `.delta` in 275 ms | 889 ms |
+
+In play a write went at about 0.8 MB a second at these clocks, at a menu
+and in a level alike, and the close's at 13 to 22. In the 35 s of the write
+in the level the longest frame was 73 ms (74 ms in the 64 s before it, 50 ms
+in the 64 s after); the frame rate fell through the whole stand, 38.8 frames
+a second before the write, 32.7 in it and 29.7 after it, so that one run
+does not say what the write itself cost.
+
+What is written and when:
+
+- **At the close** from the HOME menu, within the first 10 of the system's
+  15 s (`MW2_PIPELINE_CACHE_CLOSE_MS`), whatever the size: the objects no
+  file holds, as the chain's next delta, or the cache whole while its file is
+  under 16 MB. It was begun only if it would be done by then at 32 MB a
+  second, which refused a cache of 319 MB or more. A write that is under way
+  as the system asks is waited for, and what was compiled since it began is
+  written after it. A write that runs out of its time is given up at its next
+  piece, its file as it was.
+- **In play**, for a cache the heap has a block for (a few levels in, 341 MB
+  of it has none: the census at the end of a level had malloc's largest free
+  piece at 0.3 MB and the zone's at 24 MB), when 8 MB have been added, 120 s
+  after the last write and 3 s after the last compile, **and the game is in a
+  menu**: the lobby or a scoreboard, not a level loading or drawn (48 MB
+  unwritten are written in a level too: a first run compiles all the time).
+  A write in a level is made of 512 KB pieces with 25 ms between them.
+- **Every write is read back** before it replaces the file: its length by the
+  header, and the file whole when it is 1 MB or less, else sixteen 64 KB
+  pieces of it, the first and the last among them. The file is replaced
+  through a `.partial` and never truncated.
+
+The log says what was written and when (`pipeline: wrote N KB ... in T ms, K
+KB of it compiled since the file was last written, between levels, S s after
+the last write and C s after the last compile`; `wrote the N new objects of
+the pipeline cache (K KB) to <file>.delta.1 in T ms ... the main file's M KB
+are as they were, 2 deltas of D KB beside it now`; `wrote the main file whole
+again at this start, N KB in T ms: the 2 deltas beside its M KB had grown to
+D KB; they are removed`; `nothing to write as the run ends`).
+
 ## Not implemented
 
 - Resolve write-back: the CPU cannot read resolved pixels from guest memory.

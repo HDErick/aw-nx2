@@ -242,7 +242,7 @@ namespace vk::pipeline::cache_rules
         return out;
     }
 
-    // ---- the cache as a main file and a delta ----------------------------
+    // ---- the cache as a main file and its deltas -------------------------
     //
     // NVK answers every creation with success, found or compiled, so the
     // closed files of the phones' budget cannot be asked first (pipeline.cpp,
@@ -252,23 +252,99 @@ namespace vk::pipeline::cache_rules
     // next time, a card that gave 31 MB a second instead of 41. A session
     // adds a few hundred KB to a cache that old.
     //
-    // So once the main file is large (kDeltaMainBytes) what a session
-    // compiled is written beside it: the objects of the driver's blob that
-    // the main file does not have, by their keys, as a blob of their own
-    // (`<file>.delta`). A start loads both into one cache; the main file is
-    // written again, whole, only when the delta has grown to ConsolidateAt.
-    // The keys are what tells them apart: the driver finds an object of its
+    // So once the main file is large (kDeltaMainBytes) a write is only of
+    // what no file holds yet: the objects of the driver's blob that neither
+    // the main file nor a delta written before has, by their keys, as a blob
+    // of their own beside the main file (`<file>.delta`, then
+    // `<file>.delta.1`, `.2`, ...), in play and at the close, whatever they
+    // come to (WhatToWrite). A start loads them all into one cache. The keys
+    // are what tells the objects apart: the driver finds an object of its
     // cache by its type and key, and two blobs that hold the same ones hold
     // the same cache. The real cache of that console is 68,400 objects, all
     // of one type, with keys of 32 bytes.
+    //
+    // One delta that held all the main file lacked, written again at every
+    // write, was tried first (15 Dec 2026). It is as good where a session
+    // adds little, 692 KB in 78 ms at the close of that 341 MB cache. On a
+    // new cache it is the whole cache over and over: three maps from nothing
+    // wrote it as 18, 38, 62 and 63 MB, the last two at the close, which
+    // waited 4.1 s for the one under way and took 1.7 s for its own. Each
+    // delta of a chain is what was compiled since the last, and the close's
+    // is what was compiled since the last write in play.
+    //
+    // The main file is written whole again by a start, and only by a start:
+    // one that finds the deltas grown to ConsolidateAt writes them and the
+    // main file as one file before the game goes on, and the deltas go
+    // (WholeAtStart). The heap is empty then, there is no level whose reads
+    // from the card the write would hold up, and no 10 s it has to be done
+    // in. A close that had the main file to write once the deltas were large
+    // would be the same 341 MB against the same 10 s, and one given up would
+    // have written nothing of its session; in play the copy of a cache that
+    // size stays in the heap for as long as the card takes it, through a
+    // level's load. A start that finds more than kDeltaFilesKept of them,
+    // small as they are, writes them as one delta (DeltasAsOne), and a run
+    // that has written kDeltaFilesMost has its next write do the same.
     constexpr uint64_t kDeltaMainBytes = 16u << 20;
     constexpr uint64_t kDeltaMinBytes = 16u << 20;
-    // The delta's size from which the main file is written whole again and
-    // the delta goes: an eighth of the main file, 16 MB at the least.
+    // The deltas' size together from which a start writes the main file
+    // whole again and they go: an eighth of the main file, 16 MB at the
+    // least.
     constexpr uint64_t ConsolidateAt(uint64_t mainBytes)
     {
         return mainBytes / 8 > kDeltaMinBytes ? mainBytes / 8 : kDeltaMinBytes;
     }
+    // How many deltas a main file has beside it at the most, `.delta` and
+    // `.delta.1` to `.delta.31`: a session writes one at a menu every two
+    // minutes at the most and one as it closes. And how many a start leaves
+    // as they are.
+    constexpr uint32_t kDeltaFilesMost = 32;
+    constexpr uint32_t kDeltaFilesKept = 16;
+
+    // What a write of the cache is, in play or as the run ends.
+    enum class Write
+    {
+        Whole,     // the main file: every object of the cache
+        Delta,     // beside the main file, the objects no file holds
+        Nothing,   // the files hold every object
+    };
+
+    // `deltas`: the cache is kept as a main file and deltas (the Switch's,
+    // unless MW2_PIPELINE_CACHE_DELTA=0). `mainBytes`: what the main file
+    // holds, 0 where there is none. `walked`: the copy of the driver's blob
+    // was read to its last object, so that what the files lack of it is
+    // known, and `fresh` is how many objects that is. A copy that could not
+    // be walked (not laid out as Mesa's blob is known to be) is written
+    // whole, as a cache always was.
+    constexpr Write WhatToWrite(bool deltas, uint64_t mainBytes, bool walked, uint64_t fresh)
+    {
+        if (!deltas || mainBytes < kDeltaMainBytes || !walked) return Write::Whole;
+        return fresh ? Write::Delta : Write::Nothing;
+    }
+
+    // Which file a delta goes to, `next` being one past the last there is:
+    // the next of the chain, holding what no file has; or, the chain being
+    // full, the first again, holding all the main file lacks, the others
+    // removed once it is in place.
+    constexpr bool DeltaJoinsChain(uint32_t next) { return next < kDeltaFilesMost; }
+
+    // Whether a start that loaded deltas of `deltaBytes` together beside a
+    // main file of `mainBytes` writes them all as one main file.
+    // `askedBytes`: MW2_PIPELINE_CACHE_DELTA_KB, another size than
+    // ConsolidateAt's; 0 where it is not set. With no deltas kept
+    // (MW2_PIPELINE_CACHE_DELTA=0) what an earlier run left goes into the
+    // main file at once.
+    constexpr bool WholeAtStart(bool deltas, uint64_t mainBytes, uint64_t deltaBytes, uint64_t askedBytes = 0)
+    {
+        if (!deltaBytes) return false;
+        if (!deltas) return true;
+        return deltaBytes >= (askedBytes ? askedBytes : ConsolidateAt(mainBytes));
+    }
+
+    // Whether a start that loaded `files` deltas and leaves the main file as
+    // it is (WholeAtStart) writes them as one delta: more of them than a
+    // start should have to open, each a few hundred KB of an old cache's
+    // sessions.
+    constexpr bool DeltasAsOne(uint32_t files) { return files > kDeltaFilesKept; }
 
     // An object in a blob, by its type and key (FNV-1a over `head`'s first
     // four bytes and the key). A hash, not the key: 8 bytes an object, and
@@ -297,6 +373,21 @@ namespace vk::pipeline::cache_rules
         bool Has(uint64_t hash) const { return std::binary_search(m_hashes.begin(), m_hashes.end(), hash); }
         size_t Size() const { return m_hashes.size(); }
         void Clear() { std::vector<uint64_t>().swap(m_hashes); }
+        // How many of these neither `other` nor `also` has got (all sealed):
+        // none where every object of this file is in those.
+        size_t NotIn(const KeySet& other, const KeySet* also = nullptr) const
+        {
+            size_t missing = 0;
+            for (const uint64_t hash : m_hashes) missing += other.Has(hash) || (also && also->Has(hash)) ? 0 : 1;
+            return missing;
+        }
+        // `other`'s as well (sealed again): the objects of a file and of the
+        // one written after it.
+        void Join(const KeySet& other)
+        {
+            m_hashes.insert(m_hashes.end(), other.m_hashes.begin(), other.m_hashes.end());
+            Seal();
+        }
 
     private:
         std::vector<uint64_t> m_hashes;
@@ -376,16 +467,18 @@ namespace vk::pipeline::cache_rules
         bool whole = false;     // the blob read was walked to its last object
     };
 
-    // The objects of a blob that `known` has not got, and what they come to
-    // as a blob of their own (WriteNew).
-    inline NewObjects MeasureNew(const uint8_t* blob, size_t size, const KeySet& known)
+    // The objects of a blob that neither `known` nor `also` has got (the
+    // main file's, and the deltas' written before), and what they come to as
+    // a blob of their own (WriteNew).
+    inline NewObjects MeasureNew(const uint8_t* blob, size_t size, const KeySet& known, const KeySet* also = nullptr)
     {
         NewObjects out;
         DeltaLayout layout;
         out.whole = WalkMesaBlob(blob, size, [&](const uint8_t* head, const uint8_t* key, size_t keySize, const uint8_t*,
                                                  size_t dataSize) {
             out.objects++;
-            if (known.Has(ObjectKeyHash(head, key, keySize))) return;
+            const uint64_t hash = ObjectKeyHash(head, key, keySize);
+            if (known.Has(hash) || (also && also->Has(hash))) return;
             size_t headAt, keyAt, dataAt;
             layout.Place(keySize, dataSize, headAt, keyAt, dataAt);
             out.fresh++;
@@ -398,7 +491,8 @@ namespace vk::pipeline::cache_rules
     // driver's header, the count of the fresh objects, and the objects as
     // they were, laid out for where they now are. False where there is
     // nothing fresh or the bytes are not what the objects come to.
-    inline bool WriteNew(const uint8_t* blob, size_t size, const KeySet& known, uint8_t* to, size_t bytes)
+    inline bool WriteNew(const uint8_t* blob, size_t size, const KeySet& known, uint8_t* to, size_t bytes,
+                         const KeySet* also = nullptr)
     {
         constexpr size_t kPrefix = kDriverHeaderBytes + kMesaCountBytes;
         if (size < kPrefix || bytes < kPrefix) return false;
@@ -408,7 +502,9 @@ namespace vk::pipeline::cache_rules
         bool fits = true;
         const bool whole = WalkMesaBlob(blob, size, [&](const uint8_t* head, const uint8_t* key, size_t keySize,
                                                         const uint8_t* data, size_t dataSize) {
-            if (!fits || known.Has(ObjectKeyHash(head, key, keySize))) return;
+            if (!fits) return;
+            const uint64_t hash = ObjectKeyHash(head, key, keySize);
+            if (known.Has(hash) || (also && also->Has(hash))) return;
             const size_t start = layout.Size();
             size_t headAt, keyAt, dataAt;
             layout.Place(keySize, dataSize, headAt, keyAt, dataAt);
@@ -466,6 +562,39 @@ namespace vk::pipeline::cache_rules
         return success ? Copy::Whole : incomplete ? Copy::Short : Copy::None;
     }
 
+    // What is read back of a file just written, before it takes the place
+    // of the one it was written for (pipeline.cpp, WrittenAsMeant): every
+    // byte of a file of `kReadBackWhole` or less, which is what a session
+    // adds to a cache that has been played with (498,518 bytes on 14 Dec
+    // 2026), and of a larger one `kReadBackPieces` pieces of
+    // `kReadBackPiece`, the first at its start, the last at its end and the
+    // others evenly between: a megabyte in all, on a phone that saves every
+    // few seconds as on the Switch, where the 341 MB of a main file read
+    // back whole would be ten seconds of the card. `Pieces()` of them, the
+    // `i`th `Count(i)` bytes at `At(i)`.
+    constexpr size_t kReadBackPiece = size_t(64) << 10;
+    constexpr size_t kReadBackWhole = size_t(1) << 20;
+    constexpr size_t kReadBackPieces = 16;
+    struct ReadBack
+    {
+        size_t bytes = 0;
+
+        constexpr bool Whole() const { return bytes <= kReadBackWhole; }
+        constexpr size_t Pieces() const
+        {
+            return Whole() ? (bytes + kReadBackPiece - 1) / kReadBackPiece : kReadBackPieces;
+        }
+        constexpr size_t At(size_t i) const
+        {
+            return Whole() ? i * kReadBackPiece
+                           : size_t(uint64_t(bytes - kReadBackPiece) * i / (kReadBackPieces - 1));
+        }
+        constexpr size_t Count(size_t i) const
+        {
+            return bytes - At(i) < kReadBackPiece ? bytes - At(i) : kReadBackPiece;
+        }
+    };
+
     // The Switch's close from the HOME menu. The system ends the process 15
     // seconds after it asked, and a write still under way then takes the end
     // reports and the clean exit with it: the HOME menu reports an error. So
@@ -488,36 +617,49 @@ namespace vk::pipeline::cache_rules
     // 341 MB on 14 Dec), 20 once with a level's reads under it (5.9 s for 119
     // MB, 4 Dec): a cache of 341 MB is written in the time it has unless the
     // card is at 34 MB a second or less, and then it is the time that is
-    // lost, not the file.
+    // lost, not the file. That is the close of a cache kept in one file
+    // (MW2_PIPELINE_CACHE_DELTA=0, or one not yet kDeltaMainBytes); from
+    // there on the close's write is the delta, which is small.
     constexpr uint64_t kCloseAllowedMs = 15000;
     constexpr uint64_t kCloseWriteMs = 10000;
     constexpr bool WriteGoesOn(uint64_t elapsedMs, uint64_t writeMs = kCloseWriteMs) { return elapsedMs < writeMs; }
 
     // ---- the write while the game is played -------------------------------
     //
-    // Nor can the cache be written whole at any time while a level is
-    // played: the driver gives it only into one block as large as itself,
-    // and the Switch's heap a few levels in has none (the census at the end
-    // of a level on a lever build: malloc's largest free piece 0.3 MB, the
-    // zone's 24 MB, 119 MB between them, for a cache of 341 MB). A cache that
-    // is smaller is written when this says so, and the close's write is then
-    // only what was compiled since.
+    // The cache is written while the game is played so that the close has
+    // little left to write, or nothing, and a run that ends any other way,
+    // a console that sleeps or a crash, has lost a level's compiles at most.
+    // The driver gives its cache only into one block as large as itself,
+    // which has to be copied whole before what is new in it can be told
+    // (MeasureNew), and the Switch's heap a few levels in has no such block
+    // for a cache that has grown for weeks (the census at the end of a level
+    // on a lever build: malloc's largest free piece 0.3 MB, the zone's 24 MB,
+    // 119 MB between them, for a cache of 341 MB). That one is the close's,
+    // which gives the frame arena back for the copy, and is a delta of a few
+    // hundred KB. A cache that is smaller is written when this says so.
     //
-    // When it is written while the game is played: when the file lacks
-    // `growthBytes` of it, `everyMs` after the last write, and not while the
-    // game is compiling -- a level's compiles are over when none has been
-    // made for `quietMs` -- unless `burstBytes` are unwritten, as they are in
-    // a first run that compiles all the time. The Switch's own: 8 MB, 120 s
+    // When: at a safe point, no level loading or drawn (`safePointsOnly`:
+    // the menus, the lobby, a scoreboard, where a hitch of the card or of
+    // the driver's lock is nobody's frame), once the file lacks
+    // `growthBytes` of the cache, `everyMs` after the last write; in a level
+    // only when `burstBytes` are unwritten, as they are in a first run,
+    // which compiles all the time. The Switch's own: 1 MB, 120 s, 48 MB.
+    // Written in a level, however it was paced, the cache held the title's
+    // own reads from the card up: in the 193 s of a cold start's seven
+    // writes the title stood still five times for 115 to 801 ms between
+    // world frames with the renderer's thread idle, and not once in the
+    // 257 s outside them (cps5).
+    //
+    // `quietMs`, a wait for the compiling to be over (no creation that took
+    // 2 ms or more for that long), is 0 on the Switch. It was 3 s, and a
+    // first run never had them: its workers compile through every lobby and
+    // scoreboard, so nothing at all was written before the 48 MB, 616 s into
+    // the run (cpc1), and a run that ended before then had compiled for
+    // nothing. And the growth was 8 MB while every write was the whole file
     // (a match on a map played before adds 400 KB to 140 MB, and writing all
-    // of it made frames of 60 to 130 ms while a level streamed), 3 s, and
-    // 48 MB, and only while no level is loading or drawn (`safePointsOnly`):
-    // the lobby and the scoreboard, where a hitch of the card is nobody's
-    // frame. Written in a level, however it was paced, the cache held the
-    // title's own reads from the card up: in the 193 s of a cold start's
-    // seven writes the title stood still five times for 115 to 801 ms between
-    // world frames with the renderer's thread idle, and not once in the 257 s
-    // outside them (cps5). The phones write as soon as there is anything
-    // (growth 0, no wait, no quiet, any time), as they always did.
+    // of it made frames of 60 to 130 ms while a level streamed); a write is
+    // now what the main file lacks. The phones write as soon as there is
+    // anything (growth 0, no wait, no quiet, any time), as they always did.
     struct PlayWrite
     {
         uint64_t growthBytes = 0;
@@ -526,7 +668,7 @@ namespace vk::pipeline::cache_rules
         uint64_t burstBytes = 0;   // 0: no burst
         bool safePointsOnly = false;
     };
-    constexpr PlayWrite kSwitchPlayWrite{ 8u << 20, 120000, 3000, 48u << 20, true };
+    constexpr PlayWrite kSwitchPlayWrite{ 1u << 20, 120000, 0, 48u << 20, true };
     // `inLevel`: a level is loading or its world is drawn, not a menu.
     constexpr bool PlayWriteDue(const PlayWrite& rule, uint64_t unsavedBytes, uint64_t sinceWriteMs,
                                 uint64_t sinceCompileMs, bool inLevel = false)
@@ -534,6 +676,20 @@ namespace vk::pipeline::cache_rules
         if (unsavedBytes < rule.growthBytes || sinceWriteMs < rule.everyMs) return false;
         if (rule.safePointsOnly && inLevel) return rule.burstBytes && unsavedBytes >= rule.burstBytes;
         return sinceCompileMs >= rule.quietMs || (rule.burstBytes && unsavedBytes >= rule.burstBytes);
+    }
+
+    // The copy a write in play is made from is as large as the cache, and a
+    // level's load may begin while it is there. So it is made only where the
+    // heap keeps `kPlayHeadroomBytes` free beside it (a seven-map session's
+    // least in play was 206 MB, 97 MB for a moment in a load of eighteen):
+    // `heapFreeBytes` is all that malloc and the zone of large pieces can
+    // still give. Where it is not made the write waits, asked again no
+    // oftener than `everyMs` (it was asked every 10 s, 160 times in a session
+    // of eighteen loads, each a line of the log), and the close writes it.
+    constexpr uint64_t kPlayHeadroomBytes = 128u << 20;
+    constexpr bool RoomInPlay(uint64_t heapFreeBytes, uint64_t copyBytes)
+    {
+        return heapFreeBytes >= copyBytes && heapFreeBytes - copyBytes >= kPlayHeadroomBytes;
     }
 
     // The write itself is paced while a level is played: the game's own

@@ -341,9 +341,9 @@ namespace
             }
     }
 
-    // The objects of `blob` that `known` has not got as a blob of their own,
-    // as pipeline.cpp makes it: measured, then written into a buffer of that
-    // size.
+    // The objects of `blob` that neither `known` nor `also` has got as a blob
+    // of their own, as pipeline.cpp makes it: measured, then written into a
+    // buffer of that size.
     struct Extracted
     {
         std::vector<uint8_t> blob;
@@ -351,16 +351,17 @@ namespace
         bool whole = false;
     };
 
-    Extracted ExtractNew(const uint8_t* blob, size_t size, const rules::KeySet& known)
+    Extracted ExtractNew(const uint8_t* blob, size_t size, const rules::KeySet& known,
+                         const rules::KeySet* also = nullptr)
     {
         Extracted out;
-        const rules::NewObjects measured = rules::MeasureNew(blob, size, known);
+        const rules::NewObjects measured = rules::MeasureNew(blob, size, known, also);
         out.objects = measured.objects;
         out.fresh = measured.fresh;
         out.whole = measured.whole;
         if (!measured.bytes) return out;
         out.blob.resize(measured.bytes);
-        if (!rules::WriteNew(blob, size, known, out.blob.data(), out.blob.size())) out.blob.clear();
+        if (!rules::WriteNew(blob, size, known, out.blob.data(), out.blob.size(), also)) out.blob.clear();
         return out;
     }
 
@@ -486,12 +487,122 @@ namespace
         Check(!ExtractNew(grownBlob.data(), 20, known).whole && ExtractNew(grownBlob.data(), 20, known).blob.empty(),
               "a copy shorter than the header is nothing");
 
-        // When the main file is written whole again.
+        // A delta the main file holds every object of -- what a start leaves
+        // that wrote the two as one file and ended before the delta was
+        // removed -- is told from one it lacks objects of.
+        const rules::KeySet deltaKeys = rules::KeysOf(delta.blob.data(), delta.blob.size());
+        const rules::KeySet grownKeys = rules::KeysOf(grownBlob.data(), grownBlob.size());
+        Check(deltaKeys.Size() == 7 && deltaKeys.NotIn(known) == 7 && grownKeys.NotIn(known) == 7,
+              "the delta's 7 objects are not in the main file it was written beside");
+        Check(deltaKeys.NotIn(grownKeys) == 0 && known.NotIn(grownKeys) == 0 && rules::KeySet().NotIn(known) == 0,
+              "and all of them are in a main file written whole since");
+
+        // What a write is (WhatToWrite): the file whole while it is under
+        // 16 MB, with no deltas kept, or from a copy that could not be
+        // walked; from there on what the main file lacks, whatever that
+        // comes to.
         constexpr uint64_t kMB = 1u << 20;
+        using rules::Write;
+        Check(rules::WhatToWrite(true, 0, true, 5) == Write::Whole &&
+                  rules::WhatToWrite(true, 16 * kMB - 1, true, 5) == Write::Whole,
+              "a main file under 16 MB, or none yet, is written whole");
+        Check(rules::WhatToWrite(false, 341 * kMB, true, 5) == Write::Whole &&
+                  rules::WhatToWrite(false, 341 * kMB, true, 0) == Write::Whole,
+              "and so is any with MW2_PIPELINE_CACHE_DELTA=0");
+        Check(rules::WhatToWrite(true, 341 * kMB, false, 5) == Write::Whole &&
+                  rules::WhatToWrite(true, 341 * kMB, false, 0) == Write::Whole,
+              "and one whose copy could not be walked to its last object");
+        Check(rules::WhatToWrite(true, 16 * kMB, true, 1) == Write::Delta &&
+                  rules::WhatToWrite(true, 341 * kMB, true, 104) == Write::Delta,
+              "from 16 MB on a write is what the main file lacks");
+        // The close that was given up on 14 Dec 2026 had the main file's
+        // 341 MB to write once its delta was large; a delta is a delta now
+        // however many objects it is, and the 10 s are never the main file's.
+        Check(rules::WhatToWrite(true, 341 * kMB, true, 68400) == Write::Delta,
+              "however many objects that is: the main file is not a close's to write again");
+        Check(rules::WhatToWrite(true, 341 * kMB, true, 0) == Write::Nothing, "and nothing where it lacks nothing");
+
+        // When the main file is written whole again: by a start that finds
+        // the delta grown (WholeAtStart).
         Check(rules::ConsolidateAt(0) == 16 * kMB && rules::ConsolidateAt(100 * kMB) == 16 * kMB &&
                   rules::ConsolidateAt(128 * kMB) == 16 * kMB && rules::ConsolidateAt(136 * kMB) == 17 * kMB &&
                   rules::ConsolidateAt(341 * kMB) == 341 * kMB / 8,
               "the delta goes into the main file at an eighth of it, 16 MB at the least");
+        Check(!rules::WholeAtStart(true, 341 * kMB, 0) && !rules::WholeAtStart(false, 341 * kMB, 0),
+              "a start that found no delta has nothing to put together");
+        Check(!rules::WholeAtStart(true, 341 * kMB, 341 * kMB / 8 - 1) &&
+                  rules::WholeAtStart(true, 341 * kMB, 341 * kMB / 8),
+              "a start writes the two as one file once the delta is an eighth of the main file");
+        Check(!rules::WholeAtStart(true, 49 * kMB, 16 * kMB - 1) && rules::WholeAtStart(true, 49 * kMB, 16 * kMB) &&
+                  rules::WholeAtStart(true, 0, 16 * kMB),
+              "16 MB at the least");
+        Check(rules::WholeAtStart(true, 341 * kMB, 2 * kMB, 2 * kMB) &&
+                  !rules::WholeAtStart(true, 341 * kMB, 2 * kMB - 1, 2 * kMB) &&
+                  !rules::WholeAtStart(true, 20 * kMB, 17 * kMB, 64 * kMB),
+              "or the size MW2_PIPELINE_CACHE_DELTA_KB names");
+        Check(rules::WholeAtStart(false, 341 * kMB, 1),
+              "with no deltas kept, one an earlier run left goes into the main file at once");
+
+        // The deltas are a chain: each write is of what no file holds, the
+        // main file's objects and those of the deltas written before it. A
+        // session of three writes over that main file: 3 new objects, 4 more,
+        // and nothing more.
+        {
+            std::vector<Object> first = main;
+            first.insert(first.begin() + 5, all.begin() + 40, all.begin() + 43);
+            const std::vector<uint8_t> firstBlob = MesaBlob(first);
+            rules::KeySet beside;
+            const Extracted one = ExtractNew(firstBlob.data(), firstBlob.size(), known, &beside);
+            Check(one.whole && one.objects == 43 && one.fresh == 3, "the first write of a session is the 3 objects it compiled");
+            beside.Join(rules::KeysOf(one.blob.data(), one.blob.size()));
+            Check(beside.Size() == 3, "which the next write knows a file to hold");
+
+            const Extracted two = ExtractNew(grownBlob.data(), grownBlob.size(), known, &beside);
+            std::vector<Object> second;
+            Check(two.whole && two.objects == 47 && two.fresh == 4 && MesaLoad(two.blob.data(), two.blob.size(), second) &&
+                      second.size() == 4,
+                  "the second is the 4 compiled since, not the 7 the main file lacks");
+            for (const Object& object : second)
+                Check(std::find(all.begin() + 43, all.end(), object) != all.end(), "each of them one of the last 4");
+            const rules::KeySet secondKeys = rules::KeysOf(two.blob.data(), two.blob.size());
+            Check(secondKeys.NotIn(known, &beside) == 4, "a delta holds what the files before it do not");
+            beside.Join(secondKeys);
+            Check(beside.Size() == 7 && beside.NotIn(grownKeys) == 0, "and the two deltas hold the 7 between them");
+            beside.Join(secondKeys);
+            Check(beside.Size() == 7, "joined twice an object is still one");
+
+            const Extracted three = ExtractNew(grownBlob.data(), grownBlob.size(), known, &beside);
+            Check(three.whole && three.fresh == 0 && three.blob.empty(), "a third write with nothing compiled is no file");
+
+            // A start loads the main file and every delta: all 47, each once.
+            std::vector<Object> loadedAll = main, firstLoaded;
+            Check(MesaLoad(one.blob.data(), one.blob.size(), firstLoaded) && firstLoaded.size() == 3, "the first delta loads");
+            loadedAll.insert(loadedAll.end(), firstLoaded.begin(), firstLoaded.end());
+            loadedAll.insert(loadedAll.end(), second.begin(), second.end());
+            bool each = loadedAll.size() == all.size();
+            for (const Object& object : all)
+                each = each && std::count(loadedAll.begin(), loadedAll.end(), object) == 1;
+            Check(each, "the main file and its two deltas are the 47 objects, each once");
+
+            // The deltas as one (a start that found too many, a write that
+            // found the chain full): all the main file lacks, which is what
+            // one delta alone always held; and the ones it replaces are then
+            // of no use, which is how a start tells what is left of them.
+            const rules::KeySet asOne = rules::KeysOf(delta.blob.data(), delta.blob.size());
+            Check(asOne.Size() == 7 && beside.NotIn(asOne) == 0 && asOne.NotIn(beside) == 0,
+                  "written as one, the deltas are the same 7 objects");
+            Check(secondKeys.NotIn(known, &asOne) == 0 && rules::KeysOf(one.blob.data(), one.blob.size()).NotIn(known, &asOne) == 0,
+                  "and a delta left beside it holds nothing the files before it lack");
+        }
+        Check(rules::DeltaJoinsChain(0) && rules::DeltaJoinsChain(1) && rules::DeltaJoinsChain(31) &&
+                  !rules::DeltaJoinsChain(32) && rules::kDeltaFilesMost == 32,
+              "a main file has 32 deltas at the most: the 33rd write is the first again, of all the main file lacks");
+        Check(!rules::DeltasAsOne(0) && !rules::DeltasAsOne(1) && !rules::DeltasAsOne(16) && rules::DeltasAsOne(17) &&
+                  rules::kDeltaFilesKept < rules::kDeltaFilesMost,
+              "a start leaves up to 16 deltas as they are and writes more as one");
+        // Their sizes together are what a start holds against an eighth of the main file.
+        Check(!rules::WholeAtStart(true, 341 * kMB, 5 * (8 * kMB)) && rules::WholeAtStart(true, 341 * kMB, 6 * (8 * kMB)),
+              "six deltas of 8 MB beside 341 MB are the main file's to take in, five are not");
     }
 
     void CopyRule()
@@ -547,26 +658,49 @@ namespace
     void PlayWriteRule()
     {
         constexpr uint64_t kMB = 1u << 20;
-        // The Switch's: 8 MB more than the file has, 120 s after the last
-        // write, with the compiling over for 3 s; in a level only 48 MB, and
-        // none of it before the 120 s.
+        // The Switch's: 1 MB more than the file has, 120 s after the last
+        // write, at a menu; in a level only 48 MB, and none of it before the
+        // 120 s.
         const rules::PlayWrite& s = rules::kSwitchPlayWrite;
-        Check(s.growthBytes == 8 * kMB && s.everyMs == 120000 && s.quietMs == 3000 && s.burstBytes == 48 * kMB &&
+        Check(s.growthBytes == kMB && s.everyMs == 120000 && s.quietMs == 0 && s.burstBytes == 48 * kMB &&
                   s.safePointsOnly,
               "the Switch's rule is the one the comment says");
-        Check(!rules::PlayWriteDue(s, 8 * kMB - 1, 200000, 60000), "8 MB less a byte are not worth a write");
-        Check(rules::PlayWriteDue(s, 8 * kMB, 120000, 3000), "8 MB, 120 s on, the compiling over for 3 s, between levels, are");
-        Check(!rules::PlayWriteDue(s, 8 * kMB, 119999, 60000), "not 120 s after the last write");
-        Check(!rules::PlayWriteDue(s, 8 * kMB, 200000, 2999), "not while the game is compiling");
-        Check(rules::PlayWriteDue(s, 48 * kMB, 120000, 0), "48 MB are, compiling or not, as a first run's compiles never stop");
-        Check(!rules::PlayWriteDue(s, 48 * kMB, 119999, 0), "but not within the 120 s");
-        Check(!rules::PlayWriteDue(s, 48 * kMB - 1, 200000, 2999), "and 48 MB less a byte, compiling, are not");
-        // In a level nothing is written but the 48 MB: the lobby and the
-        // scoreboard are where the card is not the title's.
-        Check(!rules::PlayWriteDue(s, 8 * kMB, 200000, 60000, true) && !rules::PlayWriteDue(s, 48 * kMB - 1, 200000, 60000, true),
+        Check(!rules::PlayWriteDue(s, kMB - 1, 200000, 60000), "1 MB less a byte is not worth a write");
+        Check(rules::PlayWriteDue(s, kMB, 120000, 60000), "1 MB, 120 s on, at a menu, is");
+        Check(!rules::PlayWriteDue(s, kMB, 119999, 60000), "not 120 s after the last write");
+        // A first run's workers compile through every lobby and scoreboard:
+        // with a wait for 3 s without a compile nothing was written before
+        // the 48 MB, 616 s into the run.
+        Check(rules::PlayWriteDue(s, kMB, 120000, 0) && rules::PlayWriteDue(s, 30 * kMB, 400000, 0),
+              "whether or not the game is compiling");
+        Check(!rules::PlayWriteDue(s, 48 * kMB, 119999, 0), "48 MB are not written within the 120 s either");
+        // In a level nothing is written but the 48 MB: a menu is where the
+        // card is not the title's.
+        Check(!rules::PlayWriteDue(s, kMB, 200000, 60000, true) && !rules::PlayWriteDue(s, 48 * kMB - 1, 200000, 60000, true),
               "no write of less than 48 MB while a level loads or is drawn, however quiet");
         Check(rules::PlayWriteDue(s, 48 * kMB, 120000, 0, true) && !rules::PlayWriteDue(s, 48 * kMB, 119999, 0, true),
               "48 MB are written in a level, 120 s after the last write");
+        // A rule that waits for the compiling to be over, as the Switch's did.
+        rules::PlayWrite quiet = s;
+        quiet.growthBytes = 8 * kMB;
+        quiet.quietMs = 3000;
+        Check(!rules::PlayWriteDue(quiet, 8 * kMB, 200000, 2999) && rules::PlayWriteDue(quiet, 8 * kMB, 200000, 3000) &&
+                  !rules::PlayWriteDue(quiet, 8 * kMB - 1, 200000, 60000),
+              "a rule with a quiet waits for it");
+        Check(rules::PlayWriteDue(quiet, 48 * kMB, 120000, 0) && !rules::PlayWriteDue(quiet, 48 * kMB - 1, 200000, 2999),
+              "unless its burst is unwritten");
+        // The copy a write in play is made from leaves the heap 128 MB.
+        Check(rules::RoomInPlay(50 * kMB + rules::kPlayHeadroomBytes, 50 * kMB) &&
+                  !rules::RoomInPlay(50 * kMB + rules::kPlayHeadroomBytes - 1, 50 * kMB) &&
+                  rules::kPlayHeadroomBytes == 128 * kMB,
+              "a copy is made in play where 128 MB of the heap stay free beside it");
+        Check(!rules::RoomInPlay(10 * kMB, 50 * kMB) && !rules::RoomInPlay(0, 1),
+              "and not where the heap has less than the copy");
+        // The cache of 341 MB: 961 MB of heap free at the first menu of a
+        // start, 431 MB three levels in.
+        Check(rules::RoomInPlay(961 * kMB, rules::CopyRoom(341 * kMB)) &&
+                  !rules::RoomInPlay(431 * kMB, rules::CopyRoom(341 * kMB)),
+              "a 341 MB cache has its copy at a start's first menu and not three levels in");
         // The phones write as soon as there is anything, as they always did.
         const rules::PlayWrite phones;
         Check(rules::PlayWriteDue(phones, 0, 0, 0) && rules::PlayWriteDue(phones, 1, 0, 0),
@@ -1258,6 +1392,41 @@ namespace
         Check(horizon.refused >= 3, "Horizon's rename was refused where a file was there, and the cache replaced"
                                     " all the same");
     }
+
+    // What is read back of a file just written, before it is put in place.
+    void ReadBackRule()
+    {
+        constexpr size_t kMB = size_t(1) << 20, kPiece = rules::kReadBackPiece;
+        // Every byte of a file of 1 MB or less, once and in order: what a
+        // session adds to a cache that has been played with (498,518 bytes
+        // on 14 Dec 2026).
+        for (const size_t bytes : { size_t(0), size_t(1), kPiece - 1, kPiece, kPiece + 1, size_t(498518), kMB - 1, kMB })
+        {
+            const rules::ReadBack plan{ bytes };
+            size_t at = 0;
+            bool inOrder = plan.Whole();
+            for (size_t i = 0; i < plan.Pieces(); i++)
+            {
+                inOrder = inOrder && plan.At(i) == at && plan.Count(i) > 0 && plan.Count(i) <= kPiece;
+                at += plan.Count(i);
+            }
+            Check(inOrder && at == bytes, "a file of " + std::to_string(bytes) + " bytes is read back whole");
+        }
+        // Of a larger one sixteen pieces: the first at its start, the last at
+        // its end, each further on than the one before and none past the end.
+        for (const size_t bytes : { kMB + 1, 8 * kMB, size_t(49) * kMB, size_t(349727310), size_t(1900) * kMB })
+        {
+            const rules::ReadBack plan{ bytes };
+            const size_t last = plan.Pieces() - 1;
+            bool ok = !plan.Whole() && plan.Pieces() == rules::kReadBackPieces && plan.At(0) == 0 &&
+                      plan.At(last) + plan.Count(last) == bytes;
+            for (size_t i = 0; i < plan.Pieces(); i++)
+                ok = ok && plan.Count(i) == kPiece && plan.At(i) + plan.Count(i) <= bytes &&
+                     (i == 0 || plan.At(i) >= plan.At(i - 1) + kPiece);
+            Check(ok, "a file of " + std::to_string(bytes) + " bytes is read back at its start, its end and"
+                      " fourteen places between");
+        }
+    }
 }
 
 int main()
@@ -1271,6 +1440,7 @@ int main()
     PlayWriteRule();
     FileProtocol();
     VerifiedWrite();
+    ReadBackRule();
     RealFiles();
     std::printf("pipeline cache: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

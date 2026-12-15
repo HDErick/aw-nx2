@@ -70,6 +70,11 @@ namespace vk::renderer
     // The title has begun loading a level (kernel/files.cpp, at its _load
     // fastfile; a level played again counts). Any thread.
     void LevelLoading();
+    // The title has begun loading the room its multiplayer menus are drawn
+    // over (Advanced Warfare's mp_vlobby_room; kernel/files.cpp): a level by
+    // its frames, and a menu to the pipeline cache's writes
+    // (vk::pipeline::InALevel) until the next LevelLoading. Any thread.
+    void LobbyLoading();
 
     // What the renderer keeps of what it has made, for the heartbeat's line
     // about who holds the heap (switch/crash_switch.cpp): the shaders handed

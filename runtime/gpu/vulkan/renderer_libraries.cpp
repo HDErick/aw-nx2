@@ -132,15 +132,24 @@ namespace
                Now() - g_lastWorldFrame.load(std::memory_order_relaxed) < 500;
     }
     // When the title last opened a level's _load fastfile (LevelLoading), until
-    // its world is drawn: a level is loading. A load that came to nothing, a
-    // player gone back to the lobby, is over after 3 minutes (the longest
-    // loads are 60 s).
+    // that level's world is drawn: a level is loading. The world drawn as the
+    // fastfile is opened is the level before, or the lobby's room, so it is
+    // a run of world frames begun after the load began that ends it
+    // (NoteFrame). A load that came to nothing, a player gone back to the
+    // lobby, is over after 3 minutes (the longest loads are 60 s).
     std::atomic<int64_t> g_levelLoadBegan{ 0 };
+    std::atomic<int64_t> g_worldRunBegan{ 0 };
     bool Loading()
     {
         const int64_t began = g_levelLoadBegan.load(std::memory_order_relaxed);
         return began != 0 && Now() - began < 180000;
     }
+    // The room Advanced Warfare's multiplayer menus are drawn over
+    // (mp_vlobby_room) is a level by its frames: the world is drawn, 570
+    // draws a frame, for as long as the player is in the menus, the lobby
+    // or a class's set-up. From the time the title opens that room's
+    // fastfiles (LobbyLoading) until it opens a level's _load.
+    std::atomic<bool> g_lobby{ false };
     // Checked again this often while play holds the work back.
     constexpr auto kRecheck = std::chrono::milliseconds(100);
 
@@ -502,10 +511,21 @@ namespace vk::renderer::detail
         const int64_t now = Now();
         // Half a second without the world is a loading screen or a menu.
         if (now - g_lastWorldFrame.load(std::memory_order_relaxed) >= 500)
+        {
             g_worldRun.store(0, std::memory_order_relaxed);
-        g_worldRun.fetch_add(1, std::memory_order_relaxed);
+            g_worldRunBegan.store(now, std::memory_order_relaxed);
+        }
+        const uint32_t run = g_worldRun.fetch_add(1, std::memory_order_relaxed) + 1;
         g_lastWorldFrame.store(now, std::memory_order_relaxed);
-        g_levelLoadBegan.store(0, std::memory_order_relaxed);
+        // The level that was loading is drawn: a run of the world begun
+        // after its load began, and long enough to be play (Playing). The
+        // frames of the level before, or of the lobby's room, drawn while the
+        // title opened the next level's fastfile, ended a load that had only
+        // begun, and the loading screen after them was a menu to the cache's
+        // writes.
+        const int64_t loadBegan = g_levelLoadBegan.load(std::memory_order_relaxed);
+        if (loadBegan && run >= 30 && g_worldRunBegan.load(std::memory_order_relaxed) >= loadBegan)
+            g_levelLoadBegan.store(0, std::memory_order_relaxed);
     }
 
     void StartPreparing()
@@ -653,7 +673,9 @@ void vk::renderer::PrepareShader(bool pixel, const uint32_t* code, size_t words)
 
 void vk::renderer::LevelLoading()
 {
-    // A level is loading, to the cache's writes (vk::pipeline::InALevel).
+    // A level is loading, to the cache's writes (vk::pipeline::InALevel),
+    // and the lobby's room is left.
+    g_lobby.store(false, std::memory_order_relaxed);
     g_levelLoadBegan.store(Now(), std::memory_order_relaxed);
     // MW2_RELEASE_PREPARED=1: the shaders compiled at earlier loads and not
     // drawn with since are let go of as the next level loads. Off everywhere.
@@ -708,11 +730,18 @@ void vk::renderer::LevelLoading()
 #endif
 }
 
-bool vk::pipeline::InALevel() { return Playing() || Loading(); }
+void vk::renderer::LobbyLoading()
+{
+    g_levelLoadBegan.store(0, std::memory_order_relaxed);
+    g_lobby.store(true, std::memory_order_relaxed);
+}
+
+bool vk::pipeline::InALevel() { return !g_lobby.load(std::memory_order_relaxed) && (Playing() || Loading()); }
 
 #else
 
 void vk::renderer::PrepareShader(bool, const uint32_t*, size_t) {}
 void vk::renderer::LevelLoading() {}
+void vk::renderer::LobbyLoading() {}
 
 #endif  // MW2_HAVE_VULKAN

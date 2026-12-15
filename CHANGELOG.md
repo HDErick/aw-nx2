@@ -84,16 +84,46 @@ port's changes, which this fork shares its runtime with, are in
   same is written as the cache it is, and whatever comes of a save that was
   due is a line of the log: written, not begun, given up or failed, each with
   what the file is then. The write has the first 10 of the system's 15 s
-  (`MW2_PIPELINE_CACHE_CLOSE_MS`): one that would not be done by then is not
-  begun, and one under way -- the close's, or one begun in play as the system
-  asks, which took up to 41 s under a level's own reads -- is given up at its
-  next 4 MB piece, with the file left whole as it was. The file is replaced
+  (`MW2_PIPELINE_CACHE_CLOSE_MS`) and is begun whatever the cache's size,
+  and one under way -- the close's, or one begun in play as the system asks,
+  which took up to 41 s under a level's own reads -- is given up at its next
+  4 MB piece, with the file left whole as it was. (It was begun only if it
+  would be done by then at 32 MB a second, which refused every cache over 319
+  MB: a console's of 325 MB was never written again.) The file is replaced
   through a `.partial` that no start reads, whatever its length, and a `.new`
   that is whole by its name (Horizon will not rename over a file, so the old
   one has to go first): a start removes the one and puts the other in place
-  (`runtime/gpu/vulkan/cache_file.h`). `tests/pipeline_cache_test.cpp` ends a
-  run at every operation of the write and of the two starts after it, on a
-  file system that renames over a file and on one that will not.
+  (`runtime/gpu/vulkan/cache_file.h`), and every write is read back before it
+  replaces the file (its length, its first and last 64 KB).
+  `tests/pipeline_cache_test.cpp` ends a run at every operation of the write
+  and of the two starts after it, on a file system that renames over a file
+  and on one that will not.
+
+- **The Switch's pipeline cache is a main file and a chain of small deltas
+  once it is large, and is written in play at a menu.** NVK answers every
+  creation with success, found or compiled (none of 2,559 creations a start
+  asked with the compile-required flag said so, and 2,172 of them took 117 ms
+  on average), so the phones' answer to a cache that grows, several files
+  asked one after the other, cannot work there: a start with the cache in a
+  closed file drew nothing for 77 s. One file written whole was left, and the
+  real cache of a console that had played for weeks, 341 MB, took 8.3 s of the
+  close's 10 to write for 391 KB of growth, and at the next close, the card at
+  31 MB a second instead of 41, was given up with 307 of 342 MB written, for
+  298 KB. From 16 MB on a write, in play or at the close, is now only the
+  objects no file holds yet, found by their keys in the copy of the driver's
+  blob, as `<file>.delta`, then `<file>.delta.1` and so on, and a start loads
+  them all; it is a start that writes the main file whole again, when the
+  deltas together have reached an eighth of it
+  (`MW2_PIPELINE_CACHE_DELTA_KB`), and removes them. At the console's own
+  clocks the close of a match on that cache wrote its 72 new objects, 317 KB,
+  in 72 ms and was done 787 ms after the system asked. In play the cache is
+  written at a menu (the lobby, a scoreboard) after 8 MB, 120 s and 3 s
+  without a compile, or in a level only when 48 MB are unwritten, in pieces
+  with a pause between them while a level is played
+  (`MW2_PIPELINE_CACHE_SAFE_POINTS`, `MW2_PIPELINE_CACHE_PACE_MS`), and only
+  where the heap has a block for the copy; the log says what was written and
+  when. [docs/rendering.md](docs/rendering.md#the-switchs-cache-a-main-file-and-a-delta-and-when-they-are-written)
+  has the measurements.
 
 ## 0.3.4
 

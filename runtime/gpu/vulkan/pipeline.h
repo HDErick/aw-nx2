@@ -215,10 +215,12 @@ namespace vk::pipeline
     int CreateGraphicsPipeline(const void* createInfo, void* pipeline, int* fromCache = nullptr);
     void SaveCache();
     // Whether a level is loading or its world is drawn (a run of world
-    // frames, the last of them within half a second), and not a menu, the
-    // lobby or a scoreboard: the Switch's cache is written in those, and in
-    // a level only when 48 MB of it are unwritten (pipeline_cache_rules.h,
-    // PlayWrite). Any thread (renderer_libraries.cpp).
+    // frames, the last of them within half a second), and not a menu, a
+    // film or the room Advanced Warfare's multiplayer menus are drawn over
+    // (vk::renderer::LobbyLoading): the Switch's cache is written in those,
+    // and in a level only when 48 MB of it are unwritten
+    // (pipeline_cache_rules.h, PlayWrite). Any thread
+    // (renderer_libraries.cpp).
     bool InALevel();
 #ifdef MW2_SWITCH
     // The HOME menu's close: the system asked the game to end `msAgo` ms
