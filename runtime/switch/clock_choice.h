@@ -253,6 +253,98 @@ namespace clocks
         return true;
     }
 
+    // hoc-clk takes an override into what it applies and shows at its next
+    // tick, 300 ms on at most: within a tick of a request it still shows what
+    // was there before. A look this long after a request has what hoc-clk
+    // made of it.
+    inline constexpr int64_t kHocSettledMs = 350;
+    // A give-back hoc-clk still does not show is asked this often, and then
+    // left to the next start (clocks.txt).
+    inline constexpr int kHocAsksMost = 3;
+
+    // At a give-back, with the override hoc-clk shows of the clock now:
+    // whether the one from before the game's is asked for again. The game's
+    // own shown is the plain case. The earlier one still shown is a give-back
+    // within a tick of the raise, which hoc-clk has yet to show: left unasked,
+    // that raise landed a moment later with nothing to take it back and the
+    // game behind the HOME menu, and the console kept the game's rates until
+    // it was restarted (HOME 146 ms after a film began: CPU 1785, GPU 921.6,
+    // memory 1600 MHz from then on, and taken for the player's own by every
+    // later start). Asked for while it is in place anyway, the earlier
+    // override changes nothing. Any other override is one the player set
+    // while the game held the clock, and stays his.
+    inline bool GiveBackHoc(uint32_t set, uint32_t before, uint32_t overrideNow)
+    {
+        return set && (overrideNow == set || overrideNow == before);
+    }
+
+    // One clock's give-back asked of hoc-clk, kept until a look a tick later
+    // has shown nothing of the game's left. Until then clocks.txt names it
+    // (Name), so that a game the system ends meanwhile is finished by the
+    // next start (UndoHoc).
+    class HocGiveBack
+    {
+    public:
+        enum class Seen
+        {
+            Gone,       // hoc-clk shows another override than the game's, or none: done
+            AskAgain,   // the game's is still there: `value` is asked for once more
+            Left,       // still there after kHocAsksMost requests: the next start's
+        };
+        // hoc-clk was asked for `before` in place of the game's `set`, at
+        // `nowMs` of a steady clock.
+        void Asked(uint32_t set, uint32_t before, int64_t nowMs)
+        {
+            set_ = set == before ? 0 : set;
+            before_ = before;
+            at_ = nowMs;
+            asks_ = 1;
+            left_ = false;
+        }
+        // The game asked for its own rate again: nothing to look for.
+        void Raised() { set_ = 0; }
+        // Not yet seen gone: clocks.txt names it.
+        bool Open() const { return set_ != 0; }
+        // Milliseconds until the look (0: due); -1 with none to come.
+        int64_t DueIn(int64_t nowMs) const
+        {
+            if (!set_ || left_) return -1;
+            return nowMs - at_ >= kHocSettledMs ? 0 : kHocSettledMs - (nowMs - at_);
+        }
+        // The look, once due, with the override hoc-clk shows.
+        Seen Look(uint32_t overrideNow, int64_t nowMs, uint32_t& value)
+        {
+            if (!set_ || overrideNow != set_)
+            {
+                set_ = 0;
+                return Seen::Gone;
+            }
+            if (asks_ >= kHocAsksMost)
+            {
+                left_ = true;
+                return Seen::Left;
+            }
+            ++asks_;
+            at_ = nowMs;
+            value = before_;
+            return Seen::AskAgain;
+        }
+        // In clocks.txt while open, as the clock the game held.
+        void Name(Left& left, Module module) const
+        {
+            if (!set_) return;
+            left.system[module] = before_;
+            left.set[module] = set_;
+        }
+        int Asks() const { return asks_; }
+
+    private:
+        uint32_t set_ = 0, before_ = 0;
+        int64_t at_ = 0;
+        int asks_ = 0;
+        bool left_ = false;
+    };
+
     // The system's performance configurations by number
     // (nn::apm::PerformanceConfiguration, as switchbrew's PTM services page
     // lists them; sys-clk and hoc-clk put "stock" back by the same table).
