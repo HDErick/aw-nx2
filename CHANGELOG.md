@@ -7,6 +7,45 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **Multiplayer and Exo Zombies: three of the campaign's levers for the
+  graphics chip on (`MW2_LEAN_VS`, `MW2_POST_SCENE`, `MW2_CHIP_CUTS`).** The
+  chip holds these programs' frames back at the console's own clocks as it
+  does the campaign's, and the campaign has had the three since December:
+  the vertex shaders drawn in the forms made for their draws (the outputs
+  their pixel shaders read and no others, no window transform where the
+  viewport's is on), the post effects drawn at the scene's size where the
+  scene is smaller than the frame (nearly all the time in these two, 58 % of
+  its width), and the colour table applied in one pass with no clear of a
+  depth target nothing was drawn into. The multiplayer programs had them off,
+  for they had not been measured there. On the console at its own clocks
+  (handheld, on the charger, 14 December 2026), the three and none taking
+  turns in one launch, each pair of turns compared: Exo Zombies' Outbreak (47
+  cycles) 28.5 to 21.9 ms of the graphics chip a frame (6.6 +- 0.9) and 30.3
+  to 28.0 ms a frame (2.3 +- 0.9), 33 to 36 frames a second on average, the
+  seconds under 30 frames a second 44 % to 27 %; multiplayer on Terrace and
+  Retreat (77 cycles) 18.9 to 15.1 ms of the chip (3.7 +- 0.3) and 21.4 to
+  20.8 ms a frame (0.6 +- 0.3), its slowest seconds not faster, for there the
+  renderer's own thread holds the frame back, not the chip. One lever at a
+  time, the turns of one lever drew scenes of other sizes than the turns they
+  were compared with, so only standing still, where the scene is the same,
+  says which does what: the vertex shaders' forms carry most of it. No draw
+  is left out or added. Standing still with the scene held at 58 % of its
+  width (frames the game dumped, the levers taking turns of eight frames),
+  the forms and the colour table change nothing at rest: a frame with them
+  on differs from the frames beside it with them off by what two frames of
+  one arm differ by (1.1 and 0.9 against 1.0 of 255 on Terrace, three to five
+  frames apart). The post effects at the scene's size move the whole picture
+  up and to the left, by 1.0 pixel across and 1.1 down on Terrace and 0.6 and
+  0.7 at Outbreak's spawn, and the same frames then differ by 2.9 of 255 and
+  1.4 (against 1.0 and 0.6); the move is toward where the whole-size scene
+  puts the picture, from which the title's own pass at 58 % leaves it 0.7
+  across and 0.9 down. A form
+  is one more library and pipeline: after eight different maps in one launch
+  the heap's gap between its large pieces and malloc's was 119 MB, against
+  202 on v0.3.4, and nothing ran out. `MW2_LEAN_VS=0`, `MW2_POST_SCENE=0` and
+  `MW2_CHIP_CUTS=0` in `.env` turn them off; one `.env` serves the campaign
+  and both multiplayer programs, and the launcher has no setting for them.
+
 - **Clocks: Handheld boost, the graphics chip at 460.8 MHz in the hand (off
   unless you choose it).** In the hand the console gives a game the graphics
   chip at 307.2 MHz, and that is what this game waits for most there: in

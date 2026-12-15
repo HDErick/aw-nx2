@@ -1040,9 +1040,9 @@ void horizon::ApplyDefaults()
     // colour table in one pass with no clear of an untouched depth target
     // (MW2_CHIP_CUTS, -0.9 ms): 44.6 ms and 23 fps together. Where the
     // renderer's thread holds the frame back instead (the street below the
-    // owner's checkpoint, 31 fps) the rate stays as it was. Not measured in the
-    // multiplayer programs, so theirs stay off. A line in .env with 0 turns
-    // each off.
+    // owner's checkpoint, 31 fps) the rate stays as it was. The multiplayer
+    // programs' own measurements are with their defaults, below. A line in
+    // .env with 0 turns each off.
     setenv("MW2_VIEW_CULL", "1", 0);
     setenv("MW2_POST_SCENE", "1", 0);
     setenv("MW2_CHIP_CUTS", "all", 0);
@@ -1087,6 +1087,35 @@ void horizon::ApplyDefaults()
     // without, and where the chip sets it (Atlas's play, 48 frames a second)
     // it waits for room the chip does not have. 0 in .env turns it off.
     setenv("MW2_SCENE_SHARPEN", "40", 0);
+#else
+    // The multiplayer programs and Exo Zombies (awmp, awmp17). The graphics
+    // chip holds their frames back at the console's own clocks as well, so
+    // they take three of the campaign's levers: the vertex shaders' forms
+    // (MW2_LEAN_VS, above), the post effects at the scene's size
+    // (MW2_POST_SCENE) and the colour table in one pass with no clear of a
+    // depth target nothing was drawn into (MW2_CHIP_CUTS). Measured on the
+    // console taking turns, the three and none, in one launch (handheld,
+    // 14 December 2026, 47 and 77 cycles of turns): Exo Zombies' Outbreak
+    // 6.6 +- 0.9 ms off the chip's 28.5 a frame and 2.3 +- 0.9 off the
+    // frame's 30.3, the seconds under 30 frames a second 44% to 27%;
+    // multiplayer on Terrace and Retreat 3.7 +- 0.3 ms off the chip's 18.9
+    // and 0.6 +- 0.3 off the frame's 21.4, its slowest seconds not faster,
+    // where the renderer's own thread holds the frame back. No draw is left
+    // out or added, and the forms and the colour table change nothing at
+    // rest; the post effects at the scene's size move the picture, 0.6 to 1.1
+    // pixels up and to the left, to where a whole-size scene puts it (frames
+    // the game dumped standing still with the scene at 58% of its width). Not
+    // measured lever by lever in play: single-lever turns drew scenes of
+    // other sizes than the turns they were compared with. 0 in .env turns
+    // each off.
+    setenv("MW2_LEAN_VS", "1", 0);
+    setenv("MW2_POST_SCENE", "1", 0);
+    setenv("MW2_CHIP_CUTS", "all", 0);
+    // Left off: MW2_VIEW_CULL leaves draws out, and on top of the three the
+    // renderer's own thread's levers (MW2_TEXTURE_DESTROYER,
+    // MW2_TEXTURE_TRUST_WATCH, MW2_WATCH_WIDE) and the cull with the balance
+    // made no difference to the frame (+0.1 +- 0.8 and +0.2 +- 0.9 ms, the
+    // same Terrace twice, 14 December 2026).
 #endif
     LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s, post effects %s, no MSAA %s, no shadow %s,"
          " host-order vertices %s, adaptive %s, detail bias %s",
