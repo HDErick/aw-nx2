@@ -2428,6 +2428,29 @@ namespace
         Check(run.console.Own() && run.filmChanges.size() == 2 && run.filmChanges[1].why == "the game is paused",
               "the checkpoint's box: given back, the game is paused: " + FilmSaid(run));
     }
+
+    // A rate the last run left in hoc-clk, which the start has just asked it
+    // to drop, shows there until hoc-clk's next tick: not the player's.
+    void TheLastRunsLeftoverIsNotThePlayers()
+    {
+        const uint32_t own = 1785000000u;
+        loadboost::PlayersClock cpu;
+        cpu.Undone(own, 0);
+        Check(cpu.Before(own) == 0 && cpu.Pending(),
+              "4 ms after the start undid the last run's 1785 MHz hoc-clk still shows it: not the player's");
+        cpu.Seen(0);
+        Check(!cpu.Pending() && cpu.Before(0) == 0, "hoc-clk shows it gone: no override of the player's");
+        Check(cpu.Before(own) == own, "1785 MHz shown after that is the player's own");
+
+        loadboost::PlayersClock gpu;
+        gpu.Undone(921600000u, 768000000u);
+        Check(gpu.Before(921600000u) == 768000000u,
+              "the override from before the last run is the player's while the leftover still shows");
+        Check(gpu.Before(768000000u) == 768000000u, "and once hoc-clk shows it again");
+
+        loadboost::PlayersClock plain;
+        Check(plain.Before(own) == own, "nothing undone: what hoc-clk shows at the first read is the player's");
+    }
 }
 
 int main()
@@ -2451,6 +2474,7 @@ int main()
     APauseOverACutscene();
     ALevelRightAfterTheMenu();
     TheBoostsOwnRateIsNotThePlayers();
+    TheLastRunsLeftoverIsNotThePlayers();
     TheFilmBoostInInduction(16);
     TheFilmBoostInInduction(100);
     TheFilmBoostForALoad(16);

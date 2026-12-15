@@ -705,6 +705,16 @@ namespace loadboost
             pending_ = false;
         }
         void GaveBack() { pending_ = own_ != 0; }
+        // The start asked hoc-clk to take `own`, a rate the last run left
+        // there, back for `player`, the override from before that run: until
+        // hoc-clk shows it gone (its next tick), `own` is not the player's.
+        void Undone(uint32_t own, uint32_t player)
+        {
+            read_ = true;
+            player_ = player;
+            own_ = own;
+            pending_ = own != 0;
+        }
         // hoc-clk's override of this clock read at another moment (every two
         // seconds while a give-back is pending): once it no longer shows the
         // boost's rate, the give-back has landed.

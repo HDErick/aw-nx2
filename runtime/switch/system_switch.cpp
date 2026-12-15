@@ -90,14 +90,32 @@ namespace
     // clock_choice.h's Left: there while the game holds changed clocks.
     const char* LeftFile() { return home::At("clocks.txt"); }
 
+    int64_t SteadyMs() { return int64_t(armTicksToNs(armGetSystemTick()) / 1000000ull); }
+
+    // What the file says now ("" with none): a give-back whose clocks stay
+    // named until hoc-clk is seen to have taken them writes nothing anew.
+    // A fixed buffer and no std::string: the way out after a fault comes
+    // through here on the faulting thread, where the heap is not to be
+    // trusted, and with the file as it should be it then only compares.
+    char g_leftText[clocks::kLeftBytes]{};
+
     void WriteLeft(const clocks::Left& left)
     {
+        char text[clocks::kLeftBytes];
+        const size_t size = clocks::Write(left, text, sizeof text);
+        if (std::strcmp(text, g_leftText) == 0) return;
         if (FILE* file = std::fopen(LeftFile(), "w"))
         {
-            const std::string text = clocks::Write(left);
-            std::fwrite(text.data(), 1, text.size(), file);
+            std::fwrite(text, 1, size, file);
             std::fclose(file);
+            std::memcpy(g_leftText, text, sizeof text);
         }
+    }
+
+    void RemoveLeft()
+    {
+        std::remove(LeftFile());
+        g_leftText[0] = 0;
     }
 
     // Horizon-OC's hoc-clk puts every clock it did not set itself back to
@@ -111,6 +129,9 @@ namespace
     constexpr u32 kHocGetApiVersion = 0, kHocGetContext = 2, kHocSetOverride = 8;
     u32 g_hocBefore[clocks::kModules]{};   // the overrides in place before the game's (0: none)
     int g_clockChanges = 0;   // the changes logged (KeepClocks)
+    // The give-backs asked of hoc-clk that no look has yet shown taken
+    // (clock_choice.h's HocGiveBack), a clock each.
+    clocks::HocGiveBack g_hocGiven[clocks::kModules];
 
     // A request for a service no one has registered waits until one does;
     // Atmosphère's sm answers whether it is there (65100).
@@ -166,18 +187,33 @@ namespace
         return top;
     }
 
-    // What clocks.txt says while the game holds the clocks.
+    // What clocks.txt says: the clocks the game holds, and those it has
+    // asked hoc-clk to take back and not yet seen taken.
     clocks::Left Holding()
     {
         clocks::Left left;
         left.hoc = g_hocOpen;
         left.docked = horizon::Docked();
+        const uint32_t held = g_clocksSet.load();
         for (int m = 0; m < clocks::kModules; m++)
         {
-            left.system[m] = g_hocOpen ? g_hocBefore[m] : g_clocks[m].held.system[left.docked];
-            left.set[m] = g_clocks[m].held.wanted;
+            if (held & loadboost::Bit(clocks::Module(m)))
+            {
+                left.system[m] = g_hocOpen ? g_hocBefore[m] : g_clocks[m].held.system[left.docked];
+                left.set[m] = g_clocks[m].held.wanted;
+            }
+            else if (g_hocOpen)
+                g_hocGiven[m].Name(left, clocks::Module(m));
         }
         return left;
+    }
+
+    // clocks.txt as Holding has it, and none once that names no clock.
+    void KeepLeft()
+    {
+        const clocks::Left left = Holding();
+        if (left.set[clocks::kCpu] || left.set[clocks::kGpu] || left.set[clocks::kMemory]) WriteLeft(left);
+        else RemoveLeft();
     }
 
     // MW2_CLOCKS=gpu460, the launcher's Handheld boost: the graphics chip at
@@ -253,7 +289,7 @@ namespace
         if (R_FAILED(rc))
         {
             g_handheldHeld.store(false);
-            std::remove(LeftFile());
+            RemoveLeft();
             LOGW("clocks: the system's apm does not take the handheld configuration %08X (result %08X%s): the"
                  " console's own clocks", unsigned(clocks::kHandheldBoost), unsigned(rc),
                  horizon::Docked() ? ", asked while docked" : "");
@@ -299,7 +335,7 @@ namespace
                  " asks again", unsigned(g_handheldBefore), unsigned(rc));
             return;
         }
-        std::remove(LeftFile());
+        RemoveLeft();
         if (horizon::Docked())
         {
             LOGI("clocks: given back to the system: its handheld configuration %08X again (docked: no clock changes)",
@@ -320,8 +356,9 @@ namespace
     // his), a rate set through clkrst to the system's latest own. A clock it
     // did not take is the system's and is not touched. False: it held none of
     // them. First on every way out (RestoreClocks, every clock), and when the
-    // load boost or the film boost ends (theirs); clocks.txt goes once the
-    // game holds nothing.
+    // load boost or the film boost ends (theirs). What is asked of hoc-clk
+    // stays in clocks.txt until a look a tick later has shown it taken
+    // (ConfirmGiveBacks); the file goes once the game holds nothing.
     bool PutClocksBack(uint32_t mask)
     {
         const uint32_t mine = g_clocksSet.fetch_and(~mask) & mask;
@@ -329,21 +366,84 @@ namespace
         const bool docked = horizon::Docked();
         u32 now[clocks::kModules]{};
         const bool read = g_hocOpen && ReadHocOverrides(now);
-        const clocks::Left held = Holding();
         for (Clock& clock : g_clocks)
         {
             const clocks::Module module = clocks::Module(&clock - g_clocks);
             if (!(mine & loadboost::Bit(module)) || !clock.open || !clock.held.wanted) continue;
-            u32 before = g_hocBefore[module];
+            const u32 before = g_hocBefore[module];
             if (g_hocOpen)
             {
-                if (!read || clocks::UndoHoc(held, module, now[module], before)) HocOverride(clock, before);
+                if (!read || clocks::GiveBackHoc(clock.held.wanted, before, now[module]))
+                {
+                    HocOverride(clock, before);
+                    g_hocGiven[module].Asked(clock.held.wanted, before, SteadyMs());
+                }
             }
             else if (const u32 hz = clocks::GiveBack(clock.held, docked))
                 clkrstSetClockRate(&clock.session, hz);
         }
-        if (!g_clocksSet.load()) std::remove(LeftFile());
+        KeepLeft();
         return true;
+    }
+
+    // The look a tick after a give-back was asked of hoc-clk (clock_choice.h's
+    // HocGiveBack): the game's rate still shown there is asked away once
+    // more, and clocks.txt goes once nothing of the game's is left. `wait`:
+    // until the looks are due and have shown the end, on the way behind the
+    // HOME menu and on the way out, after which no frame comes to look again.
+    void ConfirmGiveBacks(bool wait)
+    {
+        if (!g_hocOpen) return;
+        for (;;)
+        {
+            int64_t soonest = -1, latest = -1;
+            const int64_t from = SteadyMs();
+            for (const clocks::HocGiveBack& given : g_hocGiven)
+            {
+                const int64_t in = given.DueIn(from);
+                if (in < 0) continue;
+                soonest = soonest < 0 ? in : std::min(soonest, in);
+                latest = std::max(latest, in);
+            }
+            if (latest < 0) return;
+            if (wait)
+            {
+                if (latest > 0) svcSleepThread(latest * 1000000ll);
+            }
+            else if (soonest > 0)
+                return;
+            u32 shown[clocks::kModules]{};
+            // Not readable: clocks.txt stays, for the next start.
+            if (!ReadHocOverrides(shown)) return;
+            const int64_t now = SteadyMs();
+            bool again = false;
+            for (Clock& clock : g_clocks)
+            {
+                const clocks::Module module = clocks::Module(&clock - g_clocks);
+                clocks::HocGiveBack& given = g_hocGiven[module];
+                if (given.DueIn(now) != 0) continue;
+                u32 value = 0;
+                switch (given.Look(shown[module], now, value))
+                {
+                case clocks::HocGiveBack::Seen::Gone:
+                    break;
+                case clocks::HocGiveBack::Seen::AskAgain:
+                    HocOverride(clock, value);
+                    again = true;
+                    LOGW("clocks: hoc-clk still showed the game's %s override of %.1f MHz a tick after it was asked"
+                         " to take it back; asked again (request %d)",
+                         ClockName(clock), shown[module] / 1e6, given.Asks());
+                    break;
+                case clocks::HocGiveBack::Seen::Left:
+                    LOGW("clocks: hoc-clk still shows the game's %s override of %.1f MHz, asked %d times to take it"
+                         " back; clocks.txt is kept, and the next start asks again",
+                         ClockName(clock), shown[module] / 1e6, given.Asks());
+                    break;
+                }
+            }
+            KeepLeft();
+            if (!again || !wait) return;
+        }
     }
 
     // The load boost and the film boost (runtime/load_boost.h): the CPU, and
@@ -363,6 +463,18 @@ namespace
     // boost raised anything (load_boost.h's PlayersClock): what hoc-clk shows
     // right after a give-back is still the boost's own rate.
     loadboost::PlayersClock g_boostPlayer[clocks::kModules];
+
+    // The overrides hoc-clk held before the game's, which a give-back asks
+    // for again: what it shows, less a last run's leftover that this start
+    // has asked it to drop and that it shows until its next tick
+    // (PutBackLeft, PlayersClock's Undone).
+    bool ReadHocBefore(u32 out[clocks::kModules])
+    {
+        if (!ReadHocOverrides(out)) return false;
+        for (int m = 0; m < clocks::kModules; m++) out[m] = g_boostPlayer[m].Before(out[m]);
+        return true;
+    }
+
     u64 g_boostGaveAt[clocks::kModules]{};   // armGetSystemTick of the last give-back asked of hoc-clk
     // The clocks' state is the presenter's (KeepClocks, the boosts' rules)
     // and the HOME menu's thread's (WatchHome's give-back): one at a time.
@@ -472,6 +584,7 @@ namespace
             {
                 HocOverride(clock, clock.held.wanted);
                 g_boostPlayer[module].Raised(clock.held.wanted);
+                g_hocGiven[module].Raised();
             }
             else
             {
@@ -492,6 +605,25 @@ namespace
                      clock.held.wanted / 1e6);
         }
         if (moved) WriteLeft(Holding());
+        // The way out began on another thread while this raise was on its
+        // way (a fault or an exit there: RestoreClocks waits for no lock,
+        // as the thread it runs on may be the one that holds it). Its
+        // give-back may have gone out before the requests above, and the
+        // last request is the one that stays: so the thread that asked for
+        // the raise takes it back itself, and looks at it as every way out
+        // does. RestoreClocks stores g_clocksEnding before it gives back,
+        // and this reads it after the raise is asked: in whichever order
+        // the two threads ran, a give-back follows the raise
+        // (clock_choice.h's RaisedIntoTheEnd, every order in
+        // tests/clock_choice_test.cpp).
+        if (clocks::RaisedIntoTheEnd(g_clocksEnding, g_clocksSet, take))
+        {
+            PutClocksBack(take);
+            ConfirmGiveBacks(true);
+            LOGW("clocks: the game began to end while a raise was on its way (%s): taken back at once", line);
+            line[0] = 0;
+            return 0;
+        }
         g_boostHeld |= take;
         g_clockCheck = armGetSystemTick();
         return take;
@@ -521,8 +653,6 @@ namespace
             clock.seen = clock.before;
             at = Say(line, size, at, "%sthe %s's own %.1f", at ? ", " : "", ClockName(clock), clock.before / 1e6);
         }
-        // What a boost still holds stays in clocks.txt.
-        if (g_clocksSet.load()) WriteLeft(Holding());
         g_clockCheck = armGetSystemTick();
         return give;
     }
@@ -575,7 +705,7 @@ namespace
         char text[160]{};
         std::fread(text, 1, sizeof text - 1, file);
         std::fclose(file);
-        std::remove(LeftFile());
+        RemoveLeft();
         clocks::Left left;
         if (!clocks::Read(text, left))
         {
@@ -635,6 +765,9 @@ namespace
                     u32 before = 0;
                     if (!clocks::UndoHoc(left, module, now[module], before)) continue;
                     HocOverride(clock, before);
+                    g_boostPlayer[module].Undone(now[module], before);
+                    // What BoostTake's "given back ... ms ago" counts from.
+                    g_boostGaveAt[module] = armGetSystemTick();
                     LOGW("clocks: the last run ended with hoc-clk's %s override at its %.1f MHz; %s again",
                          ClockName(clock), now[module] / 1e6, before ? "the one before it" : "none");
                 }
@@ -710,6 +843,9 @@ namespace
             LogPower();
         }
         if (g_boost) loadboost::Poll();
+        // Not once the way out has begun: it looks at its give-backs itself,
+        // on its own thread, and two threads must not work on one look.
+        if (!g_clocksEnding.load()) ConfirmGiveBacks(false);
         if (now - g_clockCheck < armNsToTicks(2000000000ull)) return;
         g_clockCheck = now;
         // A boost's give-back has landed once hoc-clk no longer shows its rate
@@ -764,8 +900,6 @@ namespace
     // that hears of the HOME menu, before the system is let suspend the game.
     std::atomic<bool> g_watching{ false };
 
-    int64_t SteadyMs() { return int64_t(armTicksToNs(armGetSystemTick()) / 1000000ull); }
-
     // The time the process has spent suspended, up to a constant; -1 where
     // the system does not count it.
     int64_t SuspendedMs()
@@ -809,6 +943,16 @@ namespace
             if (landed) break;
             svcSleepThread(50000000);
         }
+        // Within a tick of the raise hoc-clk had yet to show it, and no rate
+        // had risen for the loop above to see fall: the look a tick after the
+        // give-back is taken here, as no frame comes once the system has
+        // suspended the game.
+        ConfirmGiveBacks(true);
+        char hocText[80] = "";
+        u32 hocNow[clocks::kModules]{};
+        if (g_hocOpen && ReadHocOverrides(hocNow))
+            std::snprintf(hocText, sizeof hocText, "; hoc-clk's overrides %.1f / %.1f / %.1f MHz (0: none)",
+                          hocNow[clocks::kCpu] / 1e6, hocNow[clocks::kGpu] / 1e6, hocNow[clocks::kMemory] / 1e6);
         char rates[96];
         int at = 0;
         for (Clock& clock : g_clocks)
@@ -818,10 +962,11 @@ namespace
             at = Say(rates, sizeof rates, at, "%s%s %.1f", at ? ", " : "", ClockName(clock), hz / 1e6);
         }
         if (given)
-            LOGI("clocks: behind the HOME menu: %s MHz, read %.0f ms after the give-back; the system may suspend the"
-                 " game now", rates, armTicksToNs(armGetSystemTick() - from) / 1e6);
+            LOGI("clocks: behind the HOME menu: %s MHz, read %.0f ms after the give-back%s; the system may suspend"
+                 " the game now", rates, armTicksToNs(armGetSystemTick() - from) / 1e6, hocText);
         else
-            LOGI("clocks: behind the HOME menu: %s MHz, nothing raised; the system may suspend the game now", rates);
+            LOGI("clocks: behind the HOME menu: %s MHz, nothing raised%s; the system may suspend the game now", rates,
+                 hocText);
         return was;
     }
 
@@ -1167,7 +1312,7 @@ void horizon::SetClocks()
         g_hocOpen = !skipHoc && HasService("hoc:clk") && R_SUCCEEDED(smGetService(&g_hoc, "hoc:clk"));
         // What hoc-clk holds now is what it gets back at exit; not known, it
         // is not asked for anything (its override would be lost).
-        if (g_hocOpen && !ReadHocOverrides(g_hocBefore))
+        if (g_hocOpen && !ReadHocBefore(g_hocBefore))
         {
             LOGW("clocks: Horizon-OC's hoc-clk answers in a way not known here, so what it holds now could not be"
                  " given back at exit: %s is not asked for, and the clocks stay Horizon-OC's",
@@ -1369,9 +1514,13 @@ void horizon::RestoreClocks()
     // The handheld boost (gpu460) is given back first on every way out, as its
     // clocks.txt is left for the next start to undo (PutBackLeft, UndoApm).
     GiveHandheldBack();
+    // Stored before anything is given back: a raise on its way on the
+    // presenter's thread reads it once it is asked and takes itself back
+    // (BoostTake), so it cannot land after this give-back and stay.
     g_clocksEnding.store(true);
     loadboost::Stop();
     const bool held = PutClocksBack(kAllClocks);
+    ConfirmGiveBacks(true);
     loadboost::Report();
     if (!held) return;
     // Read back for the log. hoc-clk puts its own rates back on its next

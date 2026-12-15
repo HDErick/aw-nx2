@@ -27,6 +27,7 @@
 //     The override is read where each fork's structure keeps it.
 #include "switch/clock_choice.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -870,6 +871,327 @@ namespace
         NextStartAfterBoost(hand, ended.file);
         Check(hand.Own(), "strict apm: the run's configuration asked once more, then the one before it, puts it back");
     }
+
+    // hoc-clk as a give-back meets it: an override asked for is in what it
+    // shows and applies from its next tick on, the ticks 300 ms apart.
+    struct HocTicks
+    {
+        uint32_t asked, shown;
+        int64_t now = 0;
+        explicit HocTicks(uint32_t held) : asked(held), shown(held) {}
+        void Ask(uint32_t hz) { asked = hz; }
+        void Pass(int64_t ms)
+        {
+            if ((now + ms) / 300 != now / 300) shown = asked;
+            now += ms;
+        }
+    };
+
+    // system_switch.cpp's BoostTake, PutClocksBack and ConfirmGiveBacks for
+    // one clock.
+    struct BoostGame
+    {
+        HocTicks& tool;
+        uint32_t set, before;
+        clocks::HocGiveBack given;
+        BoostGame(HocTicks& t, uint32_t s) : tool(t), set(s), before(t.shown) {}
+        void Raise()
+        {
+            tool.Ask(set);
+            given.Raised();
+        }
+        void Back()
+        {
+            if (!clocks::GiveBackHoc(set, before, tool.shown)) return;
+            tool.Ask(before);
+            given.Asked(set, before, tool.now);
+        }
+        void Look()
+        {
+            if (given.DueIn(tool.now) != 0) return;
+            uint32_t value = 0;
+            if (given.Look(tool.shown, tool.now, value) == clocks::HocGiveBack::Seen::AskAgain) tool.Ask(value);
+        }
+    };
+
+    void TheGiveBackWithinATick()
+    {
+        const uint32_t set = 1785000000u;
+        const auto mhz = [](uint32_t hz) { return std::to_string(hz / 1000000) + " MHz"; };
+
+        // The settled rule, right at the next start, asked for nothing where
+        // hoc-clk had yet to show the raise: it landed, and stayed.
+        {
+            HocTicks tool(0);
+            tool.Pass(40);
+            tool.Ask(set);
+            tool.Pass(146);
+            clocks::Left left;
+            left.hoc = true;
+            left.set[clocks::kCpu] = set;
+            uint32_t value = 0;
+            if (clocks::UndoHoc(left, clocks::kCpu, tool.shown, value)) tool.Ask(value);
+            tool.Pass(1000);
+            Check(tool.shown == set, "HOME 146 ms after a raise, by the settled rule: the raise lands after it, " +
+                                         mhz(tool.shown));
+        }
+
+        // The same moment with the give-back's own rule.
+        {
+            HocTicks tool(0);
+            BoostGame game(tool, set);
+            tool.Pass(40);
+            game.Raise();
+            tool.Pass(146);
+            Check(tool.shown == 0, "146 ms after a raise hoc-clk still shows no override");
+            game.Back();
+            Check(tool.asked == 0 && game.given.Open(), "asked to take it back all the same, and kept open");
+            // Ended by the system now: clocks.txt names it, and the next start asks again.
+            clocks::Left left, found;
+            left.hoc = true;
+            game.given.Name(left, clocks::kCpu);
+            uint32_t value = 9;
+            Check(clocks::Read(clocks::Write(left).c_str(), found) && found.set[clocks::kCpu] == set &&
+                      clocks::UndoHoc(found, clocks::kCpu, set, value) && value == 0,
+                  "open, it is in clocks.txt: a raise that lands after all is undone by the next start");
+            tool.Pass(100);
+            game.Look();
+            Check(game.given.Open() && game.given.DueIn(tool.now) == clocks::kHocSettledMs - 100,
+                  "no look before a tick has passed");
+            tool.Pass(clocks::kHocSettledMs - 100);
+            game.Look();
+            tool.Pass(1000);
+            Check(tool.shown == 0 && !game.given.Open(), "HOME 146 ms after a raise: no override left, " +
+                                                             mhz(tool.shown) + ", and closed by the look");
+            clocks::Left none;
+            game.given.Name(none, clocks::kCpu);
+            Check(none.set[clocks::kCpu] == 0, "closed, it is in clocks.txt no more");
+        }
+
+        // The plain case: the raise long shown.
+        {
+            HocTicks tool(0);
+            BoostGame game(tool, set);
+            game.Raise();
+            tool.Pass(2000);
+            game.Back();
+            tool.Pass(clocks::kHocSettledMs);
+            game.Look();
+            Check(tool.shown == 0 && !game.given.Open(), "a raise long shown: given back and closed");
+        }
+
+        // The player's own override from before the game is what comes back,
+        // within a tick of the raise and after it.
+        for (const int64_t after : { int64_t(146), int64_t(2000) })
+        {
+            HocTicks tool(1224000000u);
+            BoostGame game(tool, set);
+            tool.Pass(40);
+            game.Raise();
+            tool.Pass(after);
+            game.Back();
+            tool.Pass(clocks::kHocSettledMs);
+            game.Look();
+            tool.Pass(1000);
+            Check(tool.shown == 1224000000u && !game.given.Open(),
+                  "the player's 1224 MHz from before the game is back " + std::to_string(after) +
+                      " ms after a raise, " + mhz(tool.shown));
+        }
+
+        // A slider the player moved while the game held the clock stays his.
+        {
+            HocTicks tool(0);
+            BoostGame game(tool, set);
+            game.Raise();
+            tool.Pass(1000);
+            tool.Ask(1581000000u);
+            tool.Pass(300);
+            game.Back();
+            tool.Pass(1000);
+            Check(tool.shown == 1581000000u && !game.given.Open(), "a slider moved during the raise stays, " +
+                                                                        mhz(tool.shown));
+        }
+
+        // Raised again within the tick of a give-back: the game's, and no look takes it away.
+        {
+            HocTicks tool(0);
+            BoostGame game(tool, set);
+            game.Raise();
+            tool.Pass(1000);
+            game.Back();
+            tool.Pass(100);
+            game.Raise();
+            tool.Pass(clocks::kHocSettledMs);
+            game.Look();
+            tool.Pass(1000);
+            Check(tool.shown == set && !game.given.Open(), "raised again 100 ms after a give-back: held, " +
+                                                               mhz(tool.shown));
+        }
+
+        // A give-back hoc-clk did not take is asked again by the look, and
+        // after kHocAsksMost requests left to the next start.
+        {
+            HocTicks tool(0);
+            BoostGame game(tool, set);
+            game.Raise();
+            tool.Pass(1000);
+            game.Back();
+            tool.asked = set;
+            tool.Pass(clocks::kHocSettledMs);
+            game.Look();
+            Check(tool.asked == 0 && game.given.Open() && game.given.Asks() == 2,
+                  "still the game's a tick after the give-back: asked again");
+            tool.Pass(clocks::kHocSettledMs);
+            game.Look();
+            Check(tool.shown == 0 && !game.given.Open(), "the second request taken: closed");
+
+            HocTicks deaf(0);
+            BoostGame other(deaf, set);
+            other.Raise();
+            deaf.Pass(1000);
+            other.Back();
+            for (int look = 0; look < clocks::kHocAsksMost + 2; ++look)
+            {
+                deaf.asked = set;
+                deaf.Pass(clocks::kHocSettledMs);
+                other.Look();
+            }
+            clocks::Left left;
+            other.given.Name(left, clocks::kCpu);
+            Check(other.given.Asks() == clocks::kHocAsksMost && other.given.DueIn(deaf.now) < 0 && other.given.Open() &&
+                      left.set[clocks::kCpu] == set,
+                  "never taken: asked " + std::to_string(clocks::kHocAsksMost) +
+                      " times, then left in clocks.txt for the next start");
+        }
+
+        // Nothing of the game's to give back, nothing asked.
+        Check(!clocks::GiveBackHoc(0, 0, 0) && clocks::GiveBackHoc(set, 0, set) && clocks::GiveBackHoc(set, 0, 0) &&
+                  !clocks::GiveBackHoc(set, 0, 1581000000u),
+              "the give-back's rule: the game's or the earlier one shown, asked; another, not");
+    }
+
+    // system_switch.cpp's BoostTake on the presenter's thread against
+    // RestoreClocks on another (a fault or an exit there, which waits for no
+    // lock): one clock, the steps of each as that code takes them.
+    struct EndingGame
+    {
+        static constexpr uint32_t kSet = 1785000000u, kBefore = 0;
+        HocTicks tool{ kBefore };
+        std::atomic<uint32_t> held{ 0 };
+        std::atomic<bool> ending{ false };
+        clocks::HocGiveBack given;
+        bool raising = false;
+
+        // PutClocksBack: what is held is taken, asked back and looked at later.
+        void Back()
+        {
+            if (!(held.fetch_and(~1u) & 1) || !clocks::GiveBackHoc(kSet, kBefore, tool.shown)) return;
+            tool.Ask(kBefore);
+            given.Asked(kSet, kBefore, tool.now);
+        }
+        // The raise: no end begun; the clock marked held and clocks.txt
+        // written; hoc-clk asked; the look at the end after it (`looks`: with
+        // it, as the code is; without, as it was).
+        void Raise(int step, bool looks)
+        {
+            if (step == 0) raising = !ending.load();
+            if (!raising) return;
+            if (step == 1) held.fetch_or(1);
+            if (step == 2)
+            {
+                tool.Ask(kSet);
+                given.Raised();
+            }
+            if (step == 3 && looks && clocks::RaisedIntoTheEnd(ending, held, 1)) Back();
+        }
+        // The way out: the end begun; the give-back.
+        void End(int step)
+        {
+            if (step == 0) ending.store(true);
+            if (step == 1) Back();
+        }
+        // ConfirmGiveBacks at an end: every look that is due, then the file.
+        void LooksToTheEnd()
+        {
+            for (int64_t due; (due = given.DueIn(tool.now)) >= 0;)
+            {
+                tool.Pass(due);
+                uint32_t value = 0;
+                if (given.Look(tool.shown, tool.now, value) == clocks::HocGiveBack::Seen::AskAgain) tool.Ask(value);
+            }
+            tool.Pass(1000);
+        }
+        // clocks.txt still names the clock (Holding, KeepLeft).
+        bool Named() const { return (held.load() & 1) || given.Open(); }
+    };
+
+    void TheRaiseIntoTheEnd()
+    {
+        constexpr int kRaise = 4, kEnd = 2;
+        // Every order of the raise's four steps and the way out's two: bit n
+        // of `order` set, the way out takes the nth turn.
+        int orders = 0, stayed = 0, stayedUnnamed = 0, stayedBefore = 0, unnamedBefore = 0;
+        for (int looks = 0; looks < 2; ++looks)
+            for (int order = 0; order < 1 << (kRaise + kEnd); ++order)
+            {
+                int turns = 0;
+                for (int n = 0; n < kRaise + kEnd; ++n) turns += order >> n & 1;
+                if (turns != kEnd) continue;
+                EndingGame game;
+                game.tool.Pass(40);
+                for (int n = 0, raise = 0, end = 0; n < kRaise + kEnd; ++n)
+                    if (order >> n & 1)
+                        game.End(end++);
+                    else
+                        game.Raise(raise++, looks != 0);
+                game.LooksToTheEnd();
+                const bool raised = game.tool.shown != EndingGame::kBefore;
+                if (looks)
+                {
+                    ++orders;
+                    stayed += raised;
+                    stayedUnnamed += raised && !game.Named();
+                }
+                else
+                {
+                    stayedBefore += raised;
+                    unnamedBefore += raised && !game.Named();
+                }
+            }
+        Check(orders == 15 && stayed == 0 && stayedUnnamed == 0,
+              "a raise on its way as the game ends on another thread: given back in every order of the two");
+        // What the look after the raise is for: without it the raise stays in
+        // some orders, and in some of those with no clocks.txt for the next
+        // start (the way out's request went first, and its look was called
+        // off by the raise).
+        Check(stayedBefore > 0 && unnamedBefore > 0 && unnamedBefore < stayedBefore,
+              "the same without the look after the raise: the raise stays, in some orders with no clocks.txt");
+
+        // No end begun: nothing is taken back, the raise stands.
+        std::atomic<bool> ending{ false };
+        std::atomic<uint32_t> held{ 1 };
+        Check(clocks::RaisedIntoTheEnd(ending, held, 1) == 0 && held.load() == 1,
+              "a raise with no end begun: kept");
+        // An end begun and the way out already took the clock: held again
+        // for the give-back; nothing raised, nothing to do.
+        ending.store(true);
+        held.store(0);
+        Check(clocks::RaisedIntoTheEnd(ending, held, 5) == 5 && held.load() == 5 &&
+                  clocks::RaisedIntoTheEnd(ending, held, 0) == 0,
+              "a raise into the end: its clocks held again and given back by the raising thread");
+
+        // clocks.txt's line into a buffer is the line the string has.
+        clocks::Left left{};
+        left.hoc = true;
+        left.system[clocks::kCpu] = 1020000000u;
+        left.set[clocks::kCpu] = 1785000000u;
+        char line[clocks::kLeftBytes];
+        const size_t length = clocks::Write(left, line, sizeof line);
+        char small[8];
+        Check(clocks::Write(left) == line && length == std::strlen(line) && line[length - 1] == '\n' &&
+                  clocks::Write(left, small, sizeof small) == 7 && small[7] == 0 && clocks::Write(left, small, 0) == 0,
+              "clocks.txt's line into a buffer: the same line, ended, cut where the buffer ends");
+    }
 }
 
 int main()
@@ -893,6 +1215,8 @@ int main()
     }
     TheContext();
     TheOverride();
+    TheGiveBackWithinATick();
+    TheRaiseIntoTheEnd();
     TheHandheldBoost();
     std::printf("clock choice: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
