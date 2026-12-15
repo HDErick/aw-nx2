@@ -1101,12 +1101,13 @@ void horizon::ApplyDefaults()
     // multiplayer on Terrace and Retreat 3.7 +- 0.3 ms off the chip's 18.9
     // and 0.6 +- 0.3 off the frame's 21.4, its slowest seconds not faster,
     // where the renderer's own thread holds the frame back. No draw is left
-    // out or added; standing still, frames with the three on differ from
-    // those beside them with all off by 0.2 to 0.8 of 255 more than two
-    // frames of one arm do (what moves), and the post effects at the scene's
-    // size moved edges by more in screenshots at one spawn. Not measured
-    // lever by lever in play: single-lever turns drew scenes of other sizes
-    // than the turns they were compared with. 0 in .env turns each off.
+    // out or added, and the forms and the colour table change nothing at
+    // rest; the post effects at the scene's size move the picture, 0.6 to 1.1
+    // pixels up and to the left, to where a whole-size scene puts it (frames
+    // the game dumped standing still with the scene at 58% of its width). Not
+    // measured lever by lever in play: single-lever turns drew scenes of
+    // other sizes than the turns they were compared with. 0 in .env turns
+    // each off.
     setenv("MW2_LEAN_VS", "1", 0);
     setenv("MW2_POST_SCENE", "1", 0);
     setenv("MW2_CHIP_CUTS", "all", 0);

@@ -29,13 +29,17 @@ port's changes, which this fork shares its runtime with, are in
   time, the turns of one lever drew scenes of other sizes than the turns they
   were compared with, so only standing still, where the scene is the same,
   says which does what: the vertex shaders' forms carry most of it. No draw
-  is left out or added, and the picture is the same but for what moves:
-  standing still on Terrace and at Outbreak's spawn, frames the game dumped
-  with the three on differ from those beside them with all off by 0.2 to 0.8
-  of 255 more than two frames of one arm do (the weapon's sway, the airship,
-  the rain; nothing at rest changes); in screenshots at one Terrace spawn the
-  post effects at the scene's size moved edges by more, 5.1 of 255 against
-  2.8. A form
+  is left out or added. Standing still with the scene held at 58 % of its
+  width (frames the game dumped, the levers taking turns of eight frames),
+  the forms and the colour table change nothing at rest: a frame with them
+  on differs from the frames beside it with them off by what two frames of
+  one arm differ by (1.1 and 0.9 against 1.0 of 255 on Terrace, three to five
+  frames apart). The post effects at the scene's size move the whole picture
+  up and to the left, by 1.0 pixel across and 1.1 down on Terrace and 0.6 and
+  0.7 at Outbreak's spawn, and the same frames then differ by 2.9 of 255 and
+  1.4 (against 1.0 and 0.6); the move is toward where the whole-size scene
+  puts the picture, from which the title's own pass at 58 % leaves it 0.7
+  across and 0.9 down. A form
   is one more library and pipeline: after eight different maps in one launch
   the heap's gap between its large pieces and malloc's was 119 MB, against
   202 on v0.3.4, and nothing ran out. `MW2_LEAN_VS=0`, `MW2_POST_SCENE=0` and
