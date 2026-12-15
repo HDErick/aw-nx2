@@ -120,12 +120,21 @@ namespace vk::pipeline::cache_file
         std::string m_why;
     };
 
+    // What a write is checked by when nothing else is asked.
+    struct NoVerify
+    {
+        bool operator()(const std::string&) const { return true; }
+    };
+
     // `first` and then `rest` as the new contents of `path`, `pieceBytes` to
     // a write. `goOn()` is asked before every piece; false gives the write
-    // up.
-    template <class Files, class GoOn>
+    // up. Once the file is closed, `verify(partial)` is asked what the card
+    // holds: false (it is not as long as it was meant to be, or its head or
+    // its tail are not the bytes that were written) fails the write with
+    // `path` as it was, and nothing is put in place that was not read back.
+    template <class Files, class GoOn, class Verify = NoVerify>
     Result Replace(Files& files, const std::string& path, const void* first, size_t firstBytes, const void* rest,
-                   size_t restBytes, GoOn&& goOn, size_t pieceBytes = kPieceBytes)
+                   size_t restBytes, GoOn&& goOn, size_t pieceBytes = kPieceBytes, Verify&& verify = Verify{})
     {
         Result result;
         const std::string partial = PartialOf(path);
@@ -179,6 +188,13 @@ namespace vk::pipeline::cache_file
         if (!files.Close(f))
         {
             failed("it could not be closed");
+            files.Remove(partial);
+            return result;
+        }
+        if (!verify(partial))
+        {
+            failed("what the card holds is not what was written");
+            result.why = "its length, head or tail read back differ";
             files.Remove(partial);
             return result;
         }

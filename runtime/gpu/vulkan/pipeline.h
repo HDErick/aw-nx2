@@ -214,13 +214,18 @@ namespace vk::pipeline
     // cache to itself.
     int CreateGraphicsPipeline(const void* createInfo, void* pipeline, int* fromCache = nullptr);
     void SaveCache();
+    // Whether a level is loading or its world is drawn (a run of world
+    // frames, the last of them within half a second), and not a menu, the
+    // lobby or a scoreboard: the Switch's cache is written in those, and in
+    // a level only when 48 MB of it are unwritten (pipeline_cache_rules.h,
+    // PlayWrite). Any thread (renderer_libraries.cpp).
+    bool InALevel();
 #ifdef MW2_SWITCH
     // The HOME menu's close: the system asked the game to end `msAgo` ms
     // ago. From here on the cache's write is held to the part of the
     // system's 15 s that is its own (pipeline_cache_rules.h), the one under
-    // way on the saver's thread as much as the close's: before it is begun
-    // it has to fit, and one that is begun is given up, its file as it was,
-    // when that time is gone.
+    // way on the saver's thread as much as the close's: one that is begun is
+    // given up, its file as it was, when that time is gone.
     void CloseAsked(uint32_t msAgo);
     // The cache as the run leaves it at that close: written whatever
     // SaveCache's waits say (it is still only written when it holds more

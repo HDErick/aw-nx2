@@ -18,10 +18,11 @@
 //     a copy the driver calls incomplete is a cache and is written (CopyRoom,
 //     CopyTaken): taken for a failure, it was a save dropped without a word.
 //   * At the Switch's close from the HOME menu the cache's write has the
-//     first 10 of the system's 15 s (WriteFitsTheClose, WriteGoesOn): the
-//     caches the console has shown are begun from any close seen, one that
-//     would not be done by then is not, and one that is begun is given up
-//     at its next piece when the time is gone.
+//     first 10 of the system's 15 s (WriteGoesOn): a write is begun
+//     whatever the cache's size, and one that is begun is given up at its
+//     next piece when the time is gone. While the game is played the cache
+//     is written when PlayWriteDue says so: between levels, and in a level
+//     only when 48 MB of it are unwritten.
 //   * The file is replaced so that a run ending at any point of the write
 //     leaves a whole cache for the next start: the one that was there, or
 //     the new one (runtime/gpu/vulkan/cache_file.h). Held here to files in
@@ -340,6 +341,159 @@ namespace
             }
     }
 
+    // The objects of `blob` that `known` has not got as a blob of their own,
+    // as pipeline.cpp makes it: measured, then written into a buffer of that
+    // size.
+    struct Extracted
+    {
+        std::vector<uint8_t> blob;
+        uint64_t objects = 0, fresh = 0;
+        bool whole = false;
+    };
+
+    Extracted ExtractNew(const uint8_t* blob, size_t size, const rules::KeySet& known)
+    {
+        Extracted out;
+        const rules::NewObjects measured = rules::MeasureNew(blob, size, known);
+        out.objects = measured.objects;
+        out.fresh = measured.fresh;
+        out.whole = measured.whole;
+        if (!measured.bytes) return out;
+        out.blob.resize(measured.bytes);
+        if (!rules::WriteNew(blob, size, known, out.blob.data(), out.blob.size())) out.blob.clear();
+        return out;
+    }
+
+    // The cache as a main file and a delta (pipeline_cache_rules.h): the
+    // objects of a blob that the main file's keys do not have, as a blob of
+    // their own.
+    void DeltaRule()
+    {
+        // 47 objects of every length (some empty, words off a multiple of 8);
+        // the main file has the first 40 and a session added the other 7,
+        // which the driver's blob has among them, not at the end.
+        std::vector<Object> all;
+        for (uint32_t i = 0; i < 47; i++)
+        {
+            Object object;
+            object.type = int32_t(i % 3) - 1;
+            object.key.assign(1 + i % 23, uint8_t(i));
+            object.data.assign((i * 37) % 101, uint8_t(0x80 | i));
+            all.push_back(object);
+        }
+        all[17].data.assign(5000, 0x5A);
+        const std::vector<Object> main(all.begin(), all.begin() + 40);
+        std::vector<Object> grown = all;
+        std::rotate(grown.begin() + 3, grown.begin() + 40, grown.begin() + 41);   // one of the new ones early
+        std::rotate(grown.begin() + 20, grown.begin() + 41, grown.begin() + 43);
+        std::rotate(grown.begin() + 33, grown.end() - 1, grown.end());            // and one in front of the last
+        const std::vector<uint8_t> mainBlob = MesaBlob(main), grownBlob = MesaBlob(grown);
+
+        bool whole = false;
+        const rules::KeySet known = rules::KeysOf(mainBlob.data(), mainBlob.size(), &whole);
+        Check(whole && known.Size() == 40, "the main file's 40 objects are 40 keys");
+
+        const Extracted delta = ExtractNew(grownBlob.data(), grownBlob.size(), known);
+        std::vector<Object> expected;
+        for (const Object& object : grown)
+            if (std::find(main.begin(), main.end(), object) == main.end()) expected.push_back(object);
+        Check(delta.whole && delta.objects == 47 && delta.fresh == 7 && expected.size() == 7,
+              "7 of the driver's 47 objects are not in the main file");
+        std::vector<Object> loaded;
+        Check(MesaLoad(delta.blob.data(), delta.blob.size(), loaded) && loaded == expected,
+              "the delta loads as a blob of its own and holds those 7, in the blob's order, as they were");
+        Check(std::memcmp(delta.blob.data(), grownBlob.data(), rules::kDriverHeaderBytes) == 0,
+              "with the driver's own header");
+        const Stream streamed = StreamOf(delta.blob, 256, delta.blob.size());
+        Check(streamed.streamed.whole && streamed.loaded == expected, "and streams as the main file does");
+
+        // The main file and the delta are the driver's blob: every object, once.
+        std::vector<Object> both = main;
+        both.insert(both.end(), loaded.begin(), loaded.end());
+        bool every = both.size() == all.size();
+        for (const Object& object : all) every = every && std::find(both.begin(), both.end(), object) != both.end();
+        Check(every, "the main file's objects and the delta's are all 47");
+
+        // Nothing new, and everything new.
+        const Extracted none = ExtractNew(mainBlob.data(), mainBlob.size(), known);
+        Check(none.whole && none.objects == 40 && none.fresh == 0 && none.blob.empty(), "no new object is no blob");
+        const rules::KeySet empty;
+        const Extracted every2 = ExtractNew(grownBlob.data(), grownBlob.size(), empty);
+        loaded.clear();
+        Check(every2.fresh == 47 && MesaLoad(every2.blob.data(), every2.blob.size(), loaded) && loaded == grown &&
+                  every2.blob == grownBlob,
+              "with no keys known the delta is the blob, byte for byte");
+        // WriteNew writes what was measured and nothing else: not into a buffer of another size, not from a
+        // blob that is not the one measured.
+        {
+            const rules::NewObjects m = rules::MeasureNew(grownBlob.data(), grownBlob.size(), known);
+            std::vector<uint8_t> to(m.bytes + 8, 0xCC);
+            Check(rules::WriteNew(grownBlob.data(), grownBlob.size(), known, to.data(), m.bytes) &&
+                      std::equal(delta.blob.begin(), delta.blob.end(), to.begin()) && to[m.bytes] == 0xCC,
+                  "WriteNew gives the bytes MeasureNew counted, and no more");
+            Check(!rules::WriteNew(grownBlob.data(), grownBlob.size(), known, to.data(), m.bytes - 1) &&
+                      !rules::WriteNew(grownBlob.data(), grownBlob.size(), known, to.data(), m.bytes + 1) &&
+                      !rules::WriteNew(mainBlob.data(), mainBlob.size(), known, to.data(), m.bytes),
+                  "and refuses a buffer of another size, or no new object");
+        }
+
+        // The keys read as the stream reads them: a main file loaded a piece at a time gives the same.
+        rules::KeySet seenKeys;
+        {
+            size_t at = 0;
+            const rules::Streamed r = rules::StreamMesaBlob(
+                mainBlob.size(), 300,
+                [&](void* to, size_t n) {
+                    if (n > mainBlob.size() - at) return false;
+                    if (n) std::memcpy(to, mainBlob.data() + at, n);
+                    at += n;
+                    return true;
+                },
+                [](const uint8_t*, size_t) {},
+                [&](const uint8_t* head, const uint8_t* key, size_t keySize) {
+                    seenKeys.Add(rules::ObjectKeyHash(head, key, keySize));
+                });
+            seenKeys.Seal();
+            Check(r.whole && seenKeys.Size() == 40, "a stream of the main file tells of its 40 objects");
+        }
+        bool same = true;
+        for (const Object& object : main)
+        {
+            uint32_t words[3] = { uint32_t(object.type), uint32_t(object.key.size()), uint32_t(object.data.size()) };
+            same = same && seenKeys.Has(rules::ObjectKeyHash(reinterpret_cast<const uint8_t*>(words), object.key.data(),
+                                                             object.key.size())) &&
+                   known.Has(rules::ObjectKeyHash(reinterpret_cast<const uint8_t*>(words), object.key.data(),
+                                                  object.key.size()));
+        }
+        Check(same, "and its keys are the ones the walk of the blob gives");
+
+        // An object is its type and its key: not its data, not its length.
+        const uint32_t a[3] = { 1, 4, 10 }, b[3] = { 1, 4, 99 }, c[3] = { 2, 4, 10 };
+        const uint8_t key[4] = { 9, 8, 7, 6 };
+        Check(rules::ObjectKeyHash(reinterpret_cast<const uint8_t*>(a), key, 4) ==
+                  rules::ObjectKeyHash(reinterpret_cast<const uint8_t*>(b), key, 4) &&
+                  rules::ObjectKeyHash(reinterpret_cast<const uint8_t*>(a), key, 4) !=
+                      rules::ObjectKeyHash(reinterpret_cast<const uint8_t*>(c), key, 4),
+              "an object is its type and its key");
+
+        // A blob cut inside an object: the objects before it are still found, and said not to be whole.
+        const std::vector<uint8_t> cut(grownBlob.begin(), grownBlob.end() - 1);
+        const Extracted cutDelta = ExtractNew(cut.data(), cut.size(), known);
+        Check(!cutDelta.whole && cutDelta.objects == 46, "a copy cut inside its last object gives the 46 before it");
+        bool cutWhole = true;
+        rules::KeysOf(cut.data(), cut.size(), &cutWhole);
+        Check(!cutWhole, "and its keys say so");
+        Check(!ExtractNew(grownBlob.data(), 20, known).whole && ExtractNew(grownBlob.data(), 20, known).blob.empty(),
+              "a copy shorter than the header is nothing");
+
+        // When the main file is written whole again.
+        constexpr uint64_t kMB = 1u << 20;
+        Check(rules::ConsolidateAt(0) == 16 * kMB && rules::ConsolidateAt(100 * kMB) == 16 * kMB &&
+                  rules::ConsolidateAt(128 * kMB) == 16 * kMB && rules::ConsolidateAt(136 * kMB) == 17 * kMB &&
+                  rules::ConsolidateAt(341 * kMB) == 341 * kMB / 8,
+              "the delta goes into the main file at an eighth of it, 16 MB at the least");
+    }
+
     void CopyRule()
     {
         constexpr size_t kMB = size_t(1) << 20;
@@ -371,31 +525,12 @@ namespace
     void CloseRule()
     {
         constexpr uint64_t kMB = 1u << 20;
-        // The closes of 3 and 4 Dec 2026 came to the write 0.1 to 1 s after
-        // the request, with 105 to 250 MB to write.
-        for (const uint64_t megabytes : { 105u, 148u, 189u, 219u, 250u })
-            for (const uint64_t elapsed : { 0u, 100u, 300u, 700u, 1000u })
-                Check(rules::WriteFitsTheClose(megabytes * kMB, elapsed),
-                      std::to_string(megabytes) + " MB, " + std::to_string(elapsed) + " ms after the request, is begun");
-        // 178 MB counts as 5.7 s at 32 MB a second: it has to begin within
-        // 4.3 s of the request to be done 10 s after it.
-        Check(rules::WriteFitsTheClose(178 * kMB, 4300), "178 MB begun 4.3 s after the request is written");
-        Check(!rules::WriteFitsTheClose(178 * kMB, 4400), "178 MB begun 4.4 s after the request is not");
-        Check(!rules::WriteFitsTheClose(400 * kMB, 0), "400 MB is not written at a close");
-        Check(rules::WriteFitsTheClose(312 * kMB, 0) && !rules::WriteFitsTheClose(313 * kMB, 0),
-              "the most a close writes at once is 312 MB");
-        Check(rules::WriteFitsTheClose(0, 10000) && !rules::WriteFitsTheClose(0, 10001),
-              "nothing is begun once the write's 10 s are gone");
-        // Later or larger never fits where sooner or smaller did not.
-        bool ordered = true;
-        for (uint64_t megabytes = 0; megabytes <= 512; megabytes += 16)
-            for (uint64_t elapsed = 0; elapsed <= 15000; elapsed += 500)
-                if (!rules::WriteFitsTheClose(megabytes * kMB, elapsed))
-                    ordered = ordered && !rules::WriteFitsTheClose((megabytes + 16) * kMB, elapsed) &&
-                              !rules::WriteFitsTheClose(megabytes * kMB, elapsed + 500);
-        Check(ordered, "a write that does not fit does not fit later or larger");
-
-        // A write under way goes on to its next piece until the time is gone.
+        // A write is begun whenever there is time, whatever the cache's size:
+        // WriteGoesOn is the only question the close asks (pipeline.cpp,
+        // SaveCache), before the copy and at every piece. The cache of 325 MB
+        // a player's console had on 14 Dec 2026 was refused by an estimate at
+        // 32 MB a second, and the 341 MB the same card holds a month on was
+        // written in 5.85 s.
         Check(rules::WriteGoesOn(0) && rules::WriteGoesOn(9999), "a write goes on through the 10 s it has");
         Check(!rules::WriteGoesOn(10000) && !rules::WriteGoesOn(14000), "and is given up from then on");
         // What follows it -- the piece at the card, at the slowest the card
@@ -405,9 +540,52 @@ namespace
         Check(rules::kCloseWriteMs + 2 * (piece + 500) <= rules::kCloseAllowedMs,
               "the write's time leaves the rest of the close twice what it takes");
         // MW2_PIPELINE_CACHE_CLOSE_MS: another time for it.
-        Check(rules::WriteFitsTheClose(8 * kMB, 0, 300) && !rules::WriteFitsTheClose(16 * kMB, 0, 300) &&
-                  rules::WriteGoesOn(299, 300) && !rules::WriteGoesOn(300, 300),
-              "the write's time can be set");
+        Check(rules::WriteGoesOn(299, 300) && !rules::WriteGoesOn(300, 300), "the write's time can be set");
+    }
+
+    // When the cache is written while the game is played (pipeline_cache_rules.h).
+    void PlayWriteRule()
+    {
+        constexpr uint64_t kMB = 1u << 20;
+        // The Switch's: 8 MB more than the file has, 120 s after the last
+        // write, with the compiling over for 3 s; in a level only 48 MB, and
+        // none of it before the 120 s.
+        const rules::PlayWrite& s = rules::kSwitchPlayWrite;
+        Check(s.growthBytes == 8 * kMB && s.everyMs == 120000 && s.quietMs == 3000 && s.burstBytes == 48 * kMB &&
+                  s.safePointsOnly,
+              "the Switch's rule is the one the comment says");
+        Check(!rules::PlayWriteDue(s, 8 * kMB - 1, 200000, 60000), "8 MB less a byte are not worth a write");
+        Check(rules::PlayWriteDue(s, 8 * kMB, 120000, 3000), "8 MB, 120 s on, the compiling over for 3 s, between levels, are");
+        Check(!rules::PlayWriteDue(s, 8 * kMB, 119999, 60000), "not 120 s after the last write");
+        Check(!rules::PlayWriteDue(s, 8 * kMB, 200000, 2999), "not while the game is compiling");
+        Check(rules::PlayWriteDue(s, 48 * kMB, 120000, 0), "48 MB are, compiling or not, as a first run's compiles never stop");
+        Check(!rules::PlayWriteDue(s, 48 * kMB, 119999, 0), "but not within the 120 s");
+        Check(!rules::PlayWriteDue(s, 48 * kMB - 1, 200000, 2999), "and 48 MB less a byte, compiling, are not");
+        // In a level nothing is written but the 48 MB: the lobby and the
+        // scoreboard are where the card is not the title's.
+        Check(!rules::PlayWriteDue(s, 8 * kMB, 200000, 60000, true) && !rules::PlayWriteDue(s, 48 * kMB - 1, 200000, 60000, true),
+              "no write of less than 48 MB while a level loads or is drawn, however quiet");
+        Check(rules::PlayWriteDue(s, 48 * kMB, 120000, 0, true) && !rules::PlayWriteDue(s, 48 * kMB, 119999, 0, true),
+              "48 MB are written in a level, 120 s after the last write");
+        // The phones write as soon as there is anything, as they always did.
+        const rules::PlayWrite phones;
+        Check(rules::PlayWriteDue(phones, 0, 0, 0) && rules::PlayWriteDue(phones, 1, 0, 0),
+              "a phone's cache is written whenever it is asked");
+        // A write that is due stays due as the cache grows and time goes by.
+        bool ordered = true;
+        for (uint64_t unsaved = 0; unsaved <= 64 * kMB; unsaved += kMB)
+            for (uint64_t since = 0; since <= 240000; since += 5000)
+                for (uint64_t compile = 0; compile <= 10000; compile += 500)
+                    for (const bool inLevel : { false, true })
+                        if (rules::PlayWriteDue(s, unsaved, since, compile, inLevel))
+                            ordered = ordered && rules::PlayWriteDue(s, unsaved + kMB, since, compile, inLevel) &&
+                                      rules::PlayWriteDue(s, unsaved, since + 5000, compile, inLevel);
+        Check(ordered, "a write that is due stays due as the cache grows and time goes by");
+        // Paced, a write of 48 MB in a level pauses 2.4 s in all, in pieces a fraction of the close's.
+        Check((48 * kMB / rules::kPlayPieceBytes) * rules::kPlayPauseMs <= 3000,
+              "the pauses of a 48 MB write in a level come to three seconds at most");
+        Check(rules::kPlayPieceBytes <= vk::pipeline::cache_file::kPieceBytes / 4,
+              "a piece in a level is a fraction of the close's");
     }
 
     namespace file = vk::pipeline::cache_file;
@@ -875,6 +1053,63 @@ namespace
         }
     }
 
+    // A write that is read back before it is put in place (cache_file.h,
+    // Replace): what the card holds is asked about once, of the `.partial`,
+    // after the file is closed, and an answer of no puts nothing in place.
+    void VerifiedWrite()
+    {
+        const std::vector<uint8_t> old = File(Payload(52, 0x11));
+        const std::vector<uint8_t> payload = Payload(100, 0x77);
+        const std::vector<uint8_t> head = Head(payload.size());
+        for (const bool renameReplaces : { true, false })
+            for (const bool holds : { true, false })
+            {
+                const std::string where = std::string(holds ? " (the card holds it" : " (the card does not hold it") +
+                                          (renameReplaces ? ", a rename that replaces)" : ", Horizon's rename)");
+                FakeFiles files;
+                files.renameReplaces = renameReplaces;
+                files.files[kCache] = old;
+                int asked = 0, closedWhenAsked = 0;
+                std::string of;
+                const file::Result result = file::Replace(
+                    files, kCache, head.data(), head.size(), payload.data(), payload.size(), [] { return true; },
+                    kTestPiece, [&](const std::string& partial) {
+                        asked++;
+                        of = partial;
+                        closedWhenAsked = int(files.open.empty());
+                        return holds && files.files.at(partial).size() == head.size() + payload.size();
+                    });
+                Check(asked == 1 && of == kPartial, "the card is asked about the .partial, once" + where);
+                Check(closedWhenAsked == 1, "and after it is closed" + where);
+                if (holds)
+                {
+                    Check(result.how == file::Wrote::Done && files.files.at(kCache) == File(payload),
+                          "a file the card holds is put in place" + where);
+                    continue;
+                }
+                Check(result.how == file::Wrote::Failed && std::string(result.step).find("not what was written") !=
+                                                               std::string::npos,
+                      "a file it does not is a failed write that says so" + where);
+                Check(files.files.at(kCache) == old, "the cache is as it was" + where);
+                Check(!files.files.count(kPartial) && !files.files.count(kFinished),
+                      "and nothing is left beside it" + where);
+            }
+        // Given up, or failed, before the file is whole: nothing to read back.
+        {
+            FakeFiles files;
+            int asked = 0;
+            file::Replace(files, kCache, head.data(), head.size(), payload.data(), payload.size(), [] { return false; },
+                          kTestPiece, [&](const std::string&) { return asked++ >= 0; });
+            Check(asked == 0, "a write given up is not read back");
+            FakeFiles failing;
+            failing.failing = "flush";
+            failing.failFrom = 1;
+            file::Replace(failing, kCache, head.data(), head.size(), payload.data(), payload.size(),
+                          [] { return true; }, kTestPiece, [&](const std::string&) { return asked++ >= 0; });
+            Check(asked == 0, "nor one the card did not take");
+        }
+    }
+
     std::vector<uint8_t> ReadFile(const std::string& path)
     {
         std::vector<uint8_t> out;
@@ -1030,9 +1265,12 @@ int main()
     KeepRule();
     DriverHeader();
     MesaStream();
+    DeltaRule();
     CopyRule();
     CloseRule();
+    PlayWriteRule();
     FileProtocol();
+    VerifiedWrite();
     RealFiles();
     std::printf("pipeline cache: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

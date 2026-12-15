@@ -32,6 +32,7 @@
 // header (pipeline.cpp, ReadCacheFile) names the device, the driver's version
 // and its pipelineCacheUUID, and the driver's header at the start of the
 // blob, VkPipelineCacheHeaderVersionOne, has to agree with them as well.
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -160,15 +161,23 @@ namespace vk::pipeline::cache_rules
         size_t m_at = 0, m_have = 0;
     };
 
+    // What StreamMesaBlob is told of each object it takes, when nobody asked.
+    struct NoSeen
+    {
+        void operator()(const uint8_t*, const uint8_t*, size_t) const {}
+    };
+
     // A Mesa blob of `size` bytes, read in order by `read(void* to, size_t
     // bytes)` (false past its end; true for no bytes), handed to `take(const
     // uint8_t*, size_t)` as blobs of their own: the same header, a count, and
     // whole objects laid out for where they now are, about `chunkBytes` each
     // (an object larger than that alone). The chunk's buffer is the same one
     // each time. Where the blob ends inside an object, the objects before it
-    // are still taken, as Mesa's own load does.
-    template <class Read, class Take>
-    Streamed StreamMesaBlob(size_t size, size_t chunkBytes, Read&& read, Take&& take)
+    // are still taken, as Mesa's own load does. `seen(head, key, keySize)` is
+    // told of each object as it is read whole, `head` being its 12 bytes
+    // (type, key size, data size).
+    template <class Read, class Take, class Seen = NoSeen>
+    Streamed StreamMesaBlob(size_t size, size_t chunkBytes, Read&& read, Take&& take, Seen&& seen = Seen{})
     {
         Streamed out;
         constexpr size_t kPrefix = kDriverHeaderBytes + kMesaCountBytes;
@@ -224,12 +233,200 @@ namespace vk::pipeline::cache_rules
                 break;
             }
             at += keySize + pad + dataSize;
+            seen(head, chunk.data() + keyAt, size_t(keySize));
             inChunk++;
             out.objects++;
         }
         flush();
         out.whole = i == count;
         return out;
+    }
+
+    // ---- the cache as a main file and a delta ----------------------------
+    //
+    // NVK answers every creation with success, found or compiled, so the
+    // closed files of the phones' budget cannot be asked first (pipeline.cpp,
+    // CreateGraphicsPipeline), and one file written whole is all of the
+    // cache there is to write: 341 MB, 8.3 s of the close's 10 on 14 Dec 2026
+    // for 391 KB of growth, and 307 of its 342 MB when the 10 s were gone the
+    // next time, a card that gave 31 MB a second instead of 41. A session
+    // adds a few hundred KB to a cache that old.
+    //
+    // So once the main file is large (kDeltaMainBytes) what a session
+    // compiled is written beside it: the objects of the driver's blob that
+    // the main file does not have, by their keys, as a blob of their own
+    // (`<file>.delta`). A start loads both into one cache; the main file is
+    // written again, whole, only when the delta has grown to ConsolidateAt.
+    // The keys are what tells them apart: the driver finds an object of its
+    // cache by its type and key, and two blobs that hold the same ones hold
+    // the same cache. The real cache of that console is 68,400 objects, all
+    // of one type, with keys of 32 bytes.
+    constexpr uint64_t kDeltaMainBytes = 16u << 20;
+    constexpr uint64_t kDeltaMinBytes = 16u << 20;
+    // The delta's size from which the main file is written whole again and
+    // the delta goes: an eighth of the main file, 16 MB at the least.
+    constexpr uint64_t ConsolidateAt(uint64_t mainBytes)
+    {
+        return mainBytes / 8 > kDeltaMinBytes ? mainBytes / 8 : kDeltaMinBytes;
+    }
+
+    // An object in a blob, by its type and key (FNV-1a over `head`'s first
+    // four bytes and the key). A hash, not the key: 8 bytes an object, and
+    // two objects that share one are taken for one, which costs the second a
+    // compile at the next start, not a wrong answer.
+    inline uint64_t ObjectKeyHash(const uint8_t* head, const uint8_t* key, size_t keySize)
+    {
+        uint64_t hash = 1469598103934665603ull;
+        for (size_t i = 0; i < 4; i++) hash = (hash ^ head[i]) * 1099511628211ull;
+        for (size_t i = 0; i < keySize; i++) hash = (hash ^ key[i]) * 1099511628211ull;
+        return hash;
+    }
+
+    // The objects a file holds, by ObjectKeyHash: added while it is read,
+    // sealed, and then asked.
+    class KeySet
+    {
+    public:
+        void Add(uint64_t hash) { m_hashes.push_back(hash); }
+        void Seal()
+        {
+            std::sort(m_hashes.begin(), m_hashes.end());
+            m_hashes.erase(std::unique(m_hashes.begin(), m_hashes.end()), m_hashes.end());
+            m_hashes.shrink_to_fit();
+        }
+        bool Has(uint64_t hash) const { return std::binary_search(m_hashes.begin(), m_hashes.end(), hash); }
+        size_t Size() const { return m_hashes.size(); }
+        void Clear() { std::vector<uint64_t>().swap(m_hashes); }
+
+    private:
+        std::vector<uint64_t> m_hashes;
+    };
+
+    // The objects of a Mesa blob held whole in memory, in order, each to
+    // `visit(head, key, keySize, data, dataSize)`; `head` is the object's
+    // 12 bytes (type, key size, data size). False where the blob ends inside
+    // an object or names one past its end: the objects before it were
+    // visited.
+    template <class Visit>
+    bool WalkMesaBlob(const uint8_t* blob, size_t size, Visit&& visit)
+    {
+        constexpr size_t kPrefix = kDriverHeaderBytes + kMesaCountBytes;
+        if (size < kPrefix) return false;
+        uint32_t count = 0;
+        std::memcpy(&count, blob + kDriverHeaderBytes, kMesaCountBytes);
+        const auto padTo = [](size_t at, size_t align) { return (align - at % align) % align; };
+        size_t at = kPrefix;
+        for (uint32_t i = 0; i < count; i++)
+        {
+            const size_t headPad = padTo(at, kMesaWordAlign);
+            if (size - at < headPad + kMesaObjectHeadBytes) return false;
+            const uint8_t* head = blob + at + headPad;
+            at += headPad + kMesaObjectHeadBytes;
+            uint32_t keySize = 0, dataSize = 0;
+            std::memcpy(&keySize, head + 4, 4);
+            std::memcpy(&dataSize, head + 8, 4);
+            if (keySize > size - at) return false;
+            const size_t pad = padTo(at + keySize, kMesaAlign);
+            if (pad > size - at - keySize || dataSize > size - at - keySize - pad) return false;
+            visit(head, blob + at, size_t(keySize), blob + at + keySize + pad, size_t(dataSize));
+            at += keySize + pad + dataSize;
+        }
+        return true;
+    }
+
+    // The hash of every object of a blob, sealed; `whole`: all of them were
+    // read.
+    inline KeySet KeysOf(const uint8_t* blob, size_t size, bool* whole = nullptr)
+    {
+        KeySet keys;
+        const bool all = WalkMesaBlob(blob, size, [&](const uint8_t* head, const uint8_t* key, size_t keySize,
+                                                      const uint8_t*, size_t) {
+            keys.Add(ObjectKeyHash(head, key, keySize));
+        });
+        keys.Seal();
+        if (whole) *whole = all;
+        return keys;
+    }
+
+    // Where the objects of a delta go in it: the same header and count as the
+    // blob they come from, then each at the offsets a Mesa blob has them
+    // (words at a multiple of 4, data at a multiple of 8, from its start).
+    class DeltaLayout
+    {
+    public:
+        // Where the next object of these sizes goes; the blob's size after it.
+        void Place(size_t keySize, size_t dataSize, size_t& headAt, size_t& keyAt, size_t& dataAt)
+        {
+            headAt = m_at + (kMesaWordAlign - m_at % kMesaWordAlign) % kMesaWordAlign;
+            keyAt = headAt + kMesaObjectHeadBytes;
+            dataAt = keyAt + keySize + (kMesaAlign - (keyAt + keySize) % kMesaAlign) % kMesaAlign;
+            m_at = dataAt + dataSize;
+        }
+        size_t Size() const { return m_at; }
+
+    private:
+        size_t m_at = kDriverHeaderBytes + kMesaCountBytes;
+    };
+
+    struct NewObjects
+    {
+        uint64_t objects = 0;   // in the blob read
+        uint64_t fresh = 0;     // of them not in `known`
+        size_t bytes = 0;       // what the fresh ones come to as a blob of their own; 0 where there are none
+        bool whole = false;     // the blob read was walked to its last object
+    };
+
+    // The objects of a blob that `known` has not got, and what they come to
+    // as a blob of their own (WriteNew).
+    inline NewObjects MeasureNew(const uint8_t* blob, size_t size, const KeySet& known)
+    {
+        NewObjects out;
+        DeltaLayout layout;
+        out.whole = WalkMesaBlob(blob, size, [&](const uint8_t* head, const uint8_t* key, size_t keySize, const uint8_t*,
+                                                 size_t dataSize) {
+            out.objects++;
+            if (known.Has(ObjectKeyHash(head, key, keySize))) return;
+            size_t headAt, keyAt, dataAt;
+            layout.Place(keySize, dataSize, headAt, keyAt, dataAt);
+            out.fresh++;
+        });
+        out.bytes = out.fresh ? layout.Size() : 0;
+        return out;
+    }
+
+    // That blob, into `to` of `bytes` bytes (what MeasureNew said): the
+    // driver's header, the count of the fresh objects, and the objects as
+    // they were, laid out for where they now are. False where there is
+    // nothing fresh or the bytes are not what the objects come to.
+    inline bool WriteNew(const uint8_t* blob, size_t size, const KeySet& known, uint8_t* to, size_t bytes)
+    {
+        constexpr size_t kPrefix = kDriverHeaderBytes + kMesaCountBytes;
+        if (size < kPrefix || bytes < kPrefix) return false;
+        std::memcpy(to, blob, kPrefix);
+        DeltaLayout layout;
+        uint32_t fresh = 0;
+        bool fits = true;
+        const bool whole = WalkMesaBlob(blob, size, [&](const uint8_t* head, const uint8_t* key, size_t keySize,
+                                                        const uint8_t* data, size_t dataSize) {
+            if (!fits || known.Has(ObjectKeyHash(head, key, keySize))) return;
+            const size_t start = layout.Size();
+            size_t headAt, keyAt, dataAt;
+            layout.Place(keySize, dataSize, headAt, keyAt, dataAt);
+            if (dataAt + dataSize > bytes)
+            {
+                fits = false;
+                return;
+            }
+            std::memset(to + start, 0, headAt - start);
+            std::memcpy(to + headAt, head, kMesaObjectHeadBytes);
+            std::memcpy(to + keyAt, key, keySize);
+            std::memset(to + keyAt + keySize, 0, dataAt - keyAt - keySize);
+            std::memcpy(to + dataAt, data, dataSize);
+            fresh++;
+        });
+        if (!whole || !fits || !fresh || layout.Size() != bytes) return false;
+        std::memcpy(to + kDriverHeaderBytes, &fresh, kMesaCountBytes);
+        return true;
     }
 
     // The copy the cache is written from. The driver is asked how large its
@@ -278,21 +475,74 @@ namespace vk::pipeline::cache_rules
     // card has been), the end reports, exit.txt and the exit itself their
     // time twice over.
     //
-    // A write is begun only if it should be done by then: `bytes` begun
-    // `elapsedMs` after the request, counted at 32 MB a second. The card took
-    // 2.0 s for 105 MB and 3.1 s for 178 MB at a close (2 Dec 2026, 52 to 57
-    // MB a second), and once 5.9 s for 119 MB (20 a second, 4 Dec). And one
-    // that is begun is given up at its next piece once the time is gone
-    // (WriteGoesOn), a write a level's own reads slow to 3 MB a second for
-    // one: its `.partial` is removed and the file is as it was. Either way
-    // what is not written is what was compiled since the file last was, which
-    // the next start builds again from the list in shaders.bin.
+    // A write is begun whenever there is time left, whatever the cache's
+    // size: it is given up at its next piece once the time is gone
+    // (WriteGoesOn), its `.partial` is removed and the file is as it was, and
+    // what is not written is what was compiled since the file last was,
+    // which the next start builds again from the list in shaders.bin. It was
+    // begun only if it should be done by then, counted at 32 MB a second,
+    // which refused every cache over 319 MB: a player's console had one of
+    // 325 MB on 14 Dec 2026, never written again, and a start that built all
+    // that the one before had built. The card writes 52 to 60 MB a second at
+    // a close (2.0 s for 105 MB and 3.1 s for 178 MB on 2 Dec, 5.85 s for
+    // 341 MB on 14 Dec), 20 once with a level's reads under it (5.9 s for 119
+    // MB, 4 Dec): a cache of 341 MB is written in the time it has unless the
+    // card is at 34 MB a second or less, and then it is the time that is
+    // lost, not the file.
     constexpr uint64_t kCloseAllowedMs = 15000;
     constexpr uint64_t kCloseWriteMs = 10000;
-    constexpr uint64_t kCardBytesAMs = 32 * 1024;    // 32 MB a second
-    constexpr bool WriteFitsTheClose(uint64_t bytes, uint64_t elapsedMs, uint64_t writeMs = kCloseWriteMs)
-    {
-        return elapsedMs + bytes / kCardBytesAMs <= writeMs;
-    }
     constexpr bool WriteGoesOn(uint64_t elapsedMs, uint64_t writeMs = kCloseWriteMs) { return elapsedMs < writeMs; }
+
+    // ---- the write while the game is played -------------------------------
+    //
+    // Nor can the cache be written whole at any time while a level is
+    // played: the driver gives it only into one block as large as itself,
+    // and the Switch's heap a few levels in has none (the census at the end
+    // of a level on a lever build: malloc's largest free piece 0.3 MB, the
+    // zone's 24 MB, 119 MB between them, for a cache of 341 MB). A cache that
+    // is smaller is written when this says so, and the close's write is then
+    // only what was compiled since.
+    //
+    // When it is written while the game is played: when the file lacks
+    // `growthBytes` of it, `everyMs` after the last write, and not while the
+    // game is compiling -- a level's compiles are over when none has been
+    // made for `quietMs` -- unless `burstBytes` are unwritten, as they are in
+    // a first run that compiles all the time. The Switch's own: 8 MB, 120 s
+    // (a match on a map played before adds 400 KB to 140 MB, and writing all
+    // of it made frames of 60 to 130 ms while a level streamed), 3 s, and
+    // 48 MB, and only while no level is loading or drawn (`safePointsOnly`):
+    // the lobby and the scoreboard, where a hitch of the card is nobody's
+    // frame. Written in a level, however it was paced, the cache held the
+    // title's own reads from the card up: in the 193 s of a cold start's
+    // seven writes the title stood still five times for 115 to 801 ms between
+    // world frames with the renderer's thread idle, and not once in the 257 s
+    // outside them (cps5). The phones write as soon as there is anything
+    // (growth 0, no wait, no quiet, any time), as they always did.
+    struct PlayWrite
+    {
+        uint64_t growthBytes = 0;
+        uint64_t everyMs = 0;
+        uint64_t quietMs = 0;
+        uint64_t burstBytes = 0;   // 0: no burst
+        bool safePointsOnly = false;
+    };
+    constexpr PlayWrite kSwitchPlayWrite{ 8u << 20, 120000, 3000, 48u << 20, true };
+    // `inLevel`: a level is loading or its world is drawn, not a menu.
+    constexpr bool PlayWriteDue(const PlayWrite& rule, uint64_t unsavedBytes, uint64_t sinceWriteMs,
+                                uint64_t sinceCompileMs, bool inLevel = false)
+    {
+        if (unsavedBytes < rule.growthBytes || sinceWriteMs < rule.everyMs) return false;
+        if (rule.safePointsOnly && inLevel) return rule.burstBytes && unsavedBytes >= rule.burstBytes;
+        return sinceCompileMs >= rule.quietMs || (rule.burstBytes && unsavedBytes >= rule.burstBytes);
+    }
+
+    // The write itself is paced while a level is played: the game's own
+    // reads from the card wait for a write that holds it (the whole 140 MB
+    // cache written in one go, 3.6 s, made frames of 60 to 130 ms), so it is
+    // made of pieces of 512 KB, 10 ms of the card each at 50 MB a second,
+    // with `kPlayPauseMs` between them for the reads to go through. One begun
+    // in a menu goes at the card's speed until a level is played. The
+    // close's is not paced: it has seconds, not minutes.
+    constexpr uint64_t kPlayPieceBytes = 512u << 10;
+    constexpr uint64_t kPlayPauseMs = 25;
 }

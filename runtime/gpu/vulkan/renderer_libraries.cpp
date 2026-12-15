@@ -131,6 +131,16 @@ namespace
         return g_worldRun.load(std::memory_order_relaxed) >= 30 &&
                Now() - g_lastWorldFrame.load(std::memory_order_relaxed) < 500;
     }
+    // When the title last opened a level's _load fastfile (LevelLoading), until
+    // its world is drawn: a level is loading. A load that came to nothing, a
+    // player gone back to the lobby, is over after 3 minutes (the longest
+    // loads are 60 s).
+    std::atomic<int64_t> g_levelLoadBegan{ 0 };
+    bool Loading()
+    {
+        const int64_t began = g_levelLoadBegan.load(std::memory_order_relaxed);
+        return began != 0 && Now() - began < 180000;
+    }
     // Checked again this often while play holds the work back.
     constexpr auto kRecheck = std::chrono::milliseconds(100);
 
@@ -495,6 +505,7 @@ namespace vk::renderer::detail
             g_worldRun.store(0, std::memory_order_relaxed);
         g_worldRun.fetch_add(1, std::memory_order_relaxed);
         g_lastWorldFrame.store(now, std::memory_order_relaxed);
+        g_levelLoadBegan.store(0, std::memory_order_relaxed);
     }
 
     void StartPreparing()
@@ -642,6 +653,8 @@ void vk::renderer::PrepareShader(bool pixel, const uint32_t* code, size_t words)
 
 void vk::renderer::LevelLoading()
 {
+    // A level is loading, to the cache's writes (vk::pipeline::InALevel).
+    g_levelLoadBegan.store(Now(), std::memory_order_relaxed);
     // MW2_RELEASE_PREPARED=1: the shaders compiled at earlier loads and not
     // drawn with since are let go of as the next level loads. Off everywhere.
     // While such a shader held its module and its SPIR-V it was 70 KB, and
@@ -694,6 +707,8 @@ void vk::renderer::LevelLoading()
     LOGI("renderer: a level loads; %zu shaders compiled at earlier loads and never drawn with let go of", count);
 #endif
 }
+
+bool vk::pipeline::InALevel() { return Playing() || Loading(); }
 
 #else
 
