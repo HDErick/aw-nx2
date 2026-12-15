@@ -35,7 +35,7 @@ port's changes, which this fork shares its runtime with, are in
   on differs from the frames beside it with them off by what two frames of
   one arm differ by (1.1 and 0.9 against 1.0 of 255 on Terrace, three to five
   frames apart). The post effects at the scene's size move the whole picture
-  up and to the left, by 1.0 pixel across and 1.1 down on Terrace and 0.6 and
+  up and to the left, by 1.0 pixel across and 1.1 up on Terrace and 0.6 and
   0.7 at Outbreak's spawn, and the same frames then differ by 2.9 of 255 and
   1.4 (against 1.0 and 0.6); the move is toward where the whole-size scene
   puts the picture, from which the title's own pass at 58 % leaves it 0.7
