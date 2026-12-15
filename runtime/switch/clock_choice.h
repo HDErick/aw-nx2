@@ -21,6 +21,7 @@
 //
 // MW2_CPU_MHZ, MW2_GPU_MHZ, MW2_EMC_MHZ: one clock at a rate of one's own
 // instead of the choice's, with "max" or "oc" only.
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -162,8 +163,9 @@ namespace clocks
     }
 
     // sdmc:/aw-nx/clocks.txt: written while the game holds changed clocks,
-    // removed once it has given them back. Found at the next start, it says
-    // the last run ended before it could (the system ended the process).
+    // and kept after a give-back until hoc-clk is seen to have taken it (the
+    // look a tick later, HocGiveBack); removed then. Found at the next start,
+    // it says the last run ended before that (the system ended the process).
     struct Left
     {
         bool hoc = false;      // overrides asked of hoc-clk; else rates set through clkrst
@@ -177,17 +179,28 @@ namespace clocks
         uint32_t before = 0, asked = 0;
     };
 
+    // The file's one line, its end included, is never longer than this.
+    inline constexpr size_t kLeftBytes = 160;
+
+    // The line into `line` (kLeftBytes for all of it), ended; its length.
+    // No heap: the way out after a fault writes and compares it.
+    inline size_t Write(const Left& left, char* line, size_t size)
+    {
+        if (!size) return 0;
+        const int length =
+            left.apm ? std::snprintf(line, size, "apm handheld %u %u\n", unsigned(left.before), unsigned(left.asked))
+                     : std::snprintf(line, size, "%s %s %u %u %u %u %u %u\n", left.hoc ? "hoc" : "clkrst",
+                                     left.docked ? "docked" : "handheld", unsigned(left.system[kCpu]),
+                                     unsigned(left.system[kGpu]), unsigned(left.system[kMemory]),
+                                     unsigned(left.set[kCpu]), unsigned(left.set[kGpu]), unsigned(left.set[kMemory]));
+        if (length < 0) line[0] = 0;
+        return length < 0 ? 0 : size_t(length) < size ? size_t(length) : size - 1;
+    }
+
     inline std::string Write(const Left& left)
     {
-        char line[160];
-        if (left.apm)
-            std::snprintf(line, sizeof line, "apm handheld %u %u\n", unsigned(left.before), unsigned(left.asked));
-        else
-            std::snprintf(line, sizeof line, "%s %s %u %u %u %u %u %u\n", left.hoc ? "hoc" : "clkrst",
-                          left.docked ? "docked" : "handheld", unsigned(left.system[kCpu]),
-                          unsigned(left.system[kGpu]), unsigned(left.system[kMemory]), unsigned(left.set[kCpu]),
-                          unsigned(left.set[kGpu]), unsigned(left.set[kMemory]));
-        return line;
+        char line[kLeftBytes];
+        return std::string(line, Write(left, line, sizeof line));
     }
 
     inline bool Read(const char* text, Left& left)
@@ -254,13 +267,39 @@ namespace clocks
     }
 
     // hoc-clk takes an override into what it applies and shows at its next
-    // tick, 300 ms on at most: within a tick of a request it still shows what
-    // was there before. A look this long after a request has what hoc-clk
-    // made of it.
+    // tick: within a tick of a request it still shows what was there before.
+    // The tick is hoc-clk's poll interval, 300 ms unless the player changed
+    // that setting, which the game does not read (of hoc-clk it reads the
+    // overrides alone): this is the usual tick and a margin, so a look this
+    // long after a request has what hoc-clk made of it. No request depends
+    // on it, as hoc-clk keeps the last one asked whatever its tick. With a
+    // longer tick only the look comes early: it still finds the game's rate
+    // and asks again, and from about two seconds up it uses all of
+    // kHocAsksMost, warns, and leaves clocks.txt, which the next start finds
+    // with nothing left to undo and removes.
     inline constexpr int64_t kHocSettledMs = 350;
     // A give-back hoc-clk still does not show is asked this often, and then
     // left to the next start (clocks.txt).
     inline constexpr int kHocAsksMost = 3;
+
+    // The way out (system_switch.cpp's RestoreClocks) runs on the thread
+    // that faulted or asked for the end and waits for no lock, so a raise
+    // may be on its way on the presenter's thread: the clocks marked held,
+    // clocks.txt written, hoc-clk not yet asked. The way out stores `ending`,
+    // then takes what is held and asks for it back; where that went out
+    // before the raise's request, the raise stayed, with nothing left to
+    // take it back and clocks.txt removed. So the raising thread asks this
+    // once its requests are out: the clocks of `taken` it has to give back
+    // itself, now, marked held again for that (a give-back takes only what
+    // is held), or 0 while no end has begun. `ending` is stored before the
+    // way out gives back and read here after the raise is asked, so in
+    // whichever order the two threads ran, a give-back follows the raise.
+    inline uint32_t RaisedIntoTheEnd(const std::atomic<bool>& ending, std::atomic<uint32_t>& held, uint32_t taken)
+    {
+        if (!taken || !ending.load()) return 0;
+        held.fetch_or(taken);
+        return taken;
+    }
 
     // At a give-back, with the override hoc-clk shows of the clock now:
     // whether the one from before the game's is asked for again. The game's

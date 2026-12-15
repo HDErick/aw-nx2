@@ -94,24 +94,28 @@ namespace
 
     // What the file says now ("" with none): a give-back whose clocks stay
     // named until hoc-clk is seen to have taken them writes nothing anew.
-    std::string g_leftText;
+    // A fixed buffer and no std::string: the way out after a fault comes
+    // through here on the faulting thread, where the heap is not to be
+    // trusted, and with the file as it should be it then only compares.
+    char g_leftText[clocks::kLeftBytes]{};
 
     void WriteLeft(const clocks::Left& left)
     {
-        const std::string text = clocks::Write(left);
-        if (text == g_leftText) return;
+        char text[clocks::kLeftBytes];
+        const size_t size = clocks::Write(left, text, sizeof text);
+        if (std::strcmp(text, g_leftText) == 0) return;
         if (FILE* file = std::fopen(LeftFile(), "w"))
         {
-            std::fwrite(text.data(), 1, text.size(), file);
+            std::fwrite(text, 1, size, file);
             std::fclose(file);
-            g_leftText = text;
+            std::memcpy(g_leftText, text, sizeof text);
         }
     }
 
     void RemoveLeft()
     {
         std::remove(LeftFile());
-        g_leftText.clear();
+        g_leftText[0] = 0;
     }
 
     // Horizon-OC's hoc-clk puts every clock it did not set itself back to
@@ -601,6 +605,25 @@ namespace
                      clock.held.wanted / 1e6);
         }
         if (moved) WriteLeft(Holding());
+        // The way out began on another thread while this raise was on its
+        // way (a fault or an exit there: RestoreClocks waits for no lock,
+        // as the thread it runs on may be the one that holds it). Its
+        // give-back may have gone out before the requests above, and the
+        // last request is the one that stays: so the thread that asked for
+        // the raise takes it back itself, and looks at it as every way out
+        // does. RestoreClocks stores g_clocksEnding before it gives back,
+        // and this reads it after the raise is asked: in whichever order
+        // the two threads ran, a give-back follows the raise
+        // (clock_choice.h's RaisedIntoTheEnd, every order in
+        // tests/clock_choice_test.cpp).
+        if (clocks::RaisedIntoTheEnd(g_clocksEnding, g_clocksSet, take))
+        {
+            PutClocksBack(take);
+            ConfirmGiveBacks(true);
+            LOGW("clocks: the game began to end while a raise was on its way (%s): taken back at once", line);
+            line[0] = 0;
+            return 0;
+        }
         g_boostHeld |= take;
         g_clockCheck = armGetSystemTick();
         return take;
@@ -743,6 +766,8 @@ namespace
                     if (!clocks::UndoHoc(left, module, now[module], before)) continue;
                     HocOverride(clock, before);
                     g_boostPlayer[module].Undone(now[module], before);
+                    // What BoostTake's "given back ... ms ago" counts from.
+                    g_boostGaveAt[module] = armGetSystemTick();
                     LOGW("clocks: the last run ended with hoc-clk's %s override at its %.1f MHz; %s again",
                          ClockName(clock), now[module] / 1e6, before ? "the one before it" : "none");
                 }
@@ -818,7 +843,9 @@ namespace
             LogPower();
         }
         if (g_boost) loadboost::Poll();
-        ConfirmGiveBacks(false);
+        // Not once the way out has begun: it looks at its give-backs itself,
+        // on its own thread, and two threads must not work on one look.
+        if (!g_clocksEnding.load()) ConfirmGiveBacks(false);
         if (now - g_clockCheck < armNsToTicks(2000000000ull)) return;
         g_clockCheck = now;
         // A boost's give-back has landed once hoc-clk no longer shows its rate
@@ -1487,6 +1514,9 @@ void horizon::RestoreClocks()
     // The handheld boost (gpu460) is given back first on every way out, as its
     // clocks.txt is left for the next start to undo (PutBackLeft, UndoApm).
     GiveHandheldBack();
+    // Stored before anything is given back: a raise on its way on the
+    // presenter's thread reads it once it is asked and takes itself back
+    // (BoostTake), so it cannot land after this give-back and stay.
     g_clocksEnding.store(true);
     loadboost::Stop();
     const bool held = PutClocksBack(kAllClocks);
