@@ -473,6 +473,10 @@ namespace
                     break;
                 }
             }
+            const content::InstallDiscs discs = content::InstallDiscsListed(
+                candidates, std::vector<size_t>(order.begin(), order.begin() + holds));
+            if (discs.both()) LOGI("content: %s", content::DescribeInstallDiscs(discs).c_str());
+            else LOGW("content: %s", content::DescribeInstallDiscs(discs).c_str());
             return given;
         }();
         return listed;
