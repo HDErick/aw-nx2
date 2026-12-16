@@ -54,6 +54,7 @@ namespace vk::renderer
     void BeginOcclusionQuery() {}
     bool EndOcclusionQuery(uint32_t, uint64_t&) { return false; }
     void CollectOcclusionQueries(void (*)(uint32_t, uint64_t)) {}
+    void BudgetFrame(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {}
     uint64_t CompletedSubmission() { return 0; }
 }
 
@@ -65,11 +66,13 @@ namespace gpu
         bool Enabled() { return false; }
         uint64_t Track(uint32_t, uint32_t, uint64_t (*)(), uint64_t) { return 0; }
         bool Unwritten(uint32_t, uint32_t, uint64_t) { return false; }
+        void Wrote(uint32_t, uint32_t) {}
     }
     namespace detail
     {
         bool Running() { g_runningChecks++; return g_running; }
         void RaiseCommandProcessorInterrupt(uint32_t mask) { g_interrupts.push_back(mask); }
+        void ConsumerTimes(uint64_t&, uint64_t&, uint64_t&) {}
         bool ArenaProgress(uint32_t address, uint32_t value)
         {
             if (address != kArenaAddress) return false;

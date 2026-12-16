@@ -162,5 +162,14 @@ namespace vk::renderer
     // thread is made now rather than left to gather (recorder.h).
     void Idle();
 
+    // MW2_THREAD_BUDGET=<frames>, a diagnostics build: called by the ring
+    // consumer at each of the title's swaps with its own counts so far (its
+    // processor time, the wall clock, its time executing the ring, the
+    // batches it executed and the laps it found the ring empty), it logs
+    // every so many frames where the consumer's frame went: what it worked
+    // and what it waited, and Draw's parts.
+    void BudgetFrame(uint64_t cpuNanoseconds, uint64_t wallNanoseconds, uint64_t ringNanoseconds,
+                     uint64_t batches, uint64_t idleLaps);
+
     void Report();
 }

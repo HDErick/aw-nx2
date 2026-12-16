@@ -726,6 +726,7 @@ namespace vk::renderer::detail
             out.ok = true;
             return out;
         }
+        Stopwatch vertices(g.vertexNanoseconds);
         out.fetch = Allocate(96 * 16, kArenaConstants);
         if (out.fetch == UINT32_MAX) return out;
 
