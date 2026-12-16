@@ -1079,9 +1079,7 @@ namespace
             DrawHeader("");
             const bool campaign = pending == Program::Campaign;
             Print(14, 5, kTitle, campaign ? "CARRYING ON IN THE CAMPAIGN" : "CARRYING ON IN MULTIPLAYER");
-            std::string text = std::string("The game closed to start ") + (campaign ? "the campaign" : "multiplayer") + ".";
-            if (!stoppedWith.empty()) text = "The game stopped with this message: " + stoppedWith;
-            Wrapped(16, 5, kWidth - 10, kNormal, text + " It starts in " + std::to_string(shownSeconds) + ".");
+            Wrapped(16, 5, kWidth - 10, kNormal, launch_data::ContinueText(campaign, stoppedWith, shownSeconds));
             DrawFooter("A Start now    B Stay in the launcher");
         }
     };

@@ -127,6 +127,11 @@ namespace kernel
     // performance report (docs/perf-reports.md), which names the map and no file.
     std::string LevelAsked();
 
+    // The last fastfile (".ff") an open failed on, as the title named it
+    // ("D:\seoul.ff"), and how many seconds ago; empty when none has. Named in
+    // the log line that says why the title stopped.
+    std::string LastFastfileMiss(double& secondsAgo);
+
     // Content packages -- saved games. The title mounts one as a lettered drive
     // ("save0:") and then opens "save0:\savegame.svg" through the ordinary file
     // API, so XAM and the file layer have to share one table of device roots.

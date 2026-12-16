@@ -116,6 +116,48 @@ int main()
         Check(launch_data::HandOverNotice(false, false, "").dialog == "Advanced Warfare closes to start its campaign.", "to campaign");
     }
 
+    // ---- the plain sentence for the game's own keys ---------------------------
+    {
+        const std::string known = "MENU_CONTENT_NOT_AVAILABLE";
+        Check(launch_data::Describe(known) ==
+                  "The game could not find or open a game file it needs (MENU_CONTENT_NOT_AVAILABLE)",
+              "a known key is a sentence with the key in brackets after it");
+        Check(launch_data::Describe("Could not find zone") == "The game said: Could not find zone",
+              "an unknown message is shown as it is");
+        Check(launch_data::Sentence("abc") == "abc." && launch_data::Sentence("abc.") == "abc." &&
+                  launch_data::Sentence("abc?") == "abc?" && launch_data::Sentence("").empty(),
+              "a full stop is added when there is none");
+
+        // The carrying-on screen: a full stop before "It starts in".
+        Check(launch_data::ContinueText(true, known, 3) ==
+                  "The game could not find or open a game file it needs (MENU_CONTENT_NOT_AVAILABLE). It starts in 3.",
+              "carrying-on screen, known key: plain text, key in brackets, full stop, countdown");
+        Check(launch_data::ContinueText(true, known, 3).find("stopped with this message") == std::string::npos,
+              "the raw-key wording is gone");
+        Check(launch_data::ContinueText(false, "Disc read error", 2) == "The game said: Disc read error. It starts in 2.",
+              "carrying-on screen, unknown message: as it is, with a full stop");
+        Check(launch_data::ContinueText(false, "Disc read error.", 2) == "The game said: Disc read error. It starts in 2.",
+              "a message with its own full stop gets no second one");
+        Check(launch_data::ContinueText(true, "", 3) == "The game closed to start the campaign. It starts in 3.",
+              "no message: the campaign");
+        Check(launch_data::ContinueText(false, "", 1) == "The game closed to start multiplayer. It starts in 1.",
+              "no message: multiplayer");
+        Check(launch_data::HandOverNotice(true, false, known).details.find(
+                  "The game could not find or open a game file it needs (MENU_CONTENT_NOT_AVAILABLE).") != std::string::npos,
+              "the dialog says it in the same words");
+
+        // The log line.
+        Check(launch_data::StoppedLine(known, "", 0) == "the title stopped with an error: MENU_CONTENT_NOT_AVAILABLE",
+              "log line without a failed fastfile");
+        Check(launch_data::StoppedLine(known, "D:\\seoul.ff", 0.04) ==
+                  "the title stopped with an error: MENU_CONTENT_NOT_AVAILABLE; last .ff it could not open: D:\\seoul.ff (0.0 s before)",
+              "log line names the last fastfile it could not open");
+        Check(launch_data::IsFastfile("D:\\seoul.ff") && launch_data::IsFastfile("update:\\patch_x.FF") &&
+                  !launch_data::IsFastfile("D:\\english\\seoul_load.bik") && !launch_data::IsFastfile("ff") &&
+                  !launch_data::IsFastfile("D:\\x.ffx"),
+              "only .ff names are remembered");
+    }
+
     // ---- next.txt -----------------------------------------------------------
     {
         Check(launch_data::NextFileText("default.xex", "") == "default.xex\n", "next.txt without an error is what it was");

@@ -14,9 +14,13 @@ port's changes, which this fork shares its runtime with, are in
   `default.xex` again; the port ended the process with exit 0 and a dialog that
   said only that the game had to start again, and a bug report showed an exit
   that looked like a disc change with nothing to say why. The message is now
-  in the log (`the title stopped with an error: ...`), in the dialog, on the
-  second line of `next.txt` and on the launcher's carrying-on screen
-  (`runtime/install/launch_data.h`). "Unlock everything" has only ever reached
+  in the log (`the title stopped with an error: ...`, which also names the
+  last `.ff` an open failed on, so a player's `aw.log` alone says which file),
+  in the dialog, on the second line of `next.txt` and on the launcher's
+  carrying-on screen. The game's own key `MENU_CONTENT_NOT_AVAILABLE` is
+  shown there and in the dialog as "The game could not find or open a game
+  file it needs (MENU_CONTENT_NOT_AVAILABLE)."; any other message is shown as
+  it is (`runtime/install/launch_data.h`). "Unlock everything" has only ever reached
   the multiplayer's unlock table, so it cannot open a campaign mission such as
   Sentinel, and still does not. The new setting "Unlock campaign missions"
   (`MW2_UNLOCK_MISSIONS=1`, off unless chosen) sends the title's

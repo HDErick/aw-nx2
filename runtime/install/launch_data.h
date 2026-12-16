@@ -66,6 +66,70 @@ namespace launch_data
         return text;
     }
 
+    // The game's own text keys, for the few a player can meet, as a sentence.
+    // Empty for a key not listed: it is then shown as it is.
+    inline const char* PlainReason(const std::string& key)
+    {
+        if (key == "MENU_CONTENT_NOT_AVAILABLE")
+            return "the game could not find or open a game file it needs";
+        return "";
+    }
+
+    // What the player reads for a message the title left: a known key as a
+    // plain sentence with the key in brackets after it (for support), any other
+    // message as it is. No full stop at the end; see Sentence.
+    inline std::string Describe(const std::string& error)
+    {
+        if (const std::string reason = PlainReason(error); !reason.empty())
+        {
+            std::string text = reason + " (" + error + ")";
+            text[0] = char(text[0] - 'a' + 'A');
+            return text;
+        }
+        return "The game said: " + error;
+    }
+
+    // The text ended with a full stop, unless it already ends the way a
+    // sentence does, so that what follows it on a screen starts a new one.
+    inline std::string Sentence(std::string text)
+    {
+        if (!text.empty() && text.back() != '.' && text.back() != '!' && text.back() != '?') text += '.';
+        return text;
+    }
+
+    // The launcher's carrying-on screen: which title is next, and why the game
+    // stopped when it did, before the countdown.
+    inline std::string ContinueText(bool campaign, const std::string& error, int seconds)
+    {
+        const std::string what = error.empty()
+            ? std::string("The game closed to start ") + (campaign ? "the campaign" : "multiplayer") + "."
+            : Sentence(Describe(error));
+        return what + " It starts in " + std::to_string(seconds) + ".";
+    }
+
+    // The words a log line carries when the title stopped: the message and, when
+    // the engine had been refused a fastfile, the last one (`lastFile`, which
+    // may be empty; `secondsAgo` how long before).
+    inline std::string StoppedLine(const std::string& error, const std::string& lastFile, double secondsAgo)
+    {
+        std::string line = "the title stopped with an error: " + error;
+        if (!lastFile.empty())
+        {
+            char ago[32];
+            std::snprintf(ago, sizeof ago, "%.1f", secondsAgo);
+            line += "; last .ff it could not open: " + lastFile + " (" + ago + " s before)";
+        }
+        return line;
+    }
+
+    // A fastfile (zone) open that failed is worth remembering: the name of one.
+    inline bool IsFastfile(const std::string& path)
+    {
+        if (path.size() < 3) return false;
+        const char* end = path.c_str() + path.size() - 3;
+        return end[0] == '.' && (end[1] | 0x20) == 'f' && (end[2] | 0x20) == 'f';
+    }
+
     // What the player is told when the title asked to be started again.
     struct Notice
     {
@@ -86,7 +150,7 @@ namespace launch_data
                                          : "Advanced Warfare closes to start its campaign.";
         notice.details = notice.dialog;
         if (!error.empty())
-            notice.details += "\n\nThe game said: " + error;
+            notice.details += "\n\n" + Sentence(Describe(error));
         notice.details += "\n\nOpen Advanced Warfare from the Homebrew Menu again (hold R while starting a game) and it "
                           "carries on ";
         notice.details += !error.empty() ? "with that message handed to the game"

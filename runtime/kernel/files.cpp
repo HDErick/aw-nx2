@@ -23,11 +23,13 @@
 #include "../movie_trace.h"
 #include "../load_boost.h"
 #include "../film_ahead.h"
+#include "../install/launch_data.h"
 #if defined(MW2_SWITCH)
 #include "../switch/horizon.h"
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -409,6 +411,21 @@ namespace
     std::mutex g_missingLock;
     std::map<std::string, uint64_t> g_missing;
 
+    // The last fastfile an open failed on, and when: the one name a bug report
+    // needs when the title stops with "it could not open a game file". Kept
+    // whether or not diagnostics are on.
+    std::mutex g_zoneMissLock;
+    std::string g_zoneMiss;
+    std::chrono::steady_clock::time_point g_zoneMissAt;
+
+    void NoteZoneMiss(const std::string& guestPath)
+    {
+        if (!launch_data::IsFastfile(guestPath)) return;
+        std::lock_guard g(g_zoneMissLock);
+        g_zoneMiss = guestPath;
+        g_zoneMissAt = std::chrono::steady_clock::now();
+    }
+
     void NoteMissing(const char* operation, const std::string& guestPath,
                      const char* detail = "")
     {
@@ -593,6 +610,7 @@ namespace
                               " (device=%s, relative=%s, access=%08X, disposition=%u, options=%08X)",
                               device.c_str(), relative.c_str(), desiredAccess, disposition, options);
                 NoteMissing(operation, guestPath, detail);
+                NoteZoneMiss(guestPath);
                 return X_STATUS_OBJECT_NAME_NOT_FOUND;
             }
         }
@@ -628,6 +646,7 @@ namespace
             if (!f->handle)
             {
                 NoteMissing(operation, guestPath, " (host file open failed)");
+                NoteZoneMiss(guestPath);
                 return X_STATUS_OBJECT_NAME_NOT_FOUND;
             }
             f->size = truncate ? 0 : fs::file_size(resolved, ec);
@@ -666,6 +685,15 @@ void kernel::MountContent(const std::string& name, std::shared_ptr<ReadVolume> v
     mount.marker = Lower(marker);
     mount.markerIs = markerIs;
     g_mounts[Lower(name)] = std::move(mount);
+}
+
+std::string kernel::LastFastfileMiss(double& secondsAgo)
+{
+    std::lock_guard lock(g_zoneMissLock);
+    secondsAgo = g_zoneMiss.empty()
+        ? 0.0
+        : std::chrono::duration<double>(std::chrono::steady_clock::now() - g_zoneMissAt).count();
+    return g_zoneMiss;
 }
 
 std::string kernel::LevelAsked()

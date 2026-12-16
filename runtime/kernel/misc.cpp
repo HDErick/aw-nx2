@@ -284,7 +284,12 @@ PPC_FUNC(__imp__XamLoaderSetLaunchData)
     // Sys_Error's "e<message>" is the title reporting an error to its own next
     // start (launch_data.h): the one line that says why the game ended.
     const std::string error = launch_data::ErrorMessage(data, ctx.r4.u32);
-    if (!error.empty()) LOGE("the title stopped with an error: %s", error.c_str());
+    if (!error.empty())
+    {
+        double ago = 0;
+        const std::string file = kernel::LastFastfileMiss(ago);
+        LOGE("%s", launch_data::StoppedLine(error, file, ago).c_str());
+    }
     ctx.r3.u64 = X_ERROR_SUCCESS;
 }
 
