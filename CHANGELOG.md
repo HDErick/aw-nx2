@@ -7,6 +7,21 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **The ring replay can keep fewer books** (`MW2_REPLAY_LEAN`). Replaying a
+  frame's packets and registers, outside `Draw`, took 4.3 ms of the renderer
+  thread's frame in a profile of Exo Zombies; the stores and counts made at
+  every packet, for the reports and the hang monitor, were about a tenth of
+  that. Lean, the opcode alone is stored per packet and the ring is
+  prefetched; the counts in the end-of-run report read zero.
+
+- **A draw can keep a texture slot's answer across the end of a segment**
+  (`MW2_TEXTURE_KEEP`). The texture cache's epoch moved at every segment end,
+  about 27 a frame in Exo Zombies, so every answer a draw had kept was thrown
+  away 27 times a frame and looked up again. An answer from an earlier segment
+  of the same frame is now kept, and its first bind in a segment does only the
+  two things a lookup owed the segment. The rule and its proof are in
+  `runtime/gpu/vulkan/texture_answer.h` and `tests/texture_answer_test.cpp`.
+
 - **The renderer's thread's frame can be read as wait and work, in parts**
   (diagnostics builds). `MW2_THREAD_BUDGET=<frames>` logs two `budget:` lines
   every so many frames: the ring consumer's processor time against the

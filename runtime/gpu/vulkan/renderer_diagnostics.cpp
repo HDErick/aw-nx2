@@ -1105,8 +1105,10 @@ void vk::renderer::Report()
         LOGI("renderer: %llu occlusion queries left without a count by the driver, counted as nothing",
              (unsigned long long)g.guestQueriesUnanswered);
     if (g.textureSlotsKept || g.textureSlotsLookedUp)
-        LOGI("renderer: texture slots bound: %llu kept from the draw before, %llu looked up",
-             (unsigned long long)g.textureSlotsKept, (unsigned long long)g.textureSlotsLookedUp);
+        LOGI("renderer: texture slots bound: %llu kept from the draw before (%llu of them answered from an"
+             " earlier segment's), %llu looked up",
+             (unsigned long long)g.textureSlotsKept, (unsigned long long)g.textureSlotsAcrossSegments,
+             (unsigned long long)g.textureSlotsLookedUp);
     if (g.depthClears || g.depthClearsUnopened || g.depthClearsUnwritten)
     {
         const double frames = double(std::max<uint64_t>(g.frames, 1));

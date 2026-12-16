@@ -66,6 +66,9 @@ namespace gpu::detail
         uint64_t lastPixelHash;
     };
     OpcodeStatus CurrentOpcodeStatus();
+    // For the tests: whether the replay is the lean one, and how many packets it counted (the lean one counts none).
+    bool ReplayIsLean();
+    uint64_t ReplayPacketsCounted();
 
     const char* CurrentDrawStage();
     void SetCurrentDrawStage(const char* stage);
