@@ -17,6 +17,7 @@
 #include "../../diagnostics.h"
 #include "bindings.h"
 #include "texture_cache.h"
+#include "texture_answer.h"
 #include "pipeline.h"
 #include "recorder.h"
 #include "shader_build.h"
@@ -803,18 +804,15 @@ namespace vk::renderer::detail
         uint64_t resolveEpoch = 0;     // moves on at every resolve: resolvedTo may have changed
 
         // The binding each texture slot got from the last draw that bound it,
-        // kept while neither epoch has moved (TexturesFor).
-        struct TextureSlot
-        {
-            uint32_t fetch[6];
-            uint64_t id, epoch, resolveEpoch;
-            uint32_t copyScale;   // the scale of the resolve's copy bound, 0 for none
-            bool valid;
-        };
+        // kept while neither epoch has moved, and across a segment's end as
+        // texture_answer.h says (TexturesFor).
+        using TextureSlot = vk::textures::answer::Answer;
         TextureSlot textureSlots[vk::textures::kSlots]{};
         // The last answers for any slot, by a hash of the fetch: 64 entries.
         TextureSlot recentTextures[64]{};
         uint64_t textureSlotsKept = 0, textureSlotsLookedUp = 0;
+        // Of those kept, the ones answered from an earlier segment's.
+        uint64_t textureSlotsAcrossSegments = 0;
         // The title's clears of a depth target (ClearAliasedDepth): made, with
         // their bytes; not needed because no pass had been opened on the
         // target since its last clear; and not needed, with their bytes,

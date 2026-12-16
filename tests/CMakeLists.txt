@@ -130,6 +130,14 @@ add_executable(texture-room-test
 target_include_directories(texture-room-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME texture-room COMMAND texture-room-test)
 
+# ---- when a draw keeps a texture slot's answer ------------------------------
+# Across the end of a segment as well as within it (runtime/gpu/vulkan/
+# texture_answer.h, MW2_TEXTURE_KEEP): what ends an answer and what it is owed.
+add_executable(texture-answer-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/texture_answer_test.cpp")
+target_include_directories(texture-answer-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME texture-answer COMMAND texture-answer-test)
+
 # ---- which of the thread and the chip holds the frames back ----------------
 # MW2_BALANCE's rule (runtime/gpu/vulkan/balance_side.h): a fifth over the
 # other's time in two windows of play in a row changes the side. The Switch's

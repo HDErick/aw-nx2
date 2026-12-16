@@ -46,11 +46,24 @@ namespace vk::textures
     void MemoryWritten(uint32_t physicalAddress, uint32_t size);
 
     // Moves on whenever binding the same fetch constant again could come out
-    // differently or have to look at the texture again: a new frame or
-    // segment, an image let go, MemoryWritten. Until it moves, Upload of the
-    // same six dwords answers the same and has nothing more to do, which is
-    // what lets a draw keep the previous draw's binding (renderer_draw.cpp).
+    // differently or have to look at the texture again: a new frame, an image
+    // let go, MemoryWritten. Until it moves, Upload of the same six dwords
+    // answers the same and, from its second ask in a frame, has nothing more to
+    // do for the frame, which is what lets a draw keep the previous draw's
+    // binding (renderer_draw.cpp). The end of a segment does not move it; see
+    // Segment.
     uint64_t Epoch();
+
+    // The segment the draws now being parsed belong to: moves at each EndSegment.
+    // An asking owes its segment two marks (BoundAgain), so an answer kept from
+    // an earlier segment is owed them again; texture_answer.h has the rule.
+    uint64_t Segment();
+
+    // What an Upload of a fetch it already named owes the segment, for a draw
+    // that keeps the answer from an earlier segment of the same frame instead
+    // of asking: the texture marked as bound in this segment, and queued for
+    // the segment's re-read if the title has been seen to rewrite it.
+    void BoundAgain(uint64_t named);
 
     constexpr uint32_t kSlots = vk::bindings::kTextureSlots;
     constexpr uint64_t kNone = 0;     // "nothing uploaded", never a valid id

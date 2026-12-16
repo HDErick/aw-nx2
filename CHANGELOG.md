@@ -7,6 +7,14 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **A draw can keep a texture slot's answer across the end of a segment**
+  (`MW2_TEXTURE_KEEP`). The texture cache's epoch moved at every segment end,
+  about 27 a frame in Exo Zombies, so every answer a draw had kept was thrown
+  away 27 times a frame and looked up again. An answer from an earlier segment
+  of the same frame is now kept, and its first bind in a segment does only the
+  two things a lookup owed the segment. The rule and its proof are in
+  `runtime/gpu/vulkan/texture_answer.h` and `tests/texture_answer_test.cpp`.
+
 - **The renderer's thread's frame can be read as wait and work, in parts**
   (diagnostics builds). `MW2_THREAD_BUDGET=<frames>` logs two `budget:` lines
   every so many frames: the ring consumer's processor time against the

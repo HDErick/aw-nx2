@@ -62,6 +62,8 @@ void vk::textures::SetBudget(uint64_t) {}
 vk::textures::Memory vk::textures::MemoryHeld() { return {}; }
 void vk::textures::MemoryWritten(uint32_t, uint32_t) {}
 uint64_t vk::textures::Epoch() { return 0; }
+uint64_t vk::textures::Segment() { return 0; }
+void vk::textures::BoundAgain(uint64_t) {}
 void vk::textures::DestroyAside(bool) {}
 void vk::textures::TrustWatch(bool) {}
 void vk::textures::BeginUploads(uint32_t) {}
@@ -3661,6 +3663,19 @@ namespace
 
 uint64_t vk::textures::Epoch() { return g.epoch; }
 
+uint64_t vk::textures::Segment() { return g.segment; }
+
+void vk::textures::BoundAgain(uint64_t named)
+{
+    // What Upload does for a fetch it already knows, less what it does only
+    // once a frame (Animate, lastBound, which the epoch moving at a new frame
+    // makes a lookup of): the segment's mark, and RefreshIfChanged, which in
+    // the frame's later asks does nothing but queue a texture seen rewritten
+    // for the segment's re-read.
+    if (Image* image = Find(named)) image->boundSegment = g.segment;
+    RefreshIfChanged(named & kImageBits);
+}
+
 void vk::textures::DestroyAside(bool on)
 {
     destroyer.read = true;
@@ -3712,7 +3727,8 @@ void* vk::textures::EndSegment()
         RefreshEmpty();
     }
     g.segment++;
-    g.epoch++;
+    // Not the epoch: an answer kept across the end of a segment is owed what
+    // BoundAgain does, which texture_answer.h has the reasons for.
     g.segmentsEnded++;
     UploadSlot* slot = g.open;
     if (last) g.open = nullptr;
