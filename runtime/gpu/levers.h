@@ -30,6 +30,7 @@ namespace gpu::levers
     {
         std::atomic<bool> textureKeep{ false };
         std::atomic<bool> replayLean{ false };
+        std::atomic<bool> indexCache{ false };
         // Counts the flips of MW2_LEVER_ALTERNATE, so a reader can tell a window ended.
         std::atomic<uint32_t> flips{ 0 };
         std::atomic<bool> alternating{ false };
@@ -44,10 +45,26 @@ namespace gpu::levers
     inline bool Alternating() { return g_values.alternating.load(std::memory_order_relaxed); }
     // Which arm the alternation is on: all levers on.
     inline bool ArmOn() { return g_values.on.load(std::memory_order_relaxed); }
+    inline bool IndexCache() { return g_values.indexCache.load(std::memory_order_relaxed); }
+
+    // MW2_LEVER_ALTERNATE_INDEX=1: the alternation moves the index cache
+    // (MW2_INDEX_CACHE, renderer_indexcache.cpp) alone, and the two levers
+    // above stay as their own keys say. Read at the start of the renderer,
+    // before the first batch, as the cache's buffer is made there.
+    inline bool IndexAlternate()
+    {
+        static const bool on = env::Number("MW2_LEVER_ALTERNATE") > 0 && env::Flag("MW2_LEVER_ALTERNATE_INDEX");
+        return on;
+    }
 
     inline void Set(bool on)
     {
         g_values.on.store(on, std::memory_order_relaxed);
+        if (IndexAlternate())
+        {
+            g_values.indexCache.store(on, std::memory_order_relaxed);
+            return;
+        }
         g_values.textureKeep.store(on, std::memory_order_relaxed);
         g_values.replayLean.store(on, std::memory_order_relaxed);
     }
@@ -70,9 +87,10 @@ namespace gpu::levers
                 {
                     g_values.alternating.store(true, std::memory_order_relaxed);
                     Set(false);
-                    LOGI("levers: MW2_LEVER_ALTERNATE=%.1f: texture keep and lean replay both off, then both on,"
-                         " and so on every %.1f s (their own keys are not read)",
-                         alternator.period, alternator.period);
+                    LOGI("levers: MW2_LEVER_ALTERNATE=%.1f: %s off, then on, and so on every %.1f s"
+                         " (the keys of the levers it moves are not read)",
+                         alternator.period, IndexAlternate() ? "the index cache" : "texture keep and lean replay",
+                         alternator.period);
                 }
             }
             if (!Alternating())

@@ -24,6 +24,7 @@
 // as it is drawn.
 #include "renderer_state.h"
 #include "../memory_watch.h"
+#include "../levers.h"
 #include "../../env.h"
 #include "../../guest.h"
 #include "../../log.h"
@@ -198,7 +199,7 @@ namespace vk::renderer::detail
     void StartIndexCache()
     {
         const bool asked = env::Flag("MW2_INDEX_CACHE");
-        if (!asked && !PlayTurnWants(kPlayIndex) && !BalanceWanted()) return;
+        if (!asked && !PlayTurnWants(kPlayIndex) && !BalanceWanted() && !gpu::levers::IndexAlternate()) return;
         if (!gpu::watch::Enabled())
         {
             LOGI("renderer: MW2_INDEX_CACHE: off, without the write watch nothing says a copy is still good");
@@ -278,7 +279,9 @@ namespace vk::renderer::detail
 
     bool IndicesKept(uint32_t address, uint32_t count, CachedIndices& out)
     {
-        if (!c.on || count < c.least) return false;
+        // MW2_LEVER_ALTERNATE_INDEX moves the cache's on and off with the alternation's arm.
+        const bool on = gpu::levers::IndexAlternate() ? gpu::levers::IndexCache() && c.buffer : c.on;
+        if (!on || count < c.least) return false;
         // The watch answers for the physical arena alone.
         if (address < guest::kPhysicalBase || address >= guest::kPhysicalEnd) return false;
         const uint32_t physical = address - guest::kPhysicalBase;
