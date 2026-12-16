@@ -1070,6 +1070,20 @@ gpu::detail::OpcodeStatus gpu::detail::CurrentOpcodeStatus()
     return status;
 }
 
+bool gpu::detail::ReplayIsLean()
+{
+    return g_replayLean.load(std::memory_order_relaxed);
+}
+
+uint64_t gpu::detail::ReplayPacketsCounted()
+{
+#if MW2_DIAGNOSTICS
+    return g.packets.load();
+#else
+    return 0;
+#endif
+}
+
 const char* gpu::detail::CurrentDrawStage()
 {
     return g_currentDrawStage.load(std::memory_order_relaxed);

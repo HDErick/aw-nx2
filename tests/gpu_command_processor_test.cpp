@@ -568,6 +568,20 @@ namespace
         assert(after.name != nullptr);
         assert(after.depth == 0);
     }
+
+    // The test runs twice (gpu-command-processor and gpu-command-processor-lean,
+    // which sets MW2_REPLAY_LEAN=1). The lean replay does not count packets;
+    // the other does. A switch never read, or always on, fails one of the two.
+    void LeanOrNot()
+    {
+        const char* key = std::getenv("MW2_REPLAY_LEAN");
+        const bool wantLean = key && std::strcmp(key, "1") == 0;
+        Run({ Type3(PM4_NOP, 1), 0, Type3(PM4_NOP, 1), 0 });
+        assert(gpu::detail::ReplayIsLean() == wantLean);
+#if MW2_DIAGNOSTICS
+        assert((gpu::detail::ReplayPacketsCounted() == 0) == wantLean);
+#endif
+    }
 }
 
 int main()
@@ -585,6 +599,7 @@ int main()
     BadPackets();
     WrappingRing();
     OpcodeStatusAtDepths();
+    LeanOrNot();
     DisplayColourTable();
     std::puts("gpu-command-processor-test ok");
     std::fflush(stdout);
