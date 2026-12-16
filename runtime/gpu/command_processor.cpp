@@ -207,8 +207,7 @@ namespace
     // a register write. Lean, it keeps the opcode alone, and the depth at an indirect
     // buffer's edges; the counts stay at zero and the name is looked up when asked for.
     constexpr bool kReplayLeanDefault = false;
-    std::atomic<bool> g_replayLean{ env::Text("MW2_REPLAY_LEAN") ? env::Flag("MW2_REPLAY_LEAN")
-                                                                 : kReplayLeanDefault };
+    std::atomic<bool> g_replayLean{ false };
 
     // Bins in milliseconds: under 8, 12, 16.7, 20, 33.3, 50, and above.
     uint32_t FrameBin(double ms)
@@ -1042,6 +1041,9 @@ void gpu::detail::DeliverOcclusionQueries()
 
 void gpu::detail::ExecuteRing(uint32_t base, uint32_t readIndex, uint32_t mask, uint32_t dwords)
 {
+    // Read here, once: the runtime loads its environment file after static initialisation.
+    static const bool lean = env::Text("MW2_REPLAY_LEAN") ? env::Flag("MW2_REPLAY_LEAN") : kReplayLeanDefault;
+    g_replayLean.store(lean, std::memory_order_relaxed);
     g.batchWork = 0;
     Source s{ base, readIndex, mask, dwords };
     Execute(s, 0);
