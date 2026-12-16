@@ -138,6 +138,14 @@ add_executable(texture-answer-test
 target_include_directories(texture-answer-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME texture-answer COMMAND texture-answer-test)
 
+# ---- the alternation of the levers inside one launch ------------------------
+# MW2_LEVER_ALTERNATE (runtime/gpu/lever_alternator.h): the window each arm
+# gets, and that nothing flips before the first window has run.
+add_executable(lever-alternator-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/lever_alternator_test.cpp")
+target_include_directories(lever-alternator-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME lever-alternator COMMAND lever-alternator-test)
+
 # ---- which of the thread and the chip holds the frames back ----------------
 # MW2_BALANCE's rule (runtime/gpu/vulkan/balance_side.h): a fifth over the
 # other's time in two windows of play in a row changes the side. The Switch's

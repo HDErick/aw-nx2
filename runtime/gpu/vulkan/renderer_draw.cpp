@@ -11,6 +11,7 @@
 #include "../../log.h"
 #include "../internal.h"
 #include "../draw_cuts.h"
+#include "../levers.h"
 
 #include <algorithm>
 #include <bit>
@@ -31,8 +32,7 @@ namespace vk::renderer::detail
         bool g_earlyZHeld = false;
         // MW2_LEAN_VS (LeanForms): UINT32_MAX until the key has been read.
         uint32_t g_lean = UINT32_MAX;
-        // MW2_TEXTURE_KEEP's value where the key is not set.
-        constexpr bool kTextureKeepDefault = false;
+        // (MW2_TEXTURE_KEEP is read with the other levers', gpu::levers.)
         namespace answer = vk::textures::answer;
     }
 
@@ -153,8 +153,7 @@ namespace vk::renderer::detail
         Stopwatch watch(g.textureNanoseconds);
         uint64_t ids[vk::textures::kSlots]{};
         const answer::Moment now{ vk::textures::Epoch(), g.resolveEpoch, vk::textures::Segment() };
-        static const bool acrossSegments =
-            env::Text("MW2_TEXTURE_KEEP") ? env::Flag("MW2_TEXTURE_KEEP") : kTextureKeepDefault;
+        const bool acrossSegments = gpu::levers::TextureKeep();
         for (uint32_t bits = mask; bits; bits &= bits - 1)
         {
             const uint32_t slot = uint32_t(std::countr_zero(bits));

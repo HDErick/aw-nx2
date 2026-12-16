@@ -7,6 +7,7 @@
 #include "texture_cache.h"
 #include "../../player.h"
 #include "../../log.h"
+#include "../levers.h"
 #include "../../report.h"
 
 #include <algorithm>
@@ -1029,6 +1030,47 @@ void vk::renderer::FlashSeen(const char* how)
     LOGW("FLASH MARK %u: %s pressed", n, how);
 }
 
+// MW2_LEVER_ALTERNATE: one line for each window of the levers' two arms, from
+// kSettle seconds after the flip (the caches and the pipelines the other arm
+// made are still moving the frame time) to the next flip. Each swap, on the
+// consumer; the numbers are the window's alone.
+namespace
+{
+    void LeverWindow(uint64_t cpuNanoseconds, uint64_t wallNanoseconds, uint64_t ringNanoseconds)
+    {
+        constexpr double kSettle = 4.0;
+        if (!gpu::levers::Alternating()) return;
+        static uint32_t seen = 0, swaps = 0;
+        static bool started = false, on = false;
+        static uint64_t flipWall = wallNanoseconds, cpu0 = 0, wall0 = 0, ring0 = 0, draws0 = 0, swaps0 = 0;
+        const uint32_t flips = gpu::levers::Flips();
+        swaps++;
+        if (flips != seen)
+        {
+            if (started && swaps > swaps0)
+            {
+                const double frames = double(swaps - swaps0);
+                const double seconds = double(wallNanoseconds - wall0) / 1e9;
+                LOGI("levers window: all %s: %.0f frames in %.1f s = %.2f fps, consumer cpu %.2f ms a frame,"
+                     " in the ring %.2f, %.0f draws a frame",
+                     on ? "on" : "off", frames, seconds, seconds > 0 ? frames / seconds : 0.0,
+                     double(cpuNanoseconds - cpu0) / 1e6 / frames, double(ringNanoseconds - ring0) / 1e6 / frames,
+                     double(g.draws - draws0) / frames);
+            }
+            seen = flips;
+            on = gpu::levers::ArmOn();
+            started = false;
+            flipWall = wallNanoseconds;
+        }
+        if (!started && double(wallNanoseconds - flipWall) / 1e9 >= kSettle)
+        {
+            started = true;
+            cpu0 = cpuNanoseconds; wall0 = wallNanoseconds; ring0 = ringNanoseconds;
+            draws0 = g.draws; swaps0 = swaps;
+        }
+    }
+}
+
 // MW2_THREAD_BUDGET=<frames>: the ring consumer's frame, a pair of lines every
 // so many of the title's frames, each number a frame's share in milliseconds.
 // The kernel's count of the thread's processor time beside the wall clock
@@ -1040,6 +1082,7 @@ void vk::renderer::BudgetFrame(uint64_t cpuNanoseconds, uint64_t wallNanoseconds
                                uint64_t batches, uint64_t idleLaps)
 {
     if constexpr (!diag::kOn) return;
+    LeverWindow(cpuNanoseconds, wallNanoseconds, ringNanoseconds);
     static const uint64_t every = diag::Number("MW2_THREAD_BUDGET");
     if (!every) return;
     static uint64_t swaps = 0;
