@@ -39,6 +39,7 @@ namespace
     std::atomic<bool> g_running{ true };
     constexpr uint32_t kArenaAddress = 0x7000;
     std::vector<std::pair<uint32_t, uint32_t>> g_arena;
+    gpu::detail::OpcodeStatus g_statusAtDraw{};
 }
 
 namespace vk::renderer
@@ -46,6 +47,7 @@ namespace vk::renderer
     void Draw(const gpu::RegisterFile& registers, const DrawCall& call)
     {
         g_draws.push_back({ call, std::make_unique<gpu::RegisterFile>(registers) });
+        g_statusAtDraw = gpu::detail::CurrentOpcodeStatus();
     }
     void Resolve(const gpu::RegisterFile&) { g_resolves++; }
     void Swap(uint32_t frontBuffer, void (*)(uint32_t, uint64_t)) { g_swaps.push_back(frontBuffer); }
@@ -54,6 +56,7 @@ namespace vk::renderer
     void BeginOcclusionQuery() {}
     bool EndOcclusionQuery(uint32_t, uint64_t&) { return false; }
     void CollectOcclusionQueries(void (*)(uint32_t, uint64_t)) {}
+    void BudgetFrame(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {}
     uint64_t CompletedSubmission() { return 0; }
 }
 
@@ -65,11 +68,13 @@ namespace gpu
         bool Enabled() { return false; }
         uint64_t Track(uint32_t, uint32_t, uint64_t (*)(), uint64_t) { return 0; }
         bool Unwritten(uint32_t, uint32_t, uint64_t) { return false; }
+        void Wrote(uint32_t, uint32_t) {}
     }
     namespace detail
     {
         bool Running() { g_runningChecks++; return g_running; }
         void RaiseCommandProcessorInterrupt(uint32_t mask) { g_interrupts.push_back(mask); }
+        void ConsumerTimes(uint64_t&, uint64_t&, uint64_t&) {}
         bool ArenaProgress(uint32_t address, uint32_t value)
         {
             if (address != kArenaAddress) return false;
@@ -545,6 +550,24 @@ namespace
         assert(gpu::DisplayColourTable(table));
         for (uint32_t i = 0; i < 256; i++) assert(table[i] == ((i << 20) | (i << 10) | i));
     }
+
+    // What the hang monitor reads, under either bookkeeping: the opcode, its
+    // name and the nesting depth of the packet the consumer is in.
+    void OpcodeStatusAtDepths()
+    {
+        PutPhysical(0x53000, AutoDraw(4, 3));
+        Run({ Type3(PM4_IB, 2), 0x53000, 2 });
+        assert(g_statusAtDraw.opcode == PM4_DRAW_INDX_2);
+        assert(g_statusAtDraw.name != nullptr);
+        assert(g_statusAtDraw.depth == 1);
+
+        // Back in the ring after the buffer: the next packet is at depth 0.
+        Run({ Type3(PM4_IB, 2), 0x53000, 2, Type3(PM4_NOP, 1), 0 });
+        const gpu::detail::OpcodeStatus after = gpu::detail::CurrentOpcodeStatus();
+        assert(after.opcode == PM4_NOP);
+        assert(after.name != nullptr);
+        assert(after.depth == 0);
+    }
 }
 
 int main()
@@ -561,6 +584,7 @@ int main()
     IndirectBuffers();
     BadPackets();
     WrappingRing();
+    OpcodeStatusAtDepths();
     DisplayColourTable();
     std::puts("gpu-command-processor-test ok");
     std::fflush(stdout);

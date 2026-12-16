@@ -9,6 +9,7 @@
 #include "registers.h"
 #include "../counter.h"
 #include "../diagnostics.h"
+#include "../env.h"
 #include "../guest.h"
 #include "../image_move.h"
 #include "../log.h"
@@ -199,6 +200,15 @@ namespace
     std::atomic<uint64_t> g_lastVertexHash{ 0 };
     std::atomic<uint64_t> g_lastPixelHash{ 0 };
     std::atomic<const char*> g_currentDrawStage{ "idle" };
+
+    // MW2_REPLAY_LEAN: the replay keeps the books the reports and the hang monitor
+    // read -- packet, type and opcode counts, the opcode's name and depth stored at
+    // every packet -- and these are most of what it does for a packet that is only
+    // a register write. Lean, it keeps the opcode alone, and the depth at an indirect
+    // buffer's edges; the counts stay at zero and the name is looked up when asked for.
+    constexpr bool kReplayLeanDefault = false;
+    std::atomic<bool> g_replayLean{ env::Text("MW2_REPLAY_LEAN") ? env::Flag("MW2_REPLAY_LEAN")
+                                                                 : kReplayLeanDefault };
 
     // Bins in milliseconds: under 8, 12, 16.7, 20, 33.3, 50, and above.
     uint32_t FrameBin(double ms)
@@ -643,10 +653,17 @@ namespace
     void ExecuteType3(Source& s, uint32_t header, uint32_t count, int depth)
     {
         const uint32_t opcode = (header >> 8) & 0x7F;
-        g.opcodeCount[opcode]++;
-        g_currentOpcode.store(opcode, std::memory_order_relaxed);
-        g_currentOpcodeName.store(OpcodeName(opcode), std::memory_order_relaxed);
-        g_currentDepth.store(uint32_t(depth), std::memory_order_relaxed);
+        if (g_replayLean.load(std::memory_order_relaxed))
+        {
+            g_currentOpcode.store(opcode, std::memory_order_relaxed);
+        }
+        else
+        {
+            g.opcodeCount[opcode]++;
+            g_currentOpcode.store(opcode, std::memory_order_relaxed);
+            g_currentOpcodeName.store(OpcodeName(opcode), std::memory_order_relaxed);
+            g_currentDepth.store(uint32_t(depth), std::memory_order_relaxed);
+        }
 
         if (!kKnownOpcodes[opcode])
         {
@@ -682,6 +699,8 @@ namespace
             const uint32_t address = s.Next();
             const uint32_t size    = s.Next() & 0xFFFFF;
             ExecuteIndirect(address, size, depth);
+            if (g_replayLean.load(std::memory_order_relaxed))
+                g_currentDepth.store(uint32_t(depth), std::memory_order_relaxed);
             break;
         }
 
@@ -947,6 +966,8 @@ namespace
 
     void Execute(Source& s, int depth)
     {
+        const bool lean = g_replayLean.load(std::memory_order_relaxed);
+        if (lean) g_currentDepth.store(uint32_t(depth), std::memory_order_relaxed);
         while (s.remaining)
         {
             if (++g.batchWork > kBatchWorkLimit)
@@ -954,6 +975,9 @@ namespace
                 if (depth == 0) g.batchesAbandoned++;
                 return;
             }
+            // The ring was written by the title's thread, on another core: ask for the
+            // line after next while this packet's own are read.
+            if (lean) __builtin_prefetch(s.words + ((s.index + 32) & s.indexMask));
             const uint32_t header = s.Next();
             // A zero dword is filler, not a type-0 packet: reading it as one
             // swallows the dword after it.
@@ -972,8 +996,11 @@ namespace
                          " the rest of the buffer is not read", s.AddressOf(s.index - 1), header);
                 return;
             }
-            g.typeCount[type]++;
-            g.packets++;
+            if (!lean)
+            {
+                g.typeCount[type]++;
+                g.packets++;
+            }
 
             switch (type)
             {
@@ -1030,7 +1057,10 @@ gpu::detail::OpcodeStatus gpu::detail::CurrentOpcodeStatus()
 {
     OpcodeStatus status{};
     status.opcode = g_currentOpcode.load(std::memory_order_relaxed);
-    status.name = g_currentOpcodeName.load(std::memory_order_relaxed);
+    // The lean replay stores the opcode only; its name is looked up here, by the one that asks.
+    status.name = g_replayLean.load(std::memory_order_relaxed)
+                      ? OpcodeName(status.opcode)
+                      : g_currentOpcodeName.load(std::memory_order_relaxed);
     status.depth = g_currentDepth.load(std::memory_order_relaxed);
     status.batchWork = g.batchWork;
     status.lastVertexHash = g_lastVertexHash.load(std::memory_order_relaxed);
