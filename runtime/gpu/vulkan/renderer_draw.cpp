@@ -1609,6 +1609,20 @@ void vk::renderer::Draw(const gpu::RegisterFile& r, const DrawCall& call)
         }
     } closeRecord;
     g.draws++;
+    // MW2_DRAW_LIMIT=<n>, a diagnostics build: a frame's draws after its n-th
+    // are counted and dropped, and the picture with them. What the title's
+    // own threads allow when the ring consumer has less to do; set above a
+    // menu's draws, the menus stay whole.
+    if constexpr (diag::kOn)
+    {
+        static const uint64_t limit = diag::Number("MW2_DRAW_LIMIT");
+        if (limit)
+        {
+            static uint64_t frame = 0, inFrame = 0;
+            if (frame != g.frames) { frame = g.frames; inFrame = 0; }
+            if (++inFrame > limit) return;
+        }
+    }
 
     // A draw the slot's share has no room for is not dropped: what the frame
     // has recorded so far is submitted and the draw made again in the next
