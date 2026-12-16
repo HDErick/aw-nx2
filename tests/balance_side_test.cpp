@@ -42,6 +42,8 @@ int main()
     {
         balance::Side side;
         Check(!side.processor && !side.streak, "the side starts as the chip's");
+        // What docs/switches.md tells the player: 60 world frames a window.
+        Check(balance::kWindowFrames == 60, "a window is 60 frames");
     }
     {
         balance::Side side;

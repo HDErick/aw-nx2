@@ -140,6 +140,20 @@ add_executable(balance-side-test
 target_include_directories(balance-side-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME balance-side COMMAND balance-side-test)
 
+# ---- the switches the Switch's programs turn on by themselves ---------------
+# horizon::ApplyDefaults (runtime/switch/system_switch.cpp) is built for the
+# console alone, so its text is read here: the campaign's half and the
+# multiplayer's (AW_TITLE_MP), then .env and the defaults in the start's order.
+# MW2_BALANCE and MW2_TEXTURE_DESTROYER are on in both, 0 in .env turns each
+# off, and the cull stays off in multiplayer.
+add_executable(switch-defaults-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/switch_defaults_test.cpp"
+    "${MW2_RUNTIME}/settings.cpp")
+target_include_directories(switch-defaults-test PRIVATE "${MW2_RUNTIME}")
+target_compile_definitions(switch-defaults-test PRIVATE
+    SWITCH_SYSTEM_SOURCE="${MW2_RUNTIME}/switch/system_switch.cpp")
+add_test(NAME switch-defaults COMMAND switch-defaults-test)
+
 # ---- release tag order -----------------------------------------------------
 # launcher/version.h decides whether a release is newer than the running build
 # (launcher/update.cpp). A tag it cannot read means the launcher never offers
