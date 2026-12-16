@@ -7,6 +7,7 @@
 #include "texture_cache.h"
 #include "../../player.h"
 #include "../../log.h"
+#include "../../report.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1026,6 +1027,56 @@ void vk::renderer::FlashSeen(const char* how)
 {
     const uint32_t n = g_flashesSeen.fetch_add(1, std::memory_order_relaxed) + 1;
     LOGW("FLASH MARK %u: %s pressed", n, how);
+}
+
+// MW2_THREAD_BUDGET=<frames>: the ring consumer's frame, a pair of lines every
+// so many of the title's frames, each number a frame's share in milliseconds.
+// The kernel's count of the thread's processor time beside the wall clock
+// says what of the frame it worked and what it waited or was kept off its
+// core; the waits it can name are report.h's. Draw's parts are
+// MW2_TIME_RENDER's timers as they stood at the swap, each with the parts
+// timed inside it taken out, so they add up to Draw.
+void vk::renderer::BudgetFrame(uint64_t cpuNanoseconds, uint64_t wallNanoseconds, uint64_t ringNanoseconds,
+                               uint64_t batches, uint64_t idleLaps)
+{
+    if constexpr (!diag::kOn) return;
+    static const uint64_t every = diag::Number("MW2_THREAD_BUDGET");
+    if (!every) return;
+    static uint64_t swaps = 0;
+    const uint64_t swap = swaps++;
+    if (swap % every) return;
+    enum { kCpu, kWall, kRing, kBatches, kLaps, kDraws, kDraw, kShaders, kSetup, kIndices, kConstants,
+           kVertices, kState, kPipelines, kTextures, kRecord, kSegment, kResolve, kSubmit, kFence,
+           kSpent, kCount = kSpent + report::kTimeCount };
+    static uint64_t before[kCount];
+    uint64_t now[kCount] = { cpuNanoseconds, wallNanoseconds, ringNanoseconds, batches, idleLaps, g.draws,
+                             g.drawNanoseconds, g.shaderNanoseconds, g.setupNanoseconds, g.indexNanoseconds,
+                             g.constantsNanoseconds, g.vertexNanoseconds, g.stateNanoseconds,
+                             g.pipelineNanoseconds, g.textureNanoseconds, g.recordNanoseconds,
+                             g.segmentNanoseconds, g.resolveNanoseconds, g.submitNanoseconds,
+                             g.fenceNanoseconds };
+    for (size_t time = 0; time < report::kTimeCount; time++) now[kSpent + time] = report::SpentSoFar(report::Time(time));
+    if (swap)
+    {
+        const auto each = [&](size_t of) { return double(now[of] - before[of]) / double(every); };
+        const auto ms = [&](size_t of) { return each(of) / 1e6; };
+        LOGI("budget: %llu frames of %.2f ms: the consumer's processor time %.2f, in the ring %.2f in %.1f batches,"
+             " out of it %.2f in %.1f laps; in the ring it waited for the recorder %.2f, for the chip %.2f,"
+             " for the display %.2f, for a compile %.2f, and read textures %.2f",
+             (unsigned long long)every, ms(kWall), ms(kCpu), ms(kRing), each(kBatches), ms(kWall) - ms(kRing),
+             each(kLaps), ms(kSpent + report::kRecorderWait), ms(kSpent + report::kGpuWait),
+             ms(kSpent + report::kDisplayWait), ms(kSpent + report::kCompiling), ms(kSpent + report::kTextures));
+        const double drawn = ms(kSetup) + ms(kIndices) + ms(kConstants) + ms(kState) + ms(kRecord);
+        LOGI("budget: %.0f draws a frame: Draw %.2f = shaders %.2f + targets and passes %.2f + indices %.2f"
+             " + constants %.2f + vertex windows %.2f + state %.2f + pipelines %.2f + textures %.2f"
+             " + recording %.2f + the rest %.2f; segment ends %.2f, Resolve %.2f, Submit %.2f,"
+             " packets and registers %.2f; %.2f of it all waiting for a frame slot",
+             each(kDraws), ms(kDraw), ms(kShaders), ms(kSetup) - ms(kShaders), ms(kIndices),
+             ms(kConstants) - ms(kVertices), ms(kVertices), ms(kState) - ms(kPipelines) - ms(kTextures),
+             ms(kPipelines), ms(kTextures), ms(kRecord), ms(kDraw) - drawn, ms(kSegment), ms(kResolve),
+             ms(kSubmit), ms(kRing) - ms(kDraw) - ms(kSegment) - ms(kResolve) - ms(kSubmit), ms(kFence));
+    }
+    std::memcpy(before, now, sizeof before);
 }
 
 void vk::renderer::Report()

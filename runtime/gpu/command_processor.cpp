@@ -228,6 +228,9 @@ namespace
         }
         g.lastSwapCpu = cpuNow;
         g.lastSwapWall = wallNow;
+        uint64_t ring = 0, batches = 0, idleLaps = 0;
+        ConsumerTimes(ring, batches, idleLaps);
+        vk::renderer::BudgetFrame(uint64_t(cpuNow), uint64_t(wallNow), ring, batches, idleLaps);
     }
 
     // One pass over the ring must finish. A pair of dwords misread as an indirect

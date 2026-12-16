@@ -568,10 +568,15 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     // Both asked for before either is waited on, so a pair new to the run
     // compiles side by side (AsyncShaders).
     bool vertexCompiling = false, pixelCompiling = false;
-    const Shader* vertex = ShaderFor(shader::Type::Vertex, call.vertexHash,
-                                     call.vertexCode, call.vertexWords, &vertexCompiling);
-    const Shader* pixel = ShaderFor(shader::Type::Pixel, call.pixelHash,
-                                    call.pixelCode, call.pixelWords, &pixelCompiling);
+    const Shader* vertex = nullptr;
+    const Shader* pixel = nullptr;
+    {
+        Stopwatch watch(g.shaderNanoseconds);
+        vertex = ShaderFor(shader::Type::Vertex, call.vertexHash,
+                           call.vertexCode, call.vertexWords, &vertexCompiling);
+        pixel = ShaderFor(shader::Type::Pixel, call.pixelHash,
+                          call.pixelCode, call.pixelWords, &pixelCompiling);
+    }
     if (vertexCompiling || pixelCompiling) { Skip("shader compiling in the background"); return; }
     if (!vertex || !pixel) { Skip("shader not translated"); return; }
 

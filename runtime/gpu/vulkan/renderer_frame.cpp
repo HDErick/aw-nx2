@@ -334,6 +334,7 @@ namespace vk::renderer::detail
     // 47 rendering instances a frame over its scene targets to 15.
     void CloseSegment()
     {
+        Stopwatch watch(g.segmentNanoseconds);
         const bool defer = JoiningSegments() && vk::record::Threaded() &&
                            !vk::pipeline::LegacyMode() && !g.guestCounting && g.gatesUsed < kGates;
         if (!defer)

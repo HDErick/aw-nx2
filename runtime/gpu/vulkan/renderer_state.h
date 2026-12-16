@@ -870,6 +870,10 @@ namespace vk::renderer::detail
         uint64_t constantsNanoseconds = 0, pipelineNanoseconds = 0,
                  recordNanoseconds = 0, setupNanoseconds = 0, indexNanoseconds = 0,
                  stateNanoseconds = 0;
+        // Parts of those: finding the two shaders (in the set-up), a draw's
+        // vertex windows and fetch block (in the constants); and ending a
+        // segment, which is outside Draw.
+        uint64_t shaderNanoseconds = 0, vertexNanoseconds = 0, segmentNanoseconds = 0;
         size_t pipelineCount = 0, shaderCount = 0;
         // By reason. Every reason is a string literal, so its address is its key.
         std::unordered_map<const char*, uint64_t> skipped;
@@ -1091,7 +1095,7 @@ namespace vk::renderer::detail
     inline bool Timing()
     {
         if constexpr (!diag::kOn) return false;
-        static const bool on = diag::Flag("MW2_TIME_RENDER");
+        static const bool on = diag::Flag("MW2_TIME_RENDER") || diag::Number("MW2_THREAD_BUDGET") != 0;
         return on;
     }
 

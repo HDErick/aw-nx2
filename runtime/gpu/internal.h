@@ -30,6 +30,9 @@ namespace gpu::detail
     bool Rendering();
     void WritePhysical(uint32_t physicalAddress, uint32_t value);
     void ReportCommandProcessor();
+    // MW2_THREAD_BUDGET: the ring consumer's time in the batches it executed
+    // so far, their number, and the laps it found the ring empty and slept.
+    void ConsumerTimes(uint64_t& ringNanoseconds, uint64_t& batches, uint64_t& idleLaps);
     // Writes the records of the occlusion queries the GPU has finished counting.
     void DeliverOcclusionQueries();
 
