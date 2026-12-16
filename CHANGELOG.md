@@ -7,6 +7,17 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **The renderer's thread's frame can be read as wait and work, in parts**
+  (diagnostics builds). `MW2_THREAD_BUDGET=<frames>` logs two `budget:` lines
+  every so many frames: the ring consumer's processor time against the
+  frame's wall time, its time in the ring and out of it, each named wait, and
+  `Draw` in ten parts; `MW2_DRAW_LIMIT=<n>` drops a frame's draws after its
+  n-th, which shows what the title's own threads allow. Exo Zombies' first
+  round on the Switch in the hand: the thread works 27.9 ms of a 28.9 ms
+  frame and waits 0.4 ms for the chip; with 800 of the 2100 draws made the
+  title's threads hold the frame at 20 ms. See
+  [docs/switches.md](docs/switches.md).
+
 - **The Switch's clocks no longer stay raised after HOME is pressed in the
   first moment of a loading screen or a movie.** With the console's own
   clocks and Horizon-OC on the console, the game raises the CPU while it
