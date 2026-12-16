@@ -2,6 +2,7 @@
 #include "crypto.h"
 #include "xex.h"
 #include "spawn.h"
+#include "launch_data.h"
 #include "../log.h"
 
 #include <cstdio>
@@ -1269,10 +1270,11 @@ void install::StartNextTitle()
         out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
         if (!out) LOGW("launch data: cannot write %s", kLaunchDataFile);
     }
-    LOGI("the title asked for %s: %zu bytes of launch data in %s", g_nextTitle.c_str(), LaunchData().size(),
-         kLaunchDataFile);
+    const std::string error = launch_data::ErrorMessage(LaunchData().data(), LaunchData().size());
+    LOGI("the title asked for %s: %zu bytes of launch data in %s%s%s", g_nextTitle.c_str(), LaunchData().size(),
+         kLaunchDataFile, error.empty() ? "" : "; it is stopping with the error: ", error.c_str());
     if (g_nextTitle == kXex) horizon::RestartProgram();
-    horizon::HandOver(g_nextTitle.c_str());
+    horizon::HandOver(g_nextTitle.c_str(), error.c_str());
     return;
 #endif
     const char* program = ProgramFor(g_nextTitle);

@@ -25,11 +25,24 @@
 
 #include <cstring>
 #include <string>
+#include "campaign_unlock.h"
+#include "env.h"
 
 void console::Pump(PPCContext& ctx, uint8_t* base)
 {
 #ifdef T_ClientEndFrame
     match_options::Frame(base);
+#endif
+#if defined(T_Cbuf_AddText) && defined(AW_TITLE) && !defined(AW_TITLE_MP)
+    // The campaign's half of "Unlock everything" (campaign_unlock.h).
+    {
+        static bool unlockSent = false;
+        if (const char* line = campaign_unlock::Due(env::Flag("MW2_UNLOCK_ALL"), unlockSent, Elapsed()))
+        {
+            LOGI("console: Unlock everything opens the campaign's missions (%s)", line);
+            RunNow(line);
+        }
+    }
 #endif
     std::string text;
     bool placing = false;

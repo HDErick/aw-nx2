@@ -9,6 +9,7 @@
 #include "../log.h"
 #include "../run.h"
 #include "../online/service.h"
+#include "../install/launch_data.h"
 
 #include <switch.h>
 #include <arpa/inet.h>
@@ -1681,11 +1682,12 @@ void horizon::RestartProgram()
     LOGW("the application could not be restarted (result %08X)", unsigned(rc));
 }
 
-void horizon::HandOver(const char* xex)
+void horizon::HandOver(const char* xex, const char* error)
 {
     if (FILE* file = std::fopen(NextTitleFile(), "w"))
     {
-        std::fprintf(file, "%s\n", xex);
+        const std::string text = launch_data::NextFileText(xex, error);
+        std::fwrite(text.data(), 1, text.size(), file);
         std::fclose(file);
     }
     else LOGW("next title: cannot write %s", NextTitleFile());
@@ -1697,16 +1699,10 @@ void horizon::HandOver(const char* xex)
     const bool same = std::strcmp(xex, "default.xex") == 0;
 #endif
     const bool multiplayer = std::strcmp(xex, "default_mp.xex") == 0;
-    const char* dialog = same ? "Advanced Warfare has to start again."
-                       : multiplayer ? "Advanced Warfare closes to start its multiplayer."
-                                     : "Advanced Warfare closes to start its campaign.";
-    char details[512];
-    std::snprintf(details, sizeof details,
-                  "%s\n\nOpen Advanced Warfare from the Homebrew Menu again (hold R while starting a game) and it "
-                  "carries on %s.",
-                  dialog, same ? "where it left off" : multiplayer ? "in multiplayer" : "in the campaign");
+    const launch_data::Notice notice = launch_data::HandOverNotice(same, multiplayer, error);
     ErrorApplicationConfig config;
-    if (R_SUCCEEDED(errorApplicationCreate(&config, dialog, details))) errorApplicationShow(&config);
+    if (R_SUCCEEDED(errorApplicationCreate(&config, notice.dialog.c_str(), notice.details.c_str())))
+        errorApplicationShow(&config);
 }
 
 // Steam is the PC's. service.cpp asks for it only when told to; here there is

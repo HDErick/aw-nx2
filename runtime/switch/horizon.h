@@ -241,8 +241,10 @@ namespace horizon
     // takes another program only from a process with no other threads, and a
     // new process starts the homebrew menu. The title is left in next.txt, the
     // launcher (switch/launcher) starts it when the player opens the game
-    // again, and the player is told so. The caller then ends the process.
-    void HandOver(const char* xex);
+    // again, and the player is told so, with the message of the error the title
+    // stopped with when it left one (launch_data.h). The caller then ends the
+    // process.
+    void HandOver(const char* xex, const char* error);
 
     namespace input
     {

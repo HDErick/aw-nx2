@@ -7,6 +7,22 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **When Advanced Warfare stops itself with an error, the Switch now says what
+  it was, and "Unlock everything" opens the campaign's missions.** The title
+  reports a fatal error (`Sys_Error`, about ninety call sites) by writing
+  `e<message>` into its 1016 bytes of launch data and asking for `default.xex`
+  again; the port ended the process with exit 0 and a dialog that said only
+  that the game had to start again, and a bug report showed an exit that looked
+  like a disc change with nothing to say why. The message is now in the log
+  (`the title stopped with an error: ...`), in the dialog, on the second line
+  of `next.txt` and on the launcher's carrying-on screen
+  (`runtime/install/launch_data.h`). "Unlock everything" had only ever reached
+  the multiplayer's unlock table, so it could not open a campaign mission such
+  as Sentinel; it now also sends `set mis_cheat 1` in the campaign, which
+  opens every mission in Mission Select. The cause of an exit after Utopia is
+  not established: no log of that event exists, and nothing here has run on a
+  console.
+
 - **The Switch's clocks no longer stay raised after HOME is pressed in the
   first moment of a loading screen or a movie.** With the console's own
   clocks and Horizon-OC on the console, the game raises the CPU while it
