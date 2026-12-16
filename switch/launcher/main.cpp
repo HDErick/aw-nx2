@@ -406,8 +406,13 @@ namespace
                   "A host's invitation to his lobby joins it without asking first.",
                   { { "", "Ask" }, { "1", "Join at once" } }, "" },
                 { "MW2_UNLOCK_ALL", "Unlock everything",
-                  "Multiplayer's weapons, attachments, exo abilities and the rest unlocked from the start, and every campaign mission open in Mission Select.",
+                  "Multiplayer's weapons, attachments, exo abilities and the rest unlocked from the start. "
+                  "Campaign missions have a setting of their own.",
                   { { "1", "On" }, { "0", "Off" } }, "1" },
+                { "MW2_UNLOCK_MISSIONS", "Unlock campaign missions",
+                  "Every mission is open in the campaign's Mission Select, Sentinel included. Choosing an "
+                  "earlier mission asks first, and overwrites the campaign save if you say yes.",
+                  { { "0", "Off" }, { "1", "On" } }, "0" },
                 { "MW2_BOTS", "Bots",
                   "Computer players for the matches this console hosts: System Link, Create Game, or a private "
                   "match. They do nothing in a match somebody else hosts.",

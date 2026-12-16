@@ -10,6 +10,20 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <cstdlib>
+
+namespace
+{
+    void SetEnv(const char* name, const char* value)
+    {
+#ifdef _WIN32
+        _putenv_s(name, value ? value : "");
+#else
+        if (value) setenv(name, value, 1);
+        else unsetenv(name);
+#endif
+    }
+}
 
 namespace
 {
@@ -120,7 +134,7 @@ int main()
         Check(round.xex == "default.xex" && round.error == "x y", "round trip");
     }
 
-    // ---- Unlock everything in the campaign ----------------------------------
+    // ---- Unlock campaign missions -------------------------------------------
     {
         bool sent = false;
         Check(campaign_unlock::Due(true, sent, 3.0) == nullptr && !sent, "not before the menus are up");
@@ -129,6 +143,25 @@ int main()
         Check(campaign_unlock::Due(true, sent, 60.0) == nullptr, "and only once");
         bool off = false;
         Check(campaign_unlock::Due(false, off, 100.0) == nullptr && !off, "switch off: nothing is sent");
+
+        // The switch is its own: unset sends nothing, and "Unlock everything"
+        // alone sends nothing either.
+        SetEnv("MW2_UNLOCK_ALL", nullptr);
+        SetEnv("MW2_UNLOCK_MISSIONS", nullptr);
+        Check(!campaign_unlock::Enabled(), "both unset: off");
+        SetEnv("MW2_UNLOCK_ALL", "1");
+        Check(!campaign_unlock::Enabled(), "Unlock everything alone: off");
+        bool all = false;
+        Check(campaign_unlock::Due(campaign_unlock::Enabled(), all, 100.0) == nullptr && !all,
+              "Unlock everything alone sends nothing");
+        SetEnv("MW2_UNLOCK_MISSIONS", "0");
+        Check(!campaign_unlock::Enabled(), "the launcher's Off (0) is off");
+        SetEnv("MW2_UNLOCK_MISSIONS", "1");
+        Check(campaign_unlock::Enabled(), "its own switch turns it on");
+        SetEnv("MW2_UNLOCK_ALL", "0");
+        bool only = false;
+        Check(campaign_unlock::Due(campaign_unlock::Enabled(), only, 100.0) != nullptr && only,
+              "the missions switch works without Unlock everything");
     }
 
     std::printf("%d checks, %d failed\n", checks, failures);

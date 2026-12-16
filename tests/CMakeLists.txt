@@ -465,3 +465,12 @@ add_executable(launch-data-test
     "${CMAKE_CURRENT_SOURCE_DIR}/launch_data_test.cpp")
 target_include_directories(launch-data-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME launch-data COMMAND launch-data-test)
+
+# ---- the console script's clock ----------------------------------------------
+# console::Elapsed() is asked first by console::Pump, before any Take or
+# RunNow, and "Unlock everything" fires at 22 s on it (runtime/console_queue.cpp).
+add_executable(console-clock-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/console_clock_test.cpp"
+    "${MW2_RUNTIME}/console_queue.cpp")
+target_include_directories(console-clock-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME console-clock COMMAND console-clock-test)

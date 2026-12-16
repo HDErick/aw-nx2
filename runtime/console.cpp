@@ -34,14 +34,16 @@ void console::Pump(PPCContext& ctx, uint8_t* base)
     match_options::Frame(base);
 #endif
 #if defined(T_Cbuf_AddText) && defined(AW_TITLE) && !defined(AW_TITLE_MP)
-    // The campaign's half of "Unlock everything" (campaign_unlock.h).
+    // "Unlock campaign missions" (campaign_unlock.h), asked for in .env.
     {
+        static const bool missions = campaign_unlock::Enabled();
         static bool unlockSent = false;
-        if (const char* line = campaign_unlock::Due(env::Flag("MW2_UNLOCK_ALL"), unlockSent, Elapsed()))
-        {
-            LOGI("console: Unlock everything opens the campaign's missions (%s)", line);
-            RunNow(line);
-        }
+        if (missions && !unlockSent)
+            if (const char* line = campaign_unlock::Due(true, unlockSent, Elapsed()))
+            {
+                LOGI("console: Unlock campaign missions (MW2_UNLOCK_MISSIONS): %s", line);
+                RunNow(line);
+            }
     }
 #endif
     std::string text;
