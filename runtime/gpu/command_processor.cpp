@@ -5,6 +5,7 @@
 #include "internal.h"
 #include "../pacing_trace.h"
 #include "gpu.h"
+#include "levers.h"
 #include "memory_watch.h"
 #include "registers.h"
 #include "../counter.h"
@@ -206,7 +207,7 @@ namespace
     // every packet -- and these are most of what it does for a packet that is only
     // a register write. Lean, it keeps the opcode alone, and the depth at an indirect
     // buffer's edges; the counts stay at zero and the name is looked up when asked for.
-    constexpr bool kReplayLeanDefault = false;
+    // (The key is read with the other levers', gpu::levers.)
     std::atomic<bool> g_replayLean{ false };
 
     // Bins in milliseconds: under 8, 12, 16.7, 20, 33.3, 50, and above.
@@ -1041,9 +1042,9 @@ void gpu::detail::DeliverOcclusionQueries()
 
 void gpu::detail::ExecuteRing(uint32_t base, uint32_t readIndex, uint32_t mask, uint32_t dwords)
 {
-    // Read here, once: the runtime loads its environment file after static initialisation.
-    static const bool lean = env::Text("MW2_REPLAY_LEAN") ? env::Flag("MW2_REPLAY_LEAN") : kReplayLeanDefault;
-    g_replayLean.store(lean, std::memory_order_relaxed);
+    // The levers are read at a batch's start, never inside one (levers.h).
+    levers::BatchStart();
+    g_replayLean.store(levers::ReplayLean(), std::memory_order_relaxed);
     g.batchWork = 0;
     Source s{ base, readIndex, mask, dwords };
     Execute(s, 0);

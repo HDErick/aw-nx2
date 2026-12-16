@@ -7,6 +7,15 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **The two ring-consumer levers can be alternated inside one launch**
+  (`MW2_LEVER_ALTERNATE=<seconds>`). Launches of one build differ by 31 to
+  37 frames a second in Exo Zombies, as much as `MW2_TEXTURE_KEEP` and
+  `MW2_REPLAY_LEAN` gain, so pairs of launches could not say whether they
+  help. The levers are now read at the start of a batch (`gpu/levers.h`),
+  and with this switch both flip together every so many seconds, each window
+  logging its frames a second and the consumer's time a frame.
+  `MW2_LEVER_ALTERNATE_INDEX=1` alternates the index cache alone instead.
+
 - **The ring replay can keep fewer books** (`MW2_REPLAY_LEAN`). Replaying a
   frame's packets and registers, outside `Draw`, took 4.3 ms of the renderer
   thread's frame in a profile of Exo Zombies; the stores and counts made at
