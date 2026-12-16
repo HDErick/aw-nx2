@@ -1256,11 +1256,31 @@ void horizon::ApplyDefaults()
     setenv("MW2_LEAN_VS", "1", 0);
     setenv("MW2_POST_SCENE", "1", 0);
     setenv("MW2_CHIP_CUTS", "all", 0);
-    // Left off: MW2_VIEW_CULL leaves draws out, and on top of the three the
-    // renderer's own thread's levers (MW2_TEXTURE_DESTROYER,
-    // MW2_TEXTURE_TRUST_WATCH, MW2_WATCH_WIDE) and the cull with the balance
-    // made no difference to the frame (+0.1 +- 0.8 and +0.2 +- 0.9 ms, the
-    // same Terrace twice, 14 December 2026).
+    // The renderer's own thread holds the multiplayer's frames back where a
+    // view is heavy in draws: standing on Terrace at the console's own clocks
+    // it took 33.9 ms a frame against the chip's 25.6 (2826 draws). Sampled
+    // there (MW2_PROFILE=2), no stage of it is a large one: textures looked
+    // up and bound 6.3 ms, constants and vertex data 5.7, indices converted
+    // 3.0, let-go images destroyed 0.8. Two of the campaign's levers for it,
+    // measured as three alternated pairs of launches, 15 December 2026: the
+    // kept indices following whichever of the thread and the chip holds the
+    // frames back (MW2_BALANCE; the cull is off here, so the balance moves
+    // the indices alone) and let-go textures destroyed on a thread of their
+    // own (MW2_TEXTURE_DESTROYER). Terrace: the thread 33.9 -> 31.8 ms a
+    // frame, 29.4 -> 31.2 frames a second, the chip +0.3 ms, the same draws
+    // and the same picture. Exo Zombies' first round, where the chip's
+    // 26.8 ms is over the thread's 25.9: the balance stayed on the chip's
+    // side in every window and the rate was as before (34.5 to 35.1 frames a
+    // second in the runs of 2110 draws, with the two or without). 0 in .env
+    // turns each off.
+    setenv("MW2_BALANCE", "1", 0);
+    setenv("MW2_TEXTURE_DESTROYER", "1", 0);
+    // Left off: MW2_VIEW_CULL leaves draws out, and MW2_TEXTURE_TRUST_WATCH
+    // and MW2_WATCH_WIDE are not measured here on their own. In play in the
+    // hand (the chip's 18.9 ms of the frame's 21.4) all of the thread's
+    // levers and the cull with the balance made no difference to the frame
+    // (+0.1 +- 0.8 and +0.2 +- 0.9 ms, the same Terrace twice, 14 December
+    // 2026).
 #endif
     LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s, post effects %s, no MSAA %s, no shadow %s,"
          " host-order vertices %s, adaptive %s, detail bias %s",
