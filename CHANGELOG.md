@@ -7,6 +7,17 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **The log says whether Disc 2's install package is there** (issue #6, the
+  campaign leaving the game after Utopia). The campaign's Disc 2 content is
+  the install disc's package with `dlcinstall2.id`; the game's table reads
+  it only when both install packages were mounted and identified. After the
+  packages are listed, the log now has one line: both found, or which marker
+  (`dlcinstall1.id`, `dlcinstall2.id`) is missing. The probe of
+  `dlcinstall1.id` on the second package is the game's ordinary sweep of its
+  table, not a fault. Nothing in what the game is given changes
+  (`content_route.h`, tested in `tests/content_route_test.cpp`). This does
+  not show the cause of the exit itself, which is still open on issue #6.
+
 - **The two ring-consumer levers can be alternated inside one launch**
   (`MW2_LEVER_ALTERNATE=<seconds>`). Launches of one build differ by 31 to
   37 frames a second in Exo Zombies, as much as `MW2_TEXTURE_KEEP` and

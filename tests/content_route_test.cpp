@@ -59,6 +59,41 @@ int main()
         assert(verdicts[6] == Verdict::NoMarker);
     }
 
+    // ---- which of the install disc's two packages are listed -----------------
+    // Both: Disc 2's content is there, with the packs of any order around them.
+    {
+        const std::vector<Candidate> found{ havoc, install2, compat3, install1 };
+        const auto verdicts = Route(found, false);
+        const auto discs = InstallDiscsListed(found, ListOrder(found, verdicts));
+        assert(discs.disc1 && discs.disc2 && discs.both());
+        assert(DescribeInstallDiscs(discs).find("both install disc packages") != std::string::npos);
+    }
+    // Package 2 absent: the truthful answer, named by its marker.
+    {
+        const std::vector<Candidate> found{ install1, havoc };
+        const auto discs = InstallDiscsListed(found, ListOrder(found, Route(found, false)));
+        assert(discs.disc1 && !discs.disc2 && !discs.both());
+        const std::string said = DescribeInstallDiscs(discs);
+        assert(said.find("dlcinstall2.id (Disc 2)") != std::string::npos && said.find("dlcinstall1.id") == std::string::npos);
+    }
+    // Nothing at all names both; a duplicate of package 1 is not package 2.
+    {
+        assert(DescribeInstallDiscs(InstallDiscsListed({}, {})).find("dlcinstall1.id (Disc 1) and dlcinstall2.id (Disc 2)") != std::string::npos);
+        const std::vector<Candidate> found{ install1, install1 };
+        const auto discs = InstallDiscsListed(found, ListOrder(found, Route(found, false)));
+        assert(discs.disc1 && !discs.disc2);
+    }
+    // The install disc's packages are listed first, so a list full of bonus
+    // items still holds package 2 inside the disc's limit.
+    {
+        std::vector<Candidate> found;
+        for (int i = 0; i < 12; i++) found.push_back(bonus);
+        found.push_back(install2);
+        std::vector<size_t> order = ListOrder(found, Route(found, false));
+        if (order.size() > kDiscListHolds) order.resize(kDiscListHolds);
+        assert(InstallDiscsListed(found, order).disc2);
+    }
+
     // ---- the same pack twice -------------------------------------------------
     // Two versions: the higher is given, whichever was found first.
     {
