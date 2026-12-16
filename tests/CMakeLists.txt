@@ -130,6 +130,16 @@ add_executable(texture-room-test
 target_include_directories(texture-room-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME texture-room COMMAND texture-room-test)
 
+# ---- which of the thread and the chip holds the frames back ----------------
+# MW2_BALANCE's rule (runtime/gpu/vulkan/balance_side.h): a fifth over the
+# other's time in two windows of play in a row changes the side. The Switch's
+# programs have it on by default, so the rule is checked here on the times the
+# console measured.
+add_executable(balance-side-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/balance_side_test.cpp")
+target_include_directories(balance-side-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME balance-side COMMAND balance-side-test)
+
 # ---- release tag order -----------------------------------------------------
 # launcher/version.h decides whether a release is newer than the running build
 # (launcher/update.cpp). A tag it cannot read means the launcher never offers

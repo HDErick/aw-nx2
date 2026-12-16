@@ -18,6 +18,7 @@
 //
 // MW2_PLAY_TURN's `balance` arm runs it for its turns: the windows are
 // measured in every turn, and a balance turn takes the side they last said.
+#include "balance_side.h"
 #include "renderer_state.h"
 #include "gpu_time.h"
 #include "../../env.h"
@@ -32,20 +33,15 @@ namespace vk::renderer::detail
 {
     namespace
     {
-        // Two seconds of play at thirty frames a second.
-        constexpr uint32_t kWindowFrames = 60;
-        // The one time over the other that says which holds the frames back.
-        constexpr double kLean = 1.2;
-        constexpr uint32_t kStreak = 2;
+        using vk::balance::kWindowFrames;
 
-        struct Balance
+        struct Balance : vk::balance::Side  // the side and its count of windows
         {
             bool read = false, measuring = false;
             bool asked = false;      // MW2_BALANCE, without play turns
             bool turn = false;       // a `balance` arm's turn
-            bool processor = false;  // the side: the processor's time is saved
             bool inWindow = false;
-            uint32_t frames = 0, streak = 0;
+            uint32_t frames = 0;
             uint64_t busyAt = 0, spentAt[report::kTimeCount]{};
             uint64_t changes = 0, windows = 0, processorWindows = 0;
         } b;
@@ -120,13 +116,8 @@ namespace vk::renderer::detail
         Begin();
         if (chipMs <= 0 || ownMs <= 0) return;
         b.windows++;
-        const bool processorHolds = ownMs > kLean * chipMs, chipHolds = chipMs > kLean * ownMs;
         if (b.processor) b.processorWindows++;
-        const bool other = b.processor ? chipHolds : processorHolds;
-        b.streak = other ? b.streak + 1 : 0;
-        if (b.streak < kStreak) return;
-        b.streak = 0;
-        b.processor = !b.processor;
+        if (!vk::balance::Window(b, ownMs, chipMs)) return;
         b.changes++;
         LOGI("renderer: MW2_BALANCE: the %s holds the frames back (a frame: the renderer's thread %.1f ms, the"
              " graphics chip %.1f ms): %s", b.processor ? "processor" : "graphics chip", ownMs, chipMs,
