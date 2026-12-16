@@ -53,7 +53,7 @@ namespace gpu::levers
     // before the first batch, as the cache's buffer is made there.
     inline bool IndexAlternate()
     {
-        static const bool on = env::Number("MW2_LEVER_ALTERNATE") > 0 && env::Flag("MW2_LEVER_ALTERNATE_INDEX");
+        static const bool on = env::Real("MW2_LEVER_ALTERNATE") > 0 && env::Flag("MW2_LEVER_ALTERNATE_INDEX");
         return on;
     }
 
