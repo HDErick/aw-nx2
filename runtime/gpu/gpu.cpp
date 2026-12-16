@@ -79,6 +79,9 @@ namespace
         // The consumer's time in the batches it executed; the rest of its life
         // it had nothing to read, which is the title not keeping it fed.
         std::atomic<uint64_t> consumerBusyNanoseconds{ 0 };
+        // MW2_THREAD_BUDGET: the batches it executed, and the laps it found
+        // nothing to read and slept.
+        std::atomic<uint64_t> consumerBatches{ 0 }, consumerIdleLaps{ 0 };
         std::chrono::steady_clock::time_point consumerStarted, consumerStopped;
         std::chrono::steady_clock::time_point start;
     };
@@ -177,12 +180,14 @@ namespace
                                  (long long)std::chrono::duration_cast<std::chrono::milliseconds>(took).count());
                     }
                 }
+                if constexpr (diag::kOn) g.consumerBatches.fetch_add(1, std::memory_order_relaxed);
                 g.ring.readIndex = wptr;
                 if (g.rptrWriteBack) *GuestPtr<be32>(g.rptrWriteBack) = g.ring.readIndex;
                 idleLaps = 0;
                 continue;
             }
             if (++idleLaps == 10) vk::renderer::Idle();
+            if constexpr (diag::kOn) g.consumerIdleLaps.fetch_add(1, std::memory_order_relaxed);
             std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
         g.consumerStopped = std::chrono::steady_clock::now();
@@ -464,6 +469,13 @@ void gpu::Presented() { CensusPresent(); }
 void gpu::Swap() { g.frames++; }
 
 uint64_t gpu::FrameCount() { return g.frames.load(std::memory_order_relaxed); }
+
+void gpu::detail::ConsumerTimes(uint64_t& ringNanoseconds, uint64_t& batches, uint64_t& idleLaps)
+{
+    ringNanoseconds = g.consumerBusyNanoseconds.load(std::memory_order_relaxed);
+    batches = g.consumerBatches.load(std::memory_order_relaxed);
+    idleLaps = g.consumerIdleLaps.load(std::memory_order_relaxed);
+}
 
 void gpu::Report()
 {

@@ -7,6 +7,8 @@
 #include "texture_cache.h"
 #include "../../player.h"
 #include "../../log.h"
+#include "../levers.h"
+#include "../../report.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1028,6 +1030,98 @@ void vk::renderer::FlashSeen(const char* how)
     LOGW("FLASH MARK %u: %s pressed", n, how);
 }
 
+// MW2_LEVER_ALTERNATE: one line for each window of the levers' two arms, from
+// kSettle seconds after the flip (the caches and the pipelines the other arm
+// made are still moving the frame time) to the next flip. Each swap, on the
+// consumer; the numbers are the window's alone.
+namespace
+{
+    void LeverWindow(uint64_t cpuNanoseconds, uint64_t wallNanoseconds, uint64_t ringNanoseconds)
+    {
+        constexpr double kSettle = 4.0;
+        if (!gpu::levers::Alternating()) return;
+        static uint32_t seen = 0, swaps = 0;
+        static bool started = false, on = false;
+        static uint64_t flipWall = wallNanoseconds, cpu0 = 0, wall0 = 0, ring0 = 0, draws0 = 0, swaps0 = 0;
+        const uint32_t flips = gpu::levers::Flips();
+        swaps++;
+        if (flips != seen)
+        {
+            if (started && swaps > swaps0)
+            {
+                const double frames = double(swaps - swaps0);
+                const double seconds = double(wallNanoseconds - wall0) / 1e9;
+                LOGI("levers window: all %s: %.0f frames in %.1f s = %.2f fps, consumer cpu %.2f ms a frame,"
+                     " in the ring %.2f, %.0f draws a frame",
+                     on ? "on" : "off", frames, seconds, seconds > 0 ? frames / seconds : 0.0,
+                     double(cpuNanoseconds - cpu0) / 1e6 / frames, double(ringNanoseconds - ring0) / 1e6 / frames,
+                     double(g.draws - draws0) / frames);
+            }
+            seen = flips;
+            on = gpu::levers::ArmOn();
+            started = false;
+            flipWall = wallNanoseconds;
+        }
+        if (!started && double(wallNanoseconds - flipWall) / 1e9 >= kSettle)
+        {
+            started = true;
+            cpu0 = cpuNanoseconds; wall0 = wallNanoseconds; ring0 = ringNanoseconds;
+            draws0 = g.draws; swaps0 = swaps;
+        }
+    }
+}
+
+// MW2_THREAD_BUDGET=<frames>: the ring consumer's frame, a pair of lines every
+// so many of the title's frames, each number a frame's share in milliseconds.
+// The kernel's count of the thread's processor time beside the wall clock
+// says what of the frame it worked and what it waited or was kept off its
+// core; the waits it can name are report.h's. Draw's parts are
+// MW2_TIME_RENDER's timers as they stood at the swap, each with the parts
+// timed inside it taken out, so they add up to Draw.
+void vk::renderer::BudgetFrame(uint64_t cpuNanoseconds, uint64_t wallNanoseconds, uint64_t ringNanoseconds,
+                               uint64_t batches, uint64_t idleLaps)
+{
+    if constexpr (!diag::kOn) return;
+    LeverWindow(cpuNanoseconds, wallNanoseconds, ringNanoseconds);
+    static const uint64_t every = diag::Number("MW2_THREAD_BUDGET");
+    if (!every) return;
+    static uint64_t swaps = 0;
+    const uint64_t swap = swaps++;
+    if (swap % every) return;
+    enum { kCpu, kWall, kRing, kBatches, kLaps, kDraws, kDraw, kShaders, kSetup, kIndices, kConstants,
+           kVertices, kState, kPipelines, kTextures, kRecord, kSegment, kResolve, kSubmit, kFence,
+           kSpent, kCount = kSpent + report::kTimeCount };
+    static uint64_t before[kCount];
+    uint64_t now[kCount] = { cpuNanoseconds, wallNanoseconds, ringNanoseconds, batches, idleLaps, g.draws,
+                             g.drawNanoseconds, g.shaderNanoseconds, g.setupNanoseconds, g.indexNanoseconds,
+                             g.constantsNanoseconds, g.vertexNanoseconds, g.stateNanoseconds,
+                             g.pipelineNanoseconds, g.textureNanoseconds, g.recordNanoseconds,
+                             g.segmentNanoseconds, g.resolveNanoseconds, g.submitNanoseconds,
+                             g.fenceNanoseconds };
+    for (size_t time = 0; time < report::kTimeCount; time++) now[kSpent + time] = report::SpentSoFar(report::Time(time));
+    if (swap)
+    {
+        const auto each = [&](size_t of) { return double(now[of] - before[of]) / double(every); };
+        const auto ms = [&](size_t of) { return each(of) / 1e6; };
+        LOGI("budget: %llu frames of %.2f ms: the consumer's processor time %.2f, in the ring %.2f in %.1f batches,"
+             " out of it %.2f in %.1f laps; in the ring it waited for the recorder %.2f, for the chip %.2f,"
+             " for the display %.2f, for a compile %.2f, and read textures %.2f",
+             (unsigned long long)every, ms(kWall), ms(kCpu), ms(kRing), each(kBatches), ms(kWall) - ms(kRing),
+             each(kLaps), ms(kSpent + report::kRecorderWait), ms(kSpent + report::kGpuWait),
+             ms(kSpent + report::kDisplayWait), ms(kSpent + report::kCompiling), ms(kSpent + report::kTextures));
+        const double drawn = ms(kSetup) + ms(kIndices) + ms(kConstants) + ms(kState) + ms(kRecord);
+        LOGI("budget: %.0f draws a frame: Draw %.2f = shaders %.2f + targets and passes %.2f + indices %.2f"
+             " + constants %.2f + vertex windows %.2f + state %.2f + pipelines %.2f + textures %.2f"
+             " + recording %.2f + the rest %.2f; segment ends %.2f, Resolve %.2f, Submit %.2f,"
+             " packets and registers %.2f; %.2f of it all waiting for a frame slot",
+             each(kDraws), ms(kDraw), ms(kShaders), ms(kSetup) - ms(kShaders), ms(kIndices),
+             ms(kConstants) - ms(kVertices), ms(kVertices), ms(kState) - ms(kPipelines) - ms(kTextures),
+             ms(kPipelines), ms(kTextures), ms(kRecord), ms(kDraw) - drawn, ms(kSegment), ms(kResolve),
+             ms(kSubmit), ms(kRing) - ms(kDraw) - ms(kSegment) - ms(kResolve) - ms(kSubmit), ms(kFence));
+    }
+    std::memcpy(before, now, sizeof before);
+}
+
 void vk::renderer::Report()
 {
     ReportVertexWeight();
@@ -1054,8 +1148,10 @@ void vk::renderer::Report()
         LOGI("renderer: %llu occlusion queries left without a count by the driver, counted as nothing",
              (unsigned long long)g.guestQueriesUnanswered);
     if (g.textureSlotsKept || g.textureSlotsLookedUp)
-        LOGI("renderer: texture slots bound: %llu kept from the draw before, %llu looked up",
-             (unsigned long long)g.textureSlotsKept, (unsigned long long)g.textureSlotsLookedUp);
+        LOGI("renderer: texture slots bound: %llu kept from the draw before (%llu of them answered from an"
+             " earlier segment's), %llu looked up",
+             (unsigned long long)g.textureSlotsKept, (unsigned long long)g.textureSlotsAcrossSegments,
+             (unsigned long long)g.textureSlotsLookedUp);
     if (g.depthClears || g.depthClearsUnopened || g.depthClearsUnwritten)
     {
         const double frames = double(std::max<uint64_t>(g.frames, 1));

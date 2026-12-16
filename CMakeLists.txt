@@ -65,6 +65,9 @@ if(BUILD_TESTING)
     # The PM4 command processor, fed streams built by the test, with a recording fake
     # standing in for the Vulkan renderer.
     mw3_runtime_test(gpu_command_processor_test runtime/gpu/command_processor.cpp)
+    # The same streams with the replay's bookkeeping cut (MW2_REPLAY_LEAN).
+    add_test(NAME gpu-command-processor-lean COMMAND ${CMAKE_COMMAND} -E env MW2_REPLAY_LEAN=1 $<TARGET_FILE:gpu_command_processor_test>)
+    set_tests_properties(gpu-command-processor-lean PROPERTIES TIMEOUT 60)
     # The camouflage pack reader, on packs the test writes.
     mw3_runtime_test(camo_packs_test runtime/camo_packs.cpp)
     # Advanced Warfare's and Black Ops III's stepped-over instructions against

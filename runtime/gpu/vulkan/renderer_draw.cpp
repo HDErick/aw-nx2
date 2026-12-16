@@ -11,6 +11,7 @@
 #include "../../log.h"
 #include "../internal.h"
 #include "../draw_cuts.h"
+#include "../levers.h"
 
 #include <algorithm>
 #include <bit>
@@ -31,6 +32,8 @@ namespace vk::renderer::detail
         bool g_earlyZHeld = false;
         // MW2_LEAN_VS (LeanForms): UINT32_MAX until the key has been read.
         uint32_t g_lean = UINT32_MAX;
+        // (MW2_TEXTURE_KEEP is read with the other levers', gpu::levers.)
+        namespace answer = vk::textures::answer;
     }
 
     void EarlyZFrame(bool world)
@@ -149,7 +152,8 @@ namespace vk::renderer::detail
         };
         Stopwatch watch(g.textureNanoseconds);
         uint64_t ids[vk::textures::kSlots]{};
-        const uint64_t epoch = vk::textures::Epoch();
+        const answer::Moment now{ vk::textures::Epoch(), g.resolveEpoch, vk::textures::Segment() };
+        const bool acrossSegments = gpu::levers::TextureKeep();
         for (uint32_t bits = mask; bits; bits &= bits - 1)
         {
             const uint32_t slot = uint32_t(std::countr_zero(bits));
@@ -168,25 +172,32 @@ namespace vk::renderer::detail
             // slot's, and within a segment a draw often binds in one slot what
             // an earlier draw bound in another, which the slot's own memory
             // has no way to know.
+            //
+            // And across the end of a segment: texture_answer.h has the rule
+            // and why it holds. MW2_TEXTURE_KEEP=0 forgets every answer at a
+            // segment's end, as before.
             State::TextureSlot& kept = g.textureSlots[slot];
-            const auto answers = [&](const State::TextureSlot& entry) {
-                return entry.valid && entry.epoch == epoch && entry.resolveEpoch == g.resolveEpoch &&
-                       std::memcmp(entry.fetch, fetch.d, sizeof entry.fetch) == 0;
-            };
-            bool known = false;
+            answer::Verdict verdict = answer::Verdict::Lookup;
             if (!g.drawRecord)
             {
-                if (answers(kept)) known = true;
-                else if (const State::TextureSlot& recent = g.recentTextures[RecentTexture(fetch.d)];
-                         answers(recent))
-                {
-                    kept = recent;
-                    known = true;
-                }
+                verdict = answer::Judge(kept, fetch.d, now, acrossSegments);
+                if (verdict == answer::Verdict::Lookup)
+                    if (const State::TextureSlot& recent = g.recentTextures[RecentTexture(fetch.d)];
+                        (verdict = answer::Judge(recent, fetch.d, now, acrossSegments)) != answer::Verdict::Lookup)
+                        kept = recent;
             }
-            if (known)
+            if (verdict != answer::Verdict::Lookup)
             {
                 g.textureSlotsKept++;
+                if (verdict == answer::Verdict::KeepAndRebind)
+                {
+                    // The first bind of this fetch in this segment, answered
+                    // from an earlier one's: what a bind does for the segment
+                    // (vk::textures::BoundAgain) is still owed.
+                    vk::textures::BoundAgain(kept.id);
+                    kept.segment = now.segment;
+                    g.textureSlotsAcrossSegments++;
+                }
                 ids[slot] = kept.id;
                 note(slot, kept.copyScale);
                 if constexpr (diag::kOn)
@@ -199,8 +210,9 @@ namespace vk::renderer::detail
                 std::memcpy(kept.fetch, fetch.d, sizeof kept.fetch);
                 kept.id = id;
                 kept.copyScale = copyScale;
-                kept.epoch = epoch;
-                kept.resolveEpoch = g.resolveEpoch;
+                kept.epoch = now.epoch;
+                kept.resolveEpoch = now.resolveEpoch;
+                kept.segment = now.segment;
                 kept.valid = true;
                 g.recentTextures[RecentTexture(fetch.d)] = kept;
             };
@@ -568,10 +580,15 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
     // Both asked for before either is waited on, so a pair new to the run
     // compiles side by side (AsyncShaders).
     bool vertexCompiling = false, pixelCompiling = false;
-    const Shader* vertex = ShaderFor(shader::Type::Vertex, call.vertexHash,
-                                     call.vertexCode, call.vertexWords, &vertexCompiling);
-    const Shader* pixel = ShaderFor(shader::Type::Pixel, call.pixelHash,
-                                    call.pixelCode, call.pixelWords, &pixelCompiling);
+    const Shader* vertex = nullptr;
+    const Shader* pixel = nullptr;
+    {
+        Stopwatch watch(g.shaderNanoseconds);
+        vertex = ShaderFor(shader::Type::Vertex, call.vertexHash,
+                           call.vertexCode, call.vertexWords, &vertexCompiling);
+        pixel = ShaderFor(shader::Type::Pixel, call.pixelHash,
+                          call.pixelCode, call.pixelWords, &pixelCompiling);
+    }
     if (vertexCompiling || pixelCompiling) { Skip("shader compiling in the background"); return; }
     if (!vertex || !pixel) { Skip("shader not translated"); return; }
 
@@ -1604,6 +1621,20 @@ void vk::renderer::Draw(const gpu::RegisterFile& r, const DrawCall& call)
         }
     } closeRecord;
     g.draws++;
+    // MW2_DRAW_LIMIT=<n>, a diagnostics build: a frame's draws after its n-th
+    // are counted and dropped, and the picture with them. What the title's
+    // own threads allow when the ring consumer has less to do; set above a
+    // menu's draws, the menus stay whole.
+    if constexpr (diag::kOn)
+    {
+        static const uint64_t limit = diag::Number("MW2_DRAW_LIMIT");
+        if (limit)
+        {
+            static uint64_t frame = 0, inFrame = 0;
+            if (frame != g.frames) { frame = g.frames; inFrame = 0; }
+            if (++inFrame > limit) return;
+        }
+    }
 
     // A draw the slot's share has no room for is not dropped: what the frame
     // has recorded so far is submitted and the draw made again in the next
