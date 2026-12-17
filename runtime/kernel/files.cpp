@@ -420,7 +420,7 @@ namespace
 
     void NoteZoneMiss(const std::string& guestPath)
     {
-        if (!launch_data::IsFastfile(guestPath)) return;
+        if (!launch_data::IsFastfile(guestPath) || launch_data::IsExpectedMiss(guestPath)) return;
         std::lock_guard g(g_zoneMissLock);
         g_zoneMiss = guestPath;
         g_zoneMissAt = std::chrono::steady_clock::now();

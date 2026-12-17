@@ -17,6 +17,7 @@
 // to start again" for an error the title was reporting.
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
 namespace launch_data
@@ -110,10 +111,12 @@ namespace launch_data
     // The words a log line carries when the title stopped: the message and, when
     // the engine had been refused a fastfile, the last one (`lastFile`, which
     // may be empty; `secondsAgo` how long before).
+    inline constexpr double kRecentSeconds = 5.0;   // an older miss is not what stopped the title
+
     inline std::string StoppedLine(const std::string& error, const std::string& lastFile, double secondsAgo)
     {
         std::string line = "the title stopped with an error: " + error;
-        if (!lastFile.empty())
+        if (!lastFile.empty() && secondsAgo <= kRecentSeconds)
         {
             char ago[32];
             std::snprintf(ago, sizeof ago, "%.1f", secondsAgo);
@@ -128,6 +131,19 @@ namespace launch_data
         if (path.size() < 3) return false;
         const char* end = path.c_str() + path.size() - 3;
         return end[0] == '.' && (end[1] | 0x20) == 'f' && (end[2] | 0x20) == 'f';
+    }
+
+    // Misses every level load has and the engine does not stop for: the title
+    // update's copy is asked before the disc's, and "patch_x.ff" / "eng_patch_x.ff"
+    // are optional. They are never blamed.
+    inline bool IsExpectedMiss(const std::string& path)
+    {
+        const size_t slash = path.find_last_of("\\/");
+        std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+        for (char& c : name) if (c >= 'A' && c <= 'Z') c = char(c + 32);
+        if (name.find("patch_") != std::string::npos) return true;
+        return path.size() > 7 && (path[6] == ':') && (path[0] | 0x20) == 'u' && (path[1] | 0x20) == 'p' &&
+               (path[2] | 0x20) == 'd' && (path[3] | 0x20) == 'a' && (path[4] | 0x20) == 't' && (path[5] | 0x20) == 'e';
     }
 
     // What the player is told when the title asked to be started again.
@@ -190,6 +206,8 @@ namespace launch_data
             (line == 0 ? next.xex : next.error) = value;
             pos = end + 1;
         }
+        for (char& c : next.error)   // printed on the launcher's terminal: no escape sequences from a damaged file
+            if (!Printable(uint8_t(c))) c = '?';
         if (next.error.size() > kShown) next.error.resize(kShown);
         return next;
     }

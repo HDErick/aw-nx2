@@ -156,6 +156,11 @@ int main()
                   !launch_data::IsFastfile("D:\\english\\seoul_load.bik") && !launch_data::IsFastfile("ff") &&
                   !launch_data::IsFastfile("D:\\x.ffx"),
               "only .ff names are remembered");
+        Check(launch_data::StoppedLine(known, "D:\\seoul.ff", 300) == launch_data::StoppedLine(known, "", 0),
+              "a miss from minutes ago is not named");
+        Check(launch_data::IsExpectedMiss("D:\\patch_seoul.ff") && launch_data::IsExpectedMiss("D:\\english\\eng_patch_seoul.ff") &&
+                  launch_data::IsExpectedMiss("update:\\seoul.ff") && !launch_data::IsExpectedMiss("D:\\seoul.ff"),
+              "the optional patch and update names are never blamed");
     }
 
     // ---- next.txt -----------------------------------------------------------
@@ -172,6 +177,8 @@ int main()
         Check(a.xex == "default.xex", "no newline at the end");
         a = launch_data::ParseNextFile("default.xex\n" + std::string(900, 'k') + "\n");
         Check(a.error.size() == launch_data::kShown, "a long error line is cut");
+        a = launch_data::ParseNextFile(std::string("default.xex\n") + "a\x1b[2Jb\x01" + '\0' + "c");
+        Check(a.error == "a?[2Jb??c", "control bytes in next.txt never reach the screen");
         const launch_data::Next round = launch_data::ParseNextFile(launch_data::NextFileText("default.xex", "x y"));
         Check(round.xex == "default.xex" && round.error == "x y", "round trip");
     }
