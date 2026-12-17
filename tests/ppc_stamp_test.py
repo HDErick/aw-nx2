@@ -117,6 +117,33 @@ class StampTest(unittest.TestCase):
         stamp.write_bytes(stamp.read_text().replace("\n", "\r\n").encode())
         self.assertEqual(self.repo.need(self.ppc).returncode, 1)
 
+    def whole_tree(self, source):
+        (self.ppc / "ppc_recomp.0.cpp").write_text(source)
+        (self.ppc / "stubs_generated.cpp").write_text("// stubs\n")
+
+    def test_a_whole_tree_that_already_has_the_timebase_call_is_stamped_not_remade(self):
+        self.whole_tree("ctx.r3.u64 = PPC_QUERY_TIMEBASE();\n")
+        r = self.repo.need(self.ppc)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertEqual((self.ppc / ".recomp-stamp").read_text(),
+                         f"stamp {VERSION}\nrecompiler {COMMIT}\nrecompiler-patch {self.repo.patch_sha}\n")
+
+    def test_a_tree_with_the_raw_read_is_not_adopted(self):
+        self.whole_tree("ctx.r3.u64 = __rdtsc();\nPPC_QUERY_TIMEBASE();\n")
+        r = self.repo.need(self.ppc)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, NO_STAMP.format(f="ppc_aw_mp_tu17") + "\n")
+        self.assertFalse((self.ppc / ".recomp-stamp").exists())
+
+    def test_a_tree_stopped_before_its_last_step_is_not_adopted(self):
+        self.whole_tree("ctx.r3.u64 = PPC_QUERY_TIMEBASE();\n")
+        (self.ppc / "stubs_generated.cpp").unlink()
+        self.assertEqual(self.repo.need(self.ppc).returncode, 0)
+
+    def test_a_missing_patch_is_an_error_not_a_stale_tree(self):
+        (self.repo.path / "patches/xenonrecomp-mw2.patch").unlink()
+        self.assertEqual(self.repo.need(self.ppc).returncode, 2)
+
 
 class TimebaseGuardTest(unittest.TestCase):
     def setUp(self):
@@ -273,6 +300,26 @@ class BuildSkipTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("raw reads of the ARM counter", r.stdout)
         self.assertIn("and run switch/build.sh again", r.stdout)
+
+    def test_a_whole_tree_with_the_timebase_call_is_linked_without_a_recompile(self):
+        self.build_sh().check_returncode()
+        (self.repo.path / "ppc_aw_mp_tu17" / "ppc_recomp.0.cpp").write_text("x = PPC_QUERY_TIMEBASE();\n")
+        self.stamp().unlink()
+        (self.repo.path / "recomp-ran").unlink()
+        r = self.build_sh()
+        r.check_returncode()
+        self.assertFalse(self.ran())
+        self.assertNotIn("about 5 minutes", r.stdout)
+        self.assertTrue(self.stamp().exists())
+
+    def test_a_stamp_script_that_fails_stops_the_build_instead_of_skipping(self):
+        self.build_sh().check_returncode()
+        (self.repo.path / "recomp-ran").unlink()
+        (self.repo.path / "patches/xenonrecomp-mw2.patch").unlink()
+        r = self.build_sh()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ppc_stamp.sh failed (2)", r.stderr)
+        self.assertFalse(self.ran())
 
 
 if __name__ == "__main__":

@@ -31,9 +31,16 @@ case "$TITLE" in
 esac
 # A folder whose stamp is missing was made by tools older than the stamp (or than
 # the timebase patch), or a recompile stopped part-way: make it again, and say why
-# (switch/ppc_stamp.sh); FORCE=1 does not wait for the stamp's say.
-if [ "$FORCE" = 1 ] || why=$(bash "$ROOT/switch/ppc_stamp.sh" need "$ROOT" "$PPC_DIR"); then
-    [ -z "${why:-}" ] || echo "$why"
+# (switch/ppc_stamp.sh); FORCE=1 does not wait for the stamp's say. ppc_stamp.sh
+# answers 0 (stale), 1 (current) and nothing else: anything else is the script
+# failing, and must stop the build, not read as "current".
+stamp_rc=0 why=
+if [ "$FORCE" != 1 ]; then
+    why=$(bash "$ROOT/switch/ppc_stamp.sh" need "$ROOT" "$PPC_DIR") || stamp_rc=$?
+    [ "$stamp_rc" -le 1 ] || { echo "build.sh: switch/ppc_stamp.sh failed ($stamp_rc); not linking game code of unknown age" >&2; exit 1; }
+fi
+if [ "$FORCE" = 1 ] || [ "$stamp_rc" = 0 ]; then
+    [ -z "$why" ] || echo "$why"
     TITLES="$TITLE" JOBS="$JOBS" bash "$ROOT/switch/recomp.sh"
 fi
 if [ ! -f "$NVK_SDK/lib/libvulkan.a" ] || { [ "$FORCE" = 1 ] && [ -d "$MESA_DIR/.git" ]; }; then
