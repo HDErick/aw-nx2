@@ -707,21 +707,28 @@ const fs::path& kernel::SaveRoot()
     return root;
 }
 
-// Memcard_InitializeSystem. The table is clear when it returns, so this is the
-// moment to answer the question the prompt would ask.
+// The title's device table is filled with the hard disk at the point it is
+// made empty, so the question the prompt would ask is answered before it is
+// asked. That is Memcard_InitializeSystem in Modern Warfare 2; in Advanced
+// Warfare's campaign it is the setup of the launch data (sub_824DEA20: the
+// table is inside the 1016 bytes the title keeps with XamLoaderSetLaunchData,
+// at +988), which every start passes, through a menu or a console command.
 #if !defined(MW3_TITLE) // T_Memcard_InitializeSystem uses MW2-only device-table offsets: MW2-only hook
 GUEST_HOOK(T_Memcard_InitializeSystem)
 {
     GUEST_ORIG(T_Memcard_InitializeSystem)(ctx, base);
     if (!ChooseDeviceForPlayer() || !kDeviceTable) return;
-    for (uint32_t i = 0; i < kControllers; i++)
-    {
-        auto* chosen = GuestPtr<be32>(kDeviceTable + i * 4);
-        if (chosen && uint32_t(*chosen) == 0) *chosen = kSaveDeviceId;
-    }
+    SeedSaveDevices(kDeviceTable, kControllers);
     LOGK("content: the hard disk is the save device for every controller");
 }
-
+#elif defined(T_LaunchData_Init)
+GUEST_HOOK(T_LaunchData_Init)
+{
+    GUEST_ORIG(T_LaunchData_Init)(ctx, base);
+    if (!ChooseDeviceForPlayer() || !kDeviceTable) return;
+    const uint32_t filled = SeedSaveDevices(kDeviceTable, kControllers);
+    LOGK("content: the hard disk is the save device for %u of %u controllers", filled, kControllers);
+}
 #endif
 
 // Which storage devices exist. The title asks before it offers to save, and a

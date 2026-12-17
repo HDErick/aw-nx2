@@ -209,6 +209,13 @@ namespace kernel
     // package it creates, so the selector and the content layer have to agree.
     constexpr uint32_t kSaveDeviceId = 1;
 
+    // The title keeps the device each controller saves to in a table of one word
+    // per controller at `table` (guest address); zero means nobody has chosen,
+    // which puts "Unable to Write to Default Save Device" in front of the player.
+    // Fills the zero entries of the first `count` with kSaveDeviceId, leaves a
+    // chosen one alone and returns how many it filled (xam.cpp).
+    uint32_t SeedSaveDevices(uint32_t table, uint32_t count);
+
     // The console's own network address, as XNetGetTitleXnAddr reports it: 36
     // bytes of XNADDR. XSessionCreate has to put the same one in the session it
     // hands out, so the two answers come from one place.
