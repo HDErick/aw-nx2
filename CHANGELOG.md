@@ -7,6 +7,18 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **Save and Quit works in a campaign level started from the console.** Advanced
+  Warfare keeps, in its 1016 bytes of launch data, the storage device each
+  controller saves to; a level started with `devmap` before any menu has none
+  chosen, and the title answers Save and Quit with "Unable to Write to Default
+  Save Device". The port now fills the empty entries with the one device there is
+  (the hard disk) as the title starts (`kernel::SeedSaveDevices`, shared with the
+  Modern Warfare 2 hook), and never replaces a choice the title has made. The
+  device selector's calls are now in the log. Checked on a console for a
+  `devmap` start and Save and Quit (the save was written and the previous one
+  kept as `.bak`); loading that save with Resume Game, and a normal menu start,
+  have not been run on the console since this change.
+
 - **When Advanced Warfare stops itself with an error, the Switch now says what
   it was, and the launcher has a setting that opens the campaign's missions.**
   The title reports a fatal error (`Sys_Error`, about ninety call sites) by
