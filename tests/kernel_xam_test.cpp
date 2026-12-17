@@ -6,6 +6,7 @@
 // test sees only what the kernel side does with them. No game files are involved.
 #include "tests/fake_guest.h"
 #include "tests/fake_crash.h"
+#include "runtime/achievements.h"
 #include "runtime/friends.h"
 #include "runtime/online/service.h"
 #include "runtime/presence.h"
@@ -65,6 +66,9 @@ namespace
     signin::Player g_first, g_others[3];
     int g_signinAsked = 0, g_friendsAsked = 0;
 }
+
+// XGI's achievement writes go to the achievements popup, which this test does not link.
+void achievements::Earned(uint32_t, uint32_t) {}
 
 namespace online
 {
@@ -415,6 +419,27 @@ namespace
         CloseHandle(handle);
     }
 
+    // The title's own table of the device each controller saves to: a zero is "nobody has
+    // chosen" and brings up "Unable to Write to Default Save Device", so a start fills the zeros
+    // with the one device there is and leaves a choice already made alone.
+    void DeviceTable()
+    {
+        Clear(kOut, 16);
+        *GuestPtr<be32>(kOut + 8) = 7;
+        assert(SeedSaveDevices(kOut, 4) == 3);
+        assert(uint32_t(*GuestPtr<be32>(kOut + 0)) == kSaveDeviceId);
+        assert(uint32_t(*GuestPtr<be32>(kOut + 4)) == kSaveDeviceId);
+        assert(uint32_t(*GuestPtr<be32>(kOut + 8)) == 7);
+        assert(uint32_t(*GuestPtr<be32>(kOut + 12)) == kSaveDeviceId);
+        // Nothing left to fill the second time, and only `count` entries are looked at.
+        assert(SeedSaveDevices(kOut, 4) == 0);
+        Clear(kOut, 16);
+        assert(SeedSaveDevices(kOut, 2) == 2);
+        assert(uint32_t(*GuestPtr<be32>(kOut + 8)) == 0);
+        // A table the title has no address for is not touched.
+        assert(SeedSaveDevices(0, 4) == 0);
+    }
+
     // ---- enumerators --------------------------------------------------------------------------
     void Enumerators()
     {
@@ -528,6 +553,7 @@ int main()
     LiveListenersAreToldTheyAreConnected();
     OverlappedCompletion();
     DeviceSelector();
+    DeviceTable();
     Enumerators();
     Allocation();
     ConfigSettings();

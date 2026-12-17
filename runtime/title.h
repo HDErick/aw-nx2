@@ -779,8 +779,16 @@
 // at most the other.
 #define T_DVAR_INT                5u
 
+// The device each controller saves to: four words inside the launch data the
+// title keeps (1016 bytes at 0x845A3B48, the table at +988); zero is "none
+// chosen" and the save-device prompt. sub_824DF5D0 reads it first of all
+// before every save, sub_824E0058 stores the selector's answer in it.
+#define T_DATA_DeviceTable        0x845A3F24u
+// The setup of that launch data: reads it back from XamLoaderGetLaunchData
+// and, when it is not the title's own (word 0 is not 11), clears it and its
+// device table (sub_824DF168). Called once at start.
+#define T_LaunchData_Init         824DEA20
 // Not derived for this title: the code that reads each of these checks for zero.
-#define T_DATA_DeviceTable        0u
 #define T_DATA_ClientStates       0u
 #define T_CLIENT_STRIDE           0u
 #define T_CLIENT_VALID            0u

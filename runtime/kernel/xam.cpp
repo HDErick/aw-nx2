@@ -344,6 +344,18 @@ PPC_FUNC(__imp__XamShowSigninUI)
     signin::Ask();
     ctx.r3.u64 = X_ERROR_SUCCESS;
 }
+
+uint32_t kernel::SeedSaveDevices(uint32_t table, uint32_t count)
+{
+    uint32_t filled = 0;
+    for (uint32_t i = 0; table && i < count; i++)
+    {
+        auto* chosen = GuestPtr<be32>(table + i * 4);
+        if (chosen && uint32_t(*chosen) == 0) { *chosen = kSaveDeviceId; filled++; }
+    }
+    return filled;
+}
+
 // Choosing where to save. This is the dialog behind "Unable to Write to Default
 // Save Device": until it names a device the title has nowhere to put a save, so
 // it asks again before every level.
@@ -359,6 +371,8 @@ PPC_FUNC(__imp__XamShowDeviceSelectorUI)
 {
     // The hard disk, as the content layer in content.cpp reports it.
     if (auto* deviceId = GuestPtr<be32>(ctx.r7.u32)) *deviceId = kSaveDeviceId;
+    LOGK("xam: save device selector (user %u, type %u, flags %u, %u bytes): the hard disk, device %u",
+         ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, kSaveDeviceId);
     const uint32_t overlapped = ctx.r8.u32;
     if (!overlapped) { ctx.r3.u64 = X_ERROR_SUCCESS; return; }
     CompleteOverlapped(overlapped, X_ERROR_SUCCESS);
