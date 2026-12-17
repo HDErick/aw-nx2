@@ -9,6 +9,9 @@
 #include "runtime/kernel/volume.h"
 #include "runtime/install/crypto.h"
 #include "runtime/movie_trace.h"
+#include "runtime/load_boost.h"
+#include "runtime/gpu/memory_watch.h"
+#include "runtime/gpu/vulkan/renderer.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -48,6 +51,28 @@ bool movies::On() { return false; }
 double movies::Clock() { return 0.0; }
 void movies::Read(const char*, uint32_t, long long, double) {}
 #endif
+
+// files.cpp tells three runtime services about what it reads and writes: the
+// load boost takes the console's clocks up while a level or a movie loads, the
+// renderer drops what a level load makes stale, and the GPU's memory watch is
+// told of the bytes a read wrote into guest memory. None of them is a promise
+// the file layer makes the guest, and none of their sources links here: a read
+// either returns the disc's bytes or does not.
+namespace loadboost
+{
+    void LevelLoading() {}
+    void MovieOpened(Kind) {}
+    void MovieClosed(Kind) {}
+}
+namespace vk::renderer
+{
+    void LevelLoading() {}
+    void LobbyLoading() {}
+}
+namespace gpu::watch
+{
+    void Wrote(uint32_t, uint32_t) {}
+}
 
 using namespace kernel;
 

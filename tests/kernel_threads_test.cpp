@@ -77,8 +77,11 @@ namespace crash
     const char* CurrentThreadName() { return "test"; }
 }
 
-// The host thread a guest thread runs on, without the runtime's stack sizing
-// and core pinning: neither changes what ExCreateThread promises the guest.
+// The host thread a guest thread runs on, without the runtime's stack sizing,
+// core pinning or scheduler priorities: none of them changes what
+// ExCreateThread promises the guest. The priority calls ask the host scheduler
+// for a place in the queue (runtime/platform.h); the fake records nothing, the
+// guest cannot see the difference.
 namespace platform
 {
     bool StartThread(void (*body)(void*), void* argument, size_t, const char*)
@@ -88,6 +91,10 @@ namespace platform
     }
     void SetThreadAffinity(ThreadAffinityRole, uint32_t) {}
     uint32_t ThreadId() { return 1; }
+    void GuestThreadPriority() {}
+    void GuestThreadPriority(int, uintptr_t) {}
+    void FilmThreadPriority(uintptr_t) {}
+    uintptr_t ThreadHandle() { return 0; }
 }
 
 using namespace kernel;
