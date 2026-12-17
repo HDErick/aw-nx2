@@ -7,6 +7,17 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **Game code from an older release is recompiled, not relinked.**
+  `switch/build.sh` skipped the recompile whenever the `ppc_*` folder was
+  there, so updating a v0.3.3 tree by `git pull` plus the same `setup.sh`
+  linked the old game code again: its clock read was still the raw
+  `mrs cntvct_el0` the recompiler's patch exists to replace, and the
+  Switch's homebrew context traps on it, so `awmp17.nro` died at its start.
+  Every recompiled folder now carries a `.recomp-stamp` of the tools that
+  made it (`switch/ppc_stamp.sh`), and a missing or older stamp recompiles
+  first (about five minutes); the linked program is checked for raw counter
+  reads before it ships (`switch/check_timebase.sh`). The Windows builder
+  (`switch/windows/build.ps1`) makes the same two checks.
 - **Save and Quit works in a campaign level started from the console.** Advanced
   Warfare keeps, in its 1016 bytes of launch data, the storage device each
   controller saves to; a level started with `devmap` before any menu has none

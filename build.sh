@@ -63,6 +63,11 @@ fi
 [ "$VERSION" = tu6 ] || BUILD=$BUILD-$VERSION
 BUILD=${BUILD_DIR:-$BUILD}
 
+# What the recompile step emits, as of this version: each recompiled ppc_* folder
+# carries it in its stamp, and switch/build.sh recompiles a folder stamped with
+# anything older (switch/ppc_stamp.sh). Bump it whenever what the tools emit
+# changes meaning; the recompiler's commit and the patch below travel with it.
+RECOMP_STAMP_VERSION=2
 XENON_COMMIT=ddd128bcca99fe8bfbb99bea583c972351fa6ace
 
 echo "==> 1. fetch + patch XenonRecomp"

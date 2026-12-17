@@ -12,7 +12,9 @@ from your own Game Disc's files.
   4. switch/ and switch/launcher with devkitA64 and the ounce-devkit's
      Switch2.cmake, linked with the Switch 2 Horizon Mesa SDK's NVK.
   5. The SD card's files in out\sd2 (-Sd for another folder).
-A step whose output is there is skipped; delete out\switch2-* to build again.
+A step whose output is there is skipped, except game code recompiled by older
+tools, which is made again first (its folder is stamped: switch/ppc_stamp.sh).
+Delete out\switch2-* to build again.
 
 Needs: devkitPro (C:\devkitPro) with switch-dev and the ounce-devkit
 (github.com/ouncebrew/ounce-devkit), Visual Studio 2022 Build Tools (C++),
@@ -150,7 +152,31 @@ if ('awmp17' -in $Titles -and -not (Test-Path "$Xenon\build\xexpatch.exe")) {
 
 # ---- 2. the disc's executables to C++ ---------------------------------------
 $folders = @{ aw = 'ppc_aw'; awmp = 'ppc_aw_mp'; awmp17 = 'ppc_aw_mp_tu17' }
-$toRecompile = @($Titles | Where-Object { -not (Test-Path (Join-Path $Repo "$($folders[$_])\stubs_generated.cpp")) })
+# What made each recompiled tree, as switch/ppc_stamp.sh writes it: the stamp's
+# version, the recompiler's commit and this repository's patch to it. A folder
+# with another stamp, or with none, came from tools whose recompiled clock read
+# still traps on the console (v0.3.3's stale trees relinked that way): make it
+# again rather than link it. The same sentence the shell side prints.
+$stampVersion = (Select-String -Path (Join-Path $Repo 'build.sh') -Pattern '^RECOMP_STAMP_VERSION=(\w+)').Matches[0].Groups[1].Value
+$patchSha = (Get-FileHash -Algorithm SHA256 (Join-Path $Repo 'patches\xenonrecomp-mw2.patch')).Hash.ToLower()
+$stampWant = @("stamp $stampVersion", "recompiler $commit", "recompiler-patch $patchSha") -join "`n"
+$toRecompile = @()
+foreach ($t in $Titles) {
+    $dir = Join-Path $Repo $folders[$t]
+    $stamped = Get-Content (Join-Path $dir '.recomp-stamp') -Raw -ErrorAction SilentlyContinue
+    if ($stamped) {
+        if (($stamped -replace "`r", '').TrimEnd("`n") -ne $stampWant) {
+            Write-Host "The recompiled game code in $($folders[$t]) was made by an older version of the tools; making it again (about 5 minutes)."
+            $toRecompile += $t
+        }
+    }
+    elseif (Test-Path $dir) {
+        Write-Host ("The recompiled game code in $($folders[$t]) has no .recomp-stamp: an older version of the tools made it, " +
+                    "or a recompile stopped part-way; making it again (about 5 minutes).")
+        $toRecompile += $t
+    }
+    if ($t -notin $toRecompile -and -not (Test-Path (Join-Path $dir 'stubs_generated.cpp'))) { $toRecompile += $t }
+}
 if ($toRecompile.Count) {
     Step "recompile $($toRecompile -join ', ') (switch/recomp.sh)"
     Msys ("cd '$(Posix $Repo)'`nexport TITLES='$($toRecompile -join ' ')' XEX_DIR='$(Posix $GameDisc)' JOBS=$Jobs" +
@@ -174,7 +200,9 @@ foreach ($t in $Titles) {
     $build = Posix (Join-Path $Out "switch2-$t")
     Msys ("cmake -S '$(Posix "$Repo\switch")' -B '$build' -G Ninja -DCMAKE_BUILD_TYPE=Release " +
           "-DCMAKE_TOOLCHAIN_FILE=`$DEVKITPRO/libounce/cmake/Switch2.cmake -DAW_NX_TITLE=$t -DAW_NX_MESA_SDK='$(Posix $MesaSdk)'`n" +
-          "ninja -C '$build' -j $Jobs") "switch2_$t.log"
+          "ninja -C '$build' -j $Jobs`n" +
+          "bash '$(Posix "$Repo\switch\check_timebase.sh")' '$build/$t.elf' || " +
+          "{ echo 'build.ps1: delete $($folders[$t]) and run the build again (the recompiled code is remade with the current tools).'; exit 1; }") "switch2_$t.log"
     Test-NroIcon (Join-Path $Out "switch2-$t\$t.nro") (Join-Path $Repo 'switch\icon.jpg')
 }
 Step 'aw-nx2.nro, the launcher'
