@@ -80,9 +80,12 @@ each level loads it compiles its shaders, which takes longer; they are kept in
 **To update** to a new [release](https://github.com/yassinsolim/aw-nx/releases):
 its fixes are in the programs you built, so they are built again. With a PC,
 `git pull` in `aw-nx`, run the same `setup.sh` command, and copy `out/sd/` to
-the card again, over what is there. Without a PC, run your builder's workflow
-again (it builds the latest release) and copy its new `aw-nx-sd.zip` over what
-is on the card. The launcher's main screen shows its version.
+the card again, over what is there. The recompiled game code carries a stamp of
+the tools that made it, so a tree left by an older release is compiled again
+(about five minutes a program) rather than linked as it is. Without a PC, run
+your builder's workflow again (it builds the latest release) and copy its new
+`aw-nx-sd.zip` over what is on the card. The launcher's main screen shows its
+version.
 
 ## Official downloads
 

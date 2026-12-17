@@ -128,5 +128,8 @@ for t in $TITLES; do
     echo "    files $files, jump tables $tables, recompiler errors $bad (the tested disc gives $WANT)"
     python3 tools/genshared.py > "$LOGS/${t}_genshared.log" 2>&1
     python3 tools/gen_kernel_stubs.py > "$LOGS/${t}_stubs.log" 2>&1
+    # The tree is complete: note what tools made it, so switch/build.sh knows a
+    # folder from before the recompiler's timebase patch is not to be relinked.
+    bash switch/ppc_stamp.sh write "$REPO" "$PPC"
 done
 step "done"
