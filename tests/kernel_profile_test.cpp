@@ -49,7 +49,10 @@ int main()
     assert(ctx.r3.u32 == X_ERROR_SUCCESS);
     assert(std::filesystem::exists(kernel::SaveRoot() / "profile.bin"));
 
-    put(ids, binaryId); put(ids + 4, integerId); put(ids + 8, 0x10040003);
+    // The third id is one no profile holds and that has no system default
+    // either (profile.cpp's kSystemDefaults are 0x1004000E and 0x10040003,
+    // the rumble one added by dd5c0e82): the read must leave it "not set".
+    put(ids, binaryId); put(ids + 4, integerId); put(ids + 8, 0x10040005);
     auto read = [&](uint32_t buffer) {
         ctx.r3.u64 = 0; ctx.r4.u64 = 0; ctx.r5.u64 = 0; ctx.r6.u64 = 0;
         ctx.r7.u64 = 3; ctx.r8.u64 = ids; ctx.r9.u64 = size; ctx.r10.u64 = buffer;
@@ -75,6 +78,21 @@ int main()
     assert(uint32_t(*GuestPtr<be32>(second + 32)) == 0x12345678);
     assert(uint32_t(*GuestPtr<be32>(missing)) == 0);
     assert(base[missing + 24] == 0);
+    // The id dd5c0e82 did give a system default, controller vibration: a
+    // profile that never stored it is read back with the console's default
+    // (3 = vibration on), the default's source and an integer type beside it.
+    put(ids, 0x10040003);
+    put(size, 8 + 40);
+    ctx.r3.u64 = 0; ctx.r4.u64 = 0; ctx.r5.u64 = 0; ctx.r6.u64 = 0;
+    ctx.r7.u64 = 1; ctx.r8.u64 = ids; ctx.r9.u64 = size; ctx.r10.u64 = output;
+    __imp__XamUserReadProfileSettings(ctx, base);
+    assert(ctx.r3.u32 == X_ERROR_SUCCESS);
+    assert(uint32_t(*GuestPtr<be32>(output)) == 1);
+    const uint32_t rumble = output + 8;
+    assert(uint32_t(*GuestPtr<be32>(rumble)) == 1); // Source: the system default.
+    assert(uint32_t(*GuestPtr<be32>(rumble + 16)) == 0x10040003);
+    assert(base[rumble + 24] == 1); // Type: an integer.
+    assert(uint32_t(*GuestPtr<be32>(rumble + 32)) == 3);
     // Delete only this test's newly-created file and now-empty private directory.
     std::filesystem::remove(kernel::SaveRoot() / "profile.bin");
     std::filesystem::remove(kernel::SaveRoot());
