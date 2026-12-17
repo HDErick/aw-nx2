@@ -10,6 +10,7 @@
 #include "disc.h"
 #include "report.h"
 #include "../../runtime/switch/home.h"
+#include "../../runtime/install/launch_data.h"
 #include "third_party/qrcodegen/qrcodegen.h"
 
 #include <dirent.h>
@@ -311,14 +312,12 @@ namespace
             FILE* file = std::fopen(NextFile(), "r");
             if (file)
             {
-                char line[64] = {};
-                if (std::fgets(line, sizeof line, file))
-                {
-                    std::string xex = line;
-                    while (!xex.empty() && (xex.back() == '\n' || xex.back() == '\r')) xex.pop_back();
-                    if (xex == "default.xex") { pending = Program::Campaign; continuing = true; }
-                    else if (xex == "default_mp.xex") { pending = MultiplayerProgram(); continuing = true; }
-                }
+                char line[512] = {};
+                size_t used = std::fread(line, 1, sizeof line - 1, file);
+                const launch_data::Next next = launch_data::ParseNextFile(std::string(line, used));
+                if (next.xex == "default.xex") { pending = Program::Campaign; continuing = true; }
+                else if (next.xex == "default_mp.xex") { pending = MultiplayerProgram(); continuing = true; }
+                if (continuing) stoppedWith = next.error;
                 std::fclose(file);
                 if (continuing) deadline = armGetSystemTick() + armNsToTicks(kContinueSeconds * 1000000000ull);
                 else std::remove(NextFile());
@@ -368,6 +367,7 @@ namespace
         Screen screen = Screen::Home;
         bool discordCode = false;
         bool continuing = false;
+        std::string stoppedWith;   // what the title said when it stopped (next.txt's second line)
         Program pending = Program::Campaign;
         u64 deadline = 0, shownSeconds = ~0ull;
         std::string status;
@@ -406,8 +406,13 @@ namespace
                   "A host's invitation to his lobby joins it without asking first.",
                   { { "", "Ask" }, { "1", "Join at once" } }, "" },
                 { "MW2_UNLOCK_ALL", "Unlock everything",
-                  "Multiplayer's weapons, attachments, exo abilities and the rest unlocked from the start.",
+                  "Multiplayer's weapons, attachments, exo abilities and the rest unlocked from the start. "
+                  "Campaign missions have a setting of their own.",
                   { { "1", "On" }, { "0", "Off" } }, "1" },
+                { "MW2_UNLOCK_MISSIONS", "Unlock campaign missions",
+                  "Every mission is open in the campaign's Mission Select, Sentinel included. Choosing an "
+                  "earlier mission asks first, and overwrites the campaign save if you say yes.",
+                  { { "0", "Off" }, { "1", "On" } }, "0" },
                 { "MW2_BOTS", "Bots",
                   "Computer players for the matches this console hosts: System Link, Create Game, or a private "
                   "match. They do nothing in a match somebody else hosts.",
@@ -1074,9 +1079,7 @@ namespace
             DrawHeader("");
             const bool campaign = pending == Program::Campaign;
             Print(14, 5, kTitle, campaign ? "CARRYING ON IN THE CAMPAIGN" : "CARRYING ON IN MULTIPLAYER");
-            Wrapped(16, 5, kWidth - 10, kNormal,
-                    std::string("The game closed to start ") + (campaign ? "the campaign" : "multiplayer") +
-                        ". It starts in " + std::to_string(shownSeconds) + ".");
+            Wrapped(16, 5, kWidth - 10, kNormal, launch_data::ContinueText(campaign, stoppedWith, shownSeconds));
             DrawFooter("A Start now    B Stay in the launcher");
         }
     };

@@ -148,4 +148,43 @@ namespace kernel::content
     // The most packages the disc's executables are listed: their list holds
     // twelve and is read to the first empty entry, which has to be in it.
     constexpr size_t kDiscListHolds = 11;
+
+    // Which of the install disc's two packages the executable is listed. The
+    // campaign's second half (Sentinel and on) is Disc 2's: its marker is
+    // dlcinstall2.id, and the game's own table (flag 4 for dlcinstall1, flag 8
+    // for dlcinstall2) reads "Disc content available" only when both were
+    // mounted and identified. The game probes every marker of its table on
+    // each package it mounts, so dlcinstall1.id missing from package 2 is the
+    // ordinary probe and not a fault; what matters is that each of the two
+    // packages is listed once. Only a listed package counts: a second copy of
+    // package 2 (OlderCopy) or one past the list (kDiscListHolds) does not.
+    struct InstallDiscs
+    {
+        bool disc1 = false;
+        bool disc2 = false;
+        bool both() const { return disc1 && disc2; }
+    };
+
+    inline InstallDiscs InstallDiscsListed(const std::vector<Candidate>& found, const std::vector<size_t>& listed)
+    {
+        InstallDiscs discs;
+        for (const size_t i : listed)
+        {
+            if (found[i].pack.kind != Kind::InstallDisc) continue;
+            if (found[i].pack.number == 1) discs.disc1 = true;
+            if (found[i].pack.number == 2) discs.disc2 = true;
+        }
+        return discs;
+    }
+
+    // The log's sentence about it, truthful for a missing package too.
+    inline std::string DescribeInstallDiscs(const InstallDiscs& discs)
+    {
+        if (discs.both())
+            return "both install disc packages are listed (dlcinstall1.id and dlcinstall2.id): the campaign's Disc 1 and Disc 2 content is there";
+        std::string missing;
+        if (!discs.disc1) missing += "dlcinstall1.id (Disc 1)";
+        if (!discs.disc2) missing += std::string(missing.empty() ? "" : " and ") + "dlcinstall2.id (Disc 2)";
+        return "the install disc's package with " + missing + " is not among the packages: the game will report that content as missing";
+    }
 }

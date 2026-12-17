@@ -8,6 +8,7 @@
 #include "../log.h"
 #include "../crash.h"
 #include "../install/install.h"
+#include "../install/launch_data.h"
 #include "objects.h"
 #if defined(MW2_SWITCH)
 #include "../switch/horizon.h"
@@ -278,12 +279,17 @@ PPC_FUNC(__imp__XamLoaderSetLaunchData)
     // here as text. Show the printable head of it.
     // The buffer opens with a small header (the message sits at +4), so start at
     // the first printable byte within its head.
-    std::string text;
-    uint32_t at = 0;
-    while (at < 16 && at < ctx.r4.u32 && !(data[at] >= 32 && data[at] < 127)) at++;
-    for (uint32_t i = at; i < ctx.r4.u32 && i < at + 240 && data[i]; i++)
-        text += (data[i] >= 32 && data[i] < 127) ? char(data[i]) : '?';
+    const std::string text = launch_data::PrintableHead(data, ctx.r4.u32);
     if (!text.empty()) LOGW("XamLoaderSetLaunchData: %u bytes, text \"%s\"", ctx.r4.u32, text.c_str());
+    // Sys_Error's "e<message>" is the title reporting an error to its own next
+    // start (launch_data.h): the one line that says why the game ended.
+    const std::string error = launch_data::ErrorMessage(data, ctx.r4.u32);
+    if (!error.empty())
+    {
+        double ago = 0;
+        const std::string file = kernel::LastFastfileMiss(ago);
+        LOGE("%s", launch_data::StoppedLine(error, file, ago).c_str());
+    }
     ctx.r3.u64 = X_ERROR_SUCCESS;
 }
 

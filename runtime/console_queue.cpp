@@ -102,5 +102,6 @@ bool console::Take(std::string& text, bool& placed)
 double console::Elapsed()
 {
     std::lock_guard g(g_lock);
+    if (!g_parsed) Parse();   // the clock starts at the first call, as it does for Take and RunNow
     return SinceStart();
 }

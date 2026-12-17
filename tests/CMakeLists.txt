@@ -471,3 +471,22 @@ if(WIN32)
     target_link_options(shader-vertex-test PRIVATE -static)
     target_link_options(job-order-test PRIVATE -static)
 endif()
+
+# ---- the title's launch data, the notice, "Unlock everything" ----------------
+# What Sys_Error leaves for the next start ("e<message>" at +4 of 1016 bytes),
+# what the player is told when the game asks to be started again, next.txt's
+# two lines, and the line the campaign sends to open every mission
+# (runtime/install/launch_data.h, runtime/campaign_unlock.h).
+add_executable(launch-data-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/launch_data_test.cpp")
+target_include_directories(launch-data-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME launch-data COMMAND launch-data-test)
+
+# ---- the console script's clock ----------------------------------------------
+# console::Elapsed() is asked first by console::Pump, before any Take or
+# RunNow, and "Unlock everything" fires at 22 s on it (runtime/console_queue.cpp).
+add_executable(console-clock-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/console_clock_test.cpp"
+    "${MW2_RUNTIME}/console_queue.cpp")
+target_include_directories(console-clock-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME console-clock COMMAND console-clock-test)

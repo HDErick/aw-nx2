@@ -25,11 +25,26 @@
 
 #include <cstring>
 #include <string>
+#include "campaign_unlock.h"
+#include "env.h"
 
 void console::Pump(PPCContext& ctx, uint8_t* base)
 {
 #ifdef T_ClientEndFrame
     match_options::Frame(base);
+#endif
+#if defined(T_Cbuf_AddText) && defined(AW_TITLE) && !defined(AW_TITLE_MP)
+    // "Unlock campaign missions" (campaign_unlock.h), asked for in .env.
+    {
+        static const bool missions = campaign_unlock::Enabled();
+        static bool unlockSent = false;
+        if (missions && !unlockSent)
+            if (const char* line = campaign_unlock::Due(true, unlockSent, Elapsed()))
+            {
+                LOGI("console: Unlock campaign missions (MW2_UNLOCK_MISSIONS): %s", line);
+                RunNow(line);
+            }
+    }
 #endif
     std::string text;
     bool placing = false;

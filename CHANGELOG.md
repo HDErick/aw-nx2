@@ -7,6 +7,41 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **When Advanced Warfare stops itself with an error, the Switch now says what
+  it was, and the launcher has a setting that opens the campaign's missions.**
+  The title reports a fatal error (`Sys_Error`, about ninety call sites) by
+  writing `e<message>` into its 1016 bytes of launch data and asking for
+  `default.xex` again; the port ended the process with exit 0 and a dialog that
+  said only that the game had to start again, and a bug report showed an exit
+  that looked like a disc change with nothing to say why. The message is now
+  in the log (`the title stopped with an error: ...`, which also names the
+  last `.ff` an open failed on, so a player's `aw.log` alone says which file),
+  in the dialog, on the second line of `next.txt` and on the launcher's
+  carrying-on screen. The game's own key `MENU_CONTENT_NOT_AVAILABLE` is
+  shown there and in the dialog as "The game could not find or open a game
+  file it needs (MENU_CONTENT_NOT_AVAILABLE)."; any other message is shown as
+  it is (`runtime/install/launch_data.h`). "Unlock everything" has only ever reached
+  the multiplayer's unlock table, so it cannot open a campaign mission such as
+  Sentinel, and still does not. The new setting "Unlock campaign missions"
+  (`MW2_UNLOCK_MISSIONS=1`, off unless chosen) sends the title's
+  `set mis_cheat 1` once, 22 s after the first input poll, which opens every
+  mission in Mission Select; choosing an earlier mission asks first and
+  overwrites the campaign save if confirmed. The cause of an exit after Utopia
+  is not established: no log of that event exists, and nothing here has run on
+  a console. The script clock of `MW2_CONSOLE` and of this setting now starts
+  at its first use instead of at the machine's boot.
+
+- **The log says whether Disc 2's install package is there** (issue #6, the
+  campaign leaving the game after Utopia). The campaign's Disc 2 content is
+  the install disc's package with `dlcinstall2.id`; the game's table reads
+  it only when both install packages were mounted and identified. After the
+  packages are listed, the log now has one line: both found, or which marker
+  (`dlcinstall1.id`, `dlcinstall2.id`) is missing. The probe of
+  `dlcinstall1.id` on the second package is the game's ordinary sweep of its
+  table, not a fault. Nothing in what the game is given changes
+  (`content_route.h`, tested in `tests/content_route_test.cpp`). This does
+  not show the cause of the exit itself, which is still open on issue #6.
+
 - **The two ring-consumer levers can be alternated inside one launch**
   (`MW2_LEVER_ALTERNATE=<seconds>`). Launches of one build differ by 31 to
   37 frames a second in Exo Zombies, as much as `MW2_TEXTURE_KEEP` and
