@@ -18,6 +18,17 @@ port's changes, which this fork shares its runtime with, are in
   first (about five minutes); the linked program is checked for raw counter
   reads before it ships (`switch/check_timebase.sh`). The Windows builder
   (`switch/windows/build.ps1`) makes the same two checks.
+- **The recompile stamp names the recompiler that ran.** `.recomp-stamp` recorded
+  the commit pinned in `build.sh`, not the commit of the `XenonRecomp/` checkout
+  that did the work, so after a later bump of the pin an old checkout would have
+  produced code stamped as new. `switch/recomp.sh` now stops, before it recompiles,
+  when `XenonRecomp/` is at another commit than the pin, with one line naming both
+  and what to do: delete the folder so the pinned one is fetched, or set
+  `XENON_USE_AS_IS=1` to use the checkout as it is (the stamp then holds its real
+  commit, and the next build recompiles again and says why). A `XenonRecomp/`
+  folder that is not a git checkout (a copied tree) works as before and is stamped
+  `unknown`, which counts as current. Tested with script tests only; no full build
+  or console run.
 - **Save and Quit works in a campaign level started from the console.** Advanced
   Warfare keeps, in its 1016 bytes of launch data, the storage device each
   controller saves to; a level started with `devmap` before any menu has none

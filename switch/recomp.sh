@@ -10,6 +10,8 @@
 #                           update's package in 000B0000 (default: the NAS share's)
 #   XEXP=<file>             for awmp17, instead of DLC: the title update's default_mp.xexp
 #   JOBS=<n>                compiles for XenonRecomp's own build (default: nproc)
+#   XENON_USE_AS_IS=1       use a XenonRecomp/ checkout that is at another commit than build.sh's
+#                           XENON_COMMIT (without it the script stops, saying so)
 # Writes aw/tu0/default(_mp).xex, aw/tu17/default_mp.xex, XenonRecomp/ (patched, built) and
 # ppc_aw/ (ppc_aw_mp/, ppc_aw_mp_tu17/), all git-ignored.
 set -euo pipefail
@@ -65,6 +67,10 @@ if [ ! -f "$XENON/CMakeLists.txt" ]; then
     git -C "$XENON" checkout -q "$XENON_COMMIT"
     git -C "$XENON" submodule update -q --init --recursive
 fi
+# The commit that runs is the one the stamp records. A checkout that was already
+# there at another commit than the pin stops here (XENON_USE_AS_IS=1 uses it as it
+# is); a folder that is no git checkout is used as always, and stamped "unknown".
+XENON_HEAD=$(bash switch/ppc_stamp.sh commit "$REPO" "$XENON")
 recomp_patched=0
 if ! grep -q 'PPC_QUERY_TIMEBASE' "$XENON/XenonRecomp/recompiler.cpp" 2>/dev/null; then
     step "patch XenonRecomp (mftb __rdtsc -> PPC_QUERY_TIMEBASE)"
@@ -130,6 +136,6 @@ for t in $TITLES; do
     python3 tools/gen_kernel_stubs.py > "$LOGS/${t}_stubs.log" 2>&1
     # The tree is complete: note what tools made it, so switch/build.sh knows a
     # folder from before the recompiler's timebase patch is not to be relinked.
-    bash switch/ppc_stamp.sh write "$REPO" "$PPC"
+    bash switch/ppc_stamp.sh write "$REPO" "$PPC" "$XENON_HEAD"
 done
 step "done"

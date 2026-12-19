@@ -63,8 +63,8 @@ class FakeRepo:
     def need(self, ppc):
         return run(["bash", self.stamp_sh(), "need", str(self.path), str(ppc)])
 
-    def write(self, ppc):
-        r = run(["bash", self.stamp_sh(), "write", str(self.path), str(ppc)])
+    def write(self, ppc, commit=COMMIT):
+        r = run(["bash", self.stamp_sh(), "write", str(self.path), str(ppc), commit])
         r.check_returncode()
         return ppc / ".recomp-stamp"
 
@@ -145,6 +145,127 @@ class StampTest(unittest.TestCase):
         self.assertEqual(self.repo.need(self.ppc).returncode, 2)
 
 
+def git(cwd, *args):
+    r = run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+             "-C", str(cwd), *args])
+    r.check_returncode()
+    return r.stdout.strip()
+
+
+def xenon_checkout(path, commits):
+    """A small git repository standing in for XenonRecomp/, `commits` commits deep;
+    returns every commit it made, oldest first, HEAD last."""
+    path.mkdir()
+    git(path, "init", "-q")
+    made = []
+    for i in range(commits):
+        (path / "CMakeLists.txt").write_text(f"# revision {i}\n")
+        git(path, "add", "CMakeLists.txt")
+        git(path, "commit", "-q", "-m", f"revision {i}")
+        made.append(git(path, "rev-parse", "HEAD"))
+    return made
+
+
+class RecompilerCommitTest(unittest.TestCase):
+    """What the stamp says about the XenonRecomp that ran (review of the stale-recompile
+    guard, F4): its real HEAD, not build.sh's pin. switch/recomp.sh asks `ppc_stamp.sh
+    commit` before it recompiles and hands the answer to `ppc_stamp.sh write`; the
+    recompiler itself is not run here, `recompile` does just those two steps. The
+    repository is itself a git repository, as a clone is: a folder that is no checkout
+    must not read the repository's HEAD."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = FakeRepo(tmp.name)
+        git(self.repo.path, "init", "-q")
+        self.xenon = self.repo.path / "XenonRecomp"
+        self.ppc = self.repo.ppc("ppc_aw")
+
+    def pin(self, commit):
+        (self.repo.path / "build.sh").write_text(f"RECOMP_STAMP_VERSION={VERSION}\nXENON_COMMIT={commit}\n")
+
+    def commit_step(self, **env):
+        return run(["bash", self.repo.stamp_sh(), "commit", str(self.repo.path), str(self.xenon)], env=env)
+
+    def recompile(self, **env):
+        """recomp.sh's two calls, with its `set -e` between them."""
+        r = run(["bash", "-c",
+                 'set -euo pipefail\n'
+                 'head=$(bash "$1" commit "$2" "$3")\n'
+                 'bash "$1" write "$2" "$4" "$head"',
+                 "x", self.repo.stamp_sh(), str(self.repo.path), str(self.xenon), str(self.ppc)], env=env)
+        return r
+
+    def stamp_text(self, commit):
+        return f"stamp {VERSION}\nrecompiler {commit}\nrecompiler-patch {self.repo.patch_sha}\n"
+
+    def test_a_checkout_at_the_pin_is_stamped_with_the_pin(self):
+        pinned = xenon_checkout(self.xenon, 2)[-1]
+        self.pin(pinned)
+        r = self.recompile()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.ppc / ".recomp-stamp").read_text(), self.stamp_text(pinned))
+        self.assertEqual(self.repo.need(self.ppc).returncode, 1)   # current: build.sh links it
+
+    def test_a_checkout_at_another_commit_stops_before_the_recompile(self):
+        old, new = xenon_checkout(self.xenon, 2)
+        self.pin(old)                                  # the checkout moved on, or the pin was bumped
+        r = self.recompile()
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stdout, "")
+        self.assertIn(new, r.stderr)
+        self.assertIn(old, r.stderr)
+        self.assertIn("delete the XenonRecomp folder", r.stderr)
+        self.assertIn("XENON_USE_AS_IS=1", r.stderr)
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1)   # one clear line
+        self.assertFalse((self.ppc / ".recomp-stamp").exists())
+
+    def test_an_explicit_override_recompiles_and_stamps_the_real_commit(self):
+        old, new = xenon_checkout(self.xenon, 2)
+        self.pin(old)
+        r = self.recompile(XENON_USE_AS_IS="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.ppc / ".recomp-stamp").read_text(), self.stamp_text(new))
+        self.assertIn(new[:12], r.stderr)
+        self.assertIn(old[:12], r.stderr)
+
+    def test_an_override_is_stale_for_build_sh_and_says_why_once_per_build(self):
+        old, new = xenon_checkout(self.xenon, 2)
+        self.pin(old)
+        self.recompile(XENON_USE_AS_IS="1").check_returncode()
+        r = self.repo.need(self.ppc)                   # what build.sh asks: recompile, as for any stale stamp
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout, ("The recompiled game code in ppc_aw was made with XenonRecomp at "
+                                    f"{new[:12]}, not the pinned {old[:12]}; making it again (about 5 minutes).\n"))
+
+    def test_a_folder_that_is_no_checkout_is_used_as_before_and_stamped_unknown(self):
+        self.xenon.mkdir()
+        (self.xenon / "CMakeLists.txt").write_text("# a copied tree\n")
+        self.pin(COMMIT)                               # inside a git repository, which must not be read
+        r = self.recompile()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+        self.assertEqual((self.ppc / ".recomp-stamp").read_text(), self.stamp_text("unknown"))
+        r = self.repo.need(self.ppc)                   # no recompile on every build
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+
+    def test_a_checkout_that_git_cannot_read_is_used_as_before(self):
+        self.xenon.mkdir()
+        (self.xenon / ".git").write_text("gitdir: /nonexistent\n")
+        self.pin(COMMIT)
+        r = self.recompile()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.ppc / ".recomp-stamp").read_text(), self.stamp_text("unknown"))
+
+    def test_recomp_sh_asks_before_it_recompiles_and_stamps_what_it_was_told(self):
+        text = (ROOT / "switch" / "recomp.sh").read_text()
+        asks = text.index('XENON_HEAD=$(bash switch/ppc_stamp.sh commit "$REPO" "$XENON")')
+        self.assertLess(asks, text.index("step \"patch XenonRecomp"))
+        self.assertLess(asks, text.index('"$XENON_EXE" "$TOML"'))
+        self.assertIn('bash switch/ppc_stamp.sh write "$REPO" "$PPC" "$XENON_HEAD"', text)
+
+
 class TimebaseGuardTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -204,7 +325,7 @@ for t in $TITLES; do
     rm -rf "$PPC" && mkdir "$PPC"
     echo '/* recompiled */' > "$PPC/ppc_recomp.0.cpp"
     echo '// stubs' > "$PPC/stubs_generated.cpp"
-    bash switch/ppc_stamp.sh write "$REPO" "$PPC"
+    bash switch/ppc_stamp.sh write "$REPO" "$PPC" "$(sed -n 's/^XENON_COMMIT=//p' build.sh)"
 done
 """
 
