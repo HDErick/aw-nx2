@@ -27,8 +27,9 @@ port's changes, which this fork shares its runtime with, are in
   `XENON_USE_AS_IS=1` to use the checkout as it is (the stamp then holds its real
   commit, and the next build recompiles again and says why). A `XenonRecomp/`
   folder that is not a git checkout (a copied tree) works as before and is stamped
-  `unknown`, which counts as current. Tested with script tests only; no full build
-  or console run.
+  `unknown`, which counts as current; so is a checkout that git cannot read
+  (git missing, or refusing the folder's owner), with git's own message on one
+  line. Tested with script tests only; no full build or console run.
 - **Save and Quit works in a campaign level started from the console.** Advanced
   Warfare keeps, in its 1016 bytes of launch data, the storage device each
   controller saves to; a level started with `devmap` before any menu has none

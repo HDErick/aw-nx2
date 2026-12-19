@@ -258,6 +258,17 @@ class RecompilerCommitTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.ppc / ".recomp-stamp").read_text(), self.stamp_text("unknown"))
 
+    def test_a_checkout_that_git_cannot_read_says_so_on_one_line_and_is_stamped_unknown(self):
+        self.xenon.mkdir()
+        (self.xenon / ".git").write_text("")
+        self.pin(COMMIT)
+        r = self.commit_step()
+        self.assertEqual((r.returncode, r.stdout), (0, "unknown\n"))
+        self.assertIn("could not be read", r.stderr)
+        self.assertIn("stamped as unknown", r.stderr)
+        self.assertIn("fatal", r.stderr)                # git's own message travels with it
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1)
+
     def test_recomp_sh_asks_before_it_recompiles_and_stamps_what_it_was_told(self):
         text = (ROOT / "switch" / "recomp.sh").read_text()
         asks = text.index('XENON_HEAD=$(bash switch/ppc_stamp.sh commit "$REPO" "$XENON")')

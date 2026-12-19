@@ -74,9 +74,19 @@ case "$action" in
     commit)
         # Before a recompile: which XenonRecomp commit is about to run, on stdout.
         # A folder that is no git checkout (a copied tree) is used as it always was: "unknown".
+        # So is one with a .git that git cannot read (dubious ownership, git missing), with
+        # git's own words on stderr: the pin cannot be compared then, and the player is told.
         # A checkout at another commit than the pin stops here unless XENON_USE_AS_IS=1.
         head=
-        if [ -e "$ppc/.git" ]; then head=$(git -C "$ppc" rev-parse HEAD 2>/dev/null) || head=; fi
+        if [ -e "$ppc/.git" ]; then
+            gitlog=$(mktemp)
+            if ! head=$(git -C "$ppc" rev-parse HEAD 2>"$gitlog"); then
+                printf 'ppc_stamp.sh: the commit of the checkout in XenonRecomp/ could not be read (%s); it is stamped as unknown.\n' \
+                    "$(tr '\r\n\t' '   ' < "$gitlog")" >&2
+                head=
+            fi
+            rm -f "$gitlog"
+        fi
         if [ -z "$head" ]; then echo unknown; exit 0; fi
         if [ "$head" != "$commit" ]; then
             if [ "${XENON_USE_AS_IS:-}" != 1 ]; then
