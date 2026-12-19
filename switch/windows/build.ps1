@@ -160,12 +160,15 @@ $folders = @{ aw = 'ppc_aw'; awmp = 'ppc_aw_mp'; awmp17 = 'ppc_aw_mp_tu17' }
 $stampVersion = (Select-String -Path (Join-Path $Repo 'build.sh') -Pattern '^RECOMP_STAMP_VERSION=(\w+)').Matches[0].Groups[1].Value
 $patchSha = (Get-FileHash -Algorithm SHA256 (Join-Path $Repo 'patches\xenonrecomp-mw2.patch')).Hash.ToLower()
 $stampWant = @("stamp $stampVersion", "recompiler $commit", "recompiler-patch $patchSha") -join "`n"
+# "recompiler unknown": made with a XenonRecomp folder that is no git checkout (a copied tree).
+$stampWantUnknown = @("stamp $stampVersion", "recompiler unknown", "recompiler-patch $patchSha") -join "`n"
 $toRecompile = @()
 foreach ($t in $Titles) {
     $dir = Join-Path $Repo $folders[$t]
     $stamped = Get-Content (Join-Path $dir '.recomp-stamp') -Raw -ErrorAction SilentlyContinue
     if ($stamped) {
-        if (($stamped -replace "`r", '').TrimEnd("`n") -ne $stampWant) {
+        $stampedText = ($stamped -replace "`r", '').TrimEnd("`n")
+        if ($stampedText -ne $stampWant -and $stampedText -ne $stampWantUnknown) {
             Write-Host "The recompiled game code in $($folders[$t]) was made by an older version of the tools; making it again (about 5 minutes)."
             $toRecompile += $t
         }
