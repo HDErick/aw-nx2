@@ -361,6 +361,12 @@ namespace
         // reads a texture when the draw executes, so a texture signed when a
         // draw binds it can still change before the draw would have run.
         std::vector<uint64_t> emptyThisSegment, rewrittenThisSegment;
+        // The one of those two being read at a segment's end (RefreshRewritten,
+        // RefreshEmpty): traded with it rather than made there, so the three
+        // keep their memory from one segment to the next. A list made anew
+        // each segment grew from nothing at every texture put on it, and a
+        // frame has dozens of segments.
+        std::vector<uint64_t> rereading;
         std::vector<uint64_t> lateRestages;   // see TakeLateRestages
         uint64_t segment = 0;                 // EndSegment calls so far
         // Moved by MemoryWritten, which a title's thread can reach through a copy made at once (image_move.cpp),
@@ -868,9 +874,14 @@ namespace
     // One region a level, from the bytes staged at `offset`. `bufferRowLength`
     // is in texels even for a block format, so it is the block count times the
     // block width, which is what the untiler produces.
-    std::vector<VkBufferImageCopy> Regions(const Image& image, VkDeviceSize offset)
+    //
+    // One list a thread, emptied and filled again, so its memory is asked for
+    // once and not at every copy: a caller has recorded its copy before the
+    // next one lists its own.
+    const std::vector<VkBufferImageCopy>& Regions(const Image& image, VkDeviceSize offset)
     {
-        std::vector<VkBufferImageCopy> regions;
+        thread_local std::vector<VkBufferImageCopy> regions;
+        regions.clear();
         for (uint32_t level = 0; level < image.levels.size(); level++)
         {
             const gpu::TextureData::Level& l = image.levels[level];
@@ -925,7 +936,7 @@ namespace
         constexpr VkPipelineStageFlags kShaders =
             VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         if (RefusedForTest(kRefuseCopy)) throw std::bad_alloc();
-        const std::vector<VkBufferImageCopy> regions = Regions(image, offset);
+        const std::vector<VkBufferImageCopy>& regions = Regions(image, offset);
         vk::util::Barrier(cmd, image.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
                           kShaders, VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -1018,7 +1029,9 @@ namespace
     {
         constexpr VkPipelineStageFlags kShaders =
             VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-        std::vector<VkBufferImageCopy> regions(boxes.size());
+        // Kept as Regions keeps its list.
+        thread_local std::vector<VkBufferImageCopy> regions;
+        regions.assign(boxes.size(), VkBufferImageCopy{});
         for (size_t i = 0; i < boxes.size(); i++)
         {
             const gpu::TextureBox& box = boxes[i];
@@ -2277,6 +2290,8 @@ namespace
         // What each job of a batch reads into (ReadTextureInto), the same
         // buffers batch after batch rather than a new one a read.
         std::vector<gpu::TextureData> reads;
+        // RereadEach's batch: empty between two of them, its memory kept.
+        std::vector<Reread> batch;
     };
     Readers readers;
 
@@ -2407,7 +2422,9 @@ namespace
     {
         if (ids.empty()) return;
         const size_t most = 1 + ReaderThreads();
-        std::vector<Reread> batch;
+        std::vector<Reread>& batch = readers.batch;
+        // Empty unless a `finish` threw its way out of the batch before.
+        batch.clear();
         batch.reserve(most);
         const auto flush = [&] {
             if (batch.empty()) return;
@@ -3556,9 +3573,9 @@ namespace
 {
     void RefreshRewritten()
     {
-        std::vector<uint64_t> again;
-        again.swap(g.rewrittenThisSegment);
-        RereadEach(again,
+        g.rereading.clear();
+        g.rereading.swap(g.rewrittenThisSegment);
+        RereadEach(g.rereading,
             [](uint64_t id, Image& image, std::vector<Reread>& batch) {
                 if (!image.sourceBytes && !image.mipBytes) return;
                 // What a bind of this segment found rewritten and left to here
@@ -3628,9 +3645,9 @@ namespace
 
     void RefreshEmpty()
     {
-        std::vector<uint64_t> again;
-        again.swap(g.emptyThisSegment);
-        RereadEach(again,
+        g.rereading.clear();
+        g.rereading.swap(g.emptyThisSegment);
+        RereadEach(g.rereading,
             [](uint64_t id, Image& image, std::vector<Reread>& batch) {
                 if (!image.fromAnEmptyBlock) return;
                 image.watchStamp = TrackImage(image);
@@ -3870,7 +3887,7 @@ bool vk::textures::Readback(uint64_t id, std::vector<uint8_t>& bytes, const char
                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
                           VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                           VK_PIPELINE_STAGE_TRANSFER_BIT);
-        const std::vector<VkBufferImageCopy> regions = Regions(*image, 0);
+        const std::vector<VkBufferImageCopy>& regions = Regions(*image, 0);
         vkCmdCopyImageToBuffer(cmd, image->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                buffer, uint32_t(regions.size()), regions.data());
         vk::util::Barrier(cmd, image->image, VK_IMAGE_ASPECT_COLOR_BIT,
