@@ -270,10 +270,13 @@ class RecompilerCommitTest(unittest.TestCase):
         self.assertEqual(len(r.stderr.strip().splitlines()), 1)
 
     def test_recomp_sh_asks_before_it_recompiles_and_stamps_what_it_was_told(self):
+        # The asking is in build_recompiler (switch/build_recompiler.sh), which recomp.sh
+        # calls before it runs the recompiler.
+        made = (ROOT / "switch" / "build_recompiler.sh").read_text()
+        asks = made.index('XENON_HEAD=$(bash switch/ppc_stamp.sh commit "$REPO" "$XENON")')
+        self.assertLess(asks, made.index("step \"patch XenonRecomp"))
         text = (ROOT / "switch" / "recomp.sh").read_text()
-        asks = text.index('XENON_HEAD=$(bash switch/ppc_stamp.sh commit "$REPO" "$XENON")')
-        self.assertLess(asks, text.index("step \"patch XenonRecomp"))
-        self.assertLess(asks, text.index('"$XENON_EXE" "$TOML"'))
+        self.assertLess(text.index("\nbuild_recompiler\n"), text.index('"$XENON_EXE" "$TOML"'))
         self.assertIn('bash switch/ppc_stamp.sh write "$REPO" "$PPC" "$XENON_HEAD"', text)
 
 

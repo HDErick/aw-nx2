@@ -7,6 +7,18 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **Setup on a fresh clone gets past the recompiler's build again.** Since
+  0.3.4, `switch/setup.sh` on a new clone stopped seconds into its first
+  program with `ninja: error: unknown target 'XenAnalyse', did you mean
+  'XenonAnalyse'?`: `switch/recomp.sh` asked XenonRecomp's build for a target
+  under a misspelt name, on a line that only a tree without a built
+  recompiler runs. Running setup again stopped at the same place; a tree that
+  had built 0.3.3 or earlier never saw it. The name is right again. The clone,
+  patch and build of the recompiler are now in `switch/build_recompiler.sh`,
+  which `recomp.sh` uses and the `Switch` workflow runs on a clean machine at
+  every push, so a wrong word there fails the checks and not a player's first
+  build. The Windows builder (`switch/windows/build.ps1`) has its own line
+  with the right name and was not affected.
 - **Game code from an older release is recompiled, not relinked.**
   `switch/build.sh` skipped the recompile whenever the `ppc_*` folder was
   there, so updating a v0.3.3 tree by `git pull` plus the same `setup.sh`
