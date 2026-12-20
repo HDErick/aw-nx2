@@ -81,8 +81,8 @@ port's changes, which this fork shares its runtime with, are in
   `set mis_cheat 1` once, 22 s after the first input poll, which opens every
   mission in Mission Select; choosing an earlier mission asks first and
   overwrites the campaign save if confirmed. The cause of an exit after Utopia
-  is not established: no log of that event exists, and that exit was not
-  reproduced. Checked on a console: the error's box and its Details page,
+  is not established: no log of that event exists, and no run here has played
+  through Utopia. Checked on a console: the error's box and its Details page,
   forced with a map name that does not exist, and the setting from Mission
   Select to the start of play in a later mission (Terminus), with a run
   without the setting for comparison. The script clock of `MW2_CONSOLE` and
