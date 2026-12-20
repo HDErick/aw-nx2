@@ -7,13 +7,17 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+## 0.3.5
+
 - **Setup on a fresh clone gets past the recompiler's build again.** Since
   0.3.4, `switch/setup.sh` on a new clone stopped seconds into its first
   program with `ninja: error: unknown target 'XenAnalyse', did you mean
   'XenonAnalyse'?`: `switch/recomp.sh` asked XenonRecomp's build for a target
-  under a misspelt name, on a line that only a tree without a built
-  recompiler runs. Running setup again stopped at the same place; a tree that
-  had built 0.3.3 or earlier never saw it. The name is right again. The clone,
+  under a misspelt name, on a line that runs only when the recompiler has to
+  be built: on a new clone, or after an unpatched `XenonRecomp/` folder has
+  just been patched. Running setup again stopped at the same place; a tree in
+  which 0.3.3 or earlier had built the recompiler never saw it. The name is
+  right again. The clone,
   patch and build of the recompiler are now in `switch/build_recompiler.sh`,
   which `recomp.sh` uses and the `Switch` workflow runs on a clean machine at
   every push, so a wrong word there fails the checks and not a player's first
@@ -41,7 +45,9 @@ port's changes, which this fork shares its runtime with, are in
   folder that is not a git checkout (a copied tree) works as before and is stamped
   `unknown`, which counts as current; so is a checkout that git cannot read
   (git missing, or refusing the folder's owner), with git's own message on one
-  line. Tested with script tests only; no full build or console run.
+  line. The stop and the other special cases are tested with script tests
+  only; full builds from a new clone, where the checkout is at the pin, have
+  run, and their programs have run on a console.
 - **Save and Quit works in a campaign level started from the console.** Advanced
   Warfare keeps, in its 1016 bytes of launch data, the storage device each
   controller saves to; a level started with `devmap` before any menu has none
@@ -50,9 +56,10 @@ port's changes, which this fork shares its runtime with, are in
   (the hard disk) as the title starts (`kernel::SeedSaveDevices`, shared with the
   Modern Warfare 2 hook), and never replaces a choice the title has made. The
   device selector's calls are now in the log. Checked on a console for a
-  `devmap` start and Save and Quit (the save was written and the previous one
-  kept as `.bak`); loading that save with Resume Game, and a normal menu start,
-  have not been run on the console since this change.
+  `devmap` start and for a start from the menus: Resume Game, Save and Quit
+  from the pause menu (the save was written and the previous one kept as
+  `.bak`), then Resume Game again, which came back to the same objective and
+  the same challenge counters.
 
 - **When Advanced Warfare stops itself with an error, the Switch now says what
   it was, and the launcher has a setting that opens the campaign's missions.**
@@ -74,8 +81,12 @@ port's changes, which this fork shares its runtime with, are in
   `set mis_cheat 1` once, 22 s after the first input poll, which opens every
   mission in Mission Select; choosing an earlier mission asks first and
   overwrites the campaign save if confirmed. The cause of an exit after Utopia
-  is not established: no log of that event exists, and nothing here has run on
-  a console. The script clock of `MW2_CONSOLE` and of this setting now starts
+  is not established: no log of that event exists, and that exit was not
+  reproduced. Checked on a console: the error's box and its Details page,
+  forced with a map name that does not exist, and the setting from Mission
+  Select to the start of play in a later mission (Terminus), with a run
+  without the setting for comparison. The script clock of `MW2_CONSOLE` and
+  of this setting now starts
   at its first use instead of at the machine's boot.
 
 - **The log says whether Disc 2's install package is there** (issue #6, the
