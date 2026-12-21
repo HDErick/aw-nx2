@@ -42,9 +42,12 @@ namespace kernel
         std::condition_variable wake;
         void Notify() { wake.notify_one(); }
 #endif
-        // The event that was pulsed while this thread waited on it: the wait
-        // is over though the event is not left set (Event::Pulse).
+        // The event that was set or pulsed while this thread waited on it: the
+        // wait is over though the event is not left set (Event::Set, Pulse).
         const Dispatcher* pulsed = nullptr;
+        // Waiting for any of its objects, not all of them: only such a wait
+        // is ended by one object's set or pulse.
+        bool any = true;
     };
 }
 
@@ -315,6 +318,33 @@ void kernel::Dispatcher::Wake()
 
 namespace
 {
+    // Ends the waits of the threads waiting on `event` at this moment, as NT's
+    // dispatcher does when it is set or pulsed, whatever becomes of the event
+    // before they run: every wait for any of several objects for a
+    // notification event, the first for one that resets itself. A wait for all
+    // of several is left to look again. With `takeSignal` the signal of an
+    // event that resets itself goes to that thread, and nobody is let go if
+    // it was taken meanwhile. The dispatcher lock is held.
+    bool ReleaseWaiters(Event& event, bool takeSignal)
+    {
+        bool released = false;
+        for (WaitBlock* waiter : event.waiters)
+        {
+            if (waiter->pulsed || !waiter->any) continue;
+            if (takeSignal && !event.manualReset)
+            {
+                bool expected = true;
+                if (!event.signalled.compare_exchange_strong(expected, false)) return false;
+                if (event.guestHeader) *GuestPtr<be32>(event.guestHeader + 4) = 0;
+            }
+            waiter->pulsed = &event;
+            waiter->Notify();
+            released = true;
+            if (!event.manualReset) break;
+        }
+        return released;
+    }
+
     // The wait report's bookkeeping: a plain load and store rather than an
     // atomic increment, so a set racing another may go uncounted.
     void NoteSignal(Object& object, std::atomic<uint32_t>& counter, const char* thread, uint32_t lr)
@@ -367,6 +397,9 @@ int kernel::Event::AcquireUnlocked(uintptr_t thread)
 // waiter sees the event set, or this sees the waiter and wakes it under the lock.
 // Setting an event already set wakes nobody: whoever waited when it was set
 // was woken by that set, and whoever came since saw it set.
+// A thread asleep on the event is let go by the set itself (ReleaseWaiters),
+// not told to look again: a clear that follows at once, without the lock, would
+// otherwise be seen first and the thread would go back to sleep.
 bool kernel::Event::Set(const char* thread, uint32_t lr)
 {
     NoteSignal(*this, setCounter, thread, lr);
@@ -375,12 +408,14 @@ bool kernel::Event::Set(const char* thread, uint32_t lr)
         const bool was = signalled.exchange(true);
         if (was || waiting.load() == 0) return was;
         std::lock_guard held(g_dispatcher);
+        ReleaseWaiters(*this, true);
         Wake();
         return was;
     }
     std::lock_guard held(g_dispatcher);
     const bool was = signalled.exchange(true);
     *GuestPtr<be32>(guestHeader + 4) = 1;
+    ReleaseWaiters(*this, true);
     Wake();
     return was;
 }
@@ -397,13 +432,7 @@ bool kernel::Event::Pulse(const char* thread, uint32_t lr)
     if (guestHeader) *GuestPtr<be32>(guestHeader + 4) = 0;
     // Every thread waiting now is let go, or the first of them for an event
     // that resets itself; one that waits later finds the event not set.
-    for (WaitBlock* waiter : waiters)
-    {
-        if (waiter->pulsed) continue;
-        waiter->pulsed = this;
-        waiter->Notify();
-        if (!manualReset) break;
-    }
+    ReleaseWaiters(*this, false);
     return was;
 }
 
@@ -472,6 +501,7 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
     Clock::time_point deadline;
     const bool timed = DeadlineFor(timeout100ns, deadline);
     WaitBlock block;
+    block.any = !all;
     bool registered = false;
     uint32_t result = X_STATUS_TIMEOUT;
 
@@ -511,19 +541,21 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
         else
         {
             uint32_t i = 0;
+            // What let this wait go comes first: a set that did has taken its
+            // signal for this thread, so taking another object's as well
+            // would spend a signal nobody gets. A pulse leaves nothing to
+            // take, as a set would not.
+            if (block.pulsed)
+            {
+                while (i < count && objects[i] != block.pulsed) i++;
+                if (i < count) { result = i; break; }
+                i = 0;
+            }
             while (i < count && !objects[i]->Acquire(me)) i++;
             if (i < count)
             {
                 result = i;   // STATUS_WAIT_0 + i
                 break;
-            }
-            // A pulse ends the wait for one of several objects as a set
-            // would, and leaves nothing to take.
-            if (block.pulsed)
-            {
-                i = 0;
-                while (i < count && objects[i] != block.pulsed) i++;
-                if (i < count) { result = i; break; }
             }
         }
         if (timed && Clock::now() >= deadline) break;
