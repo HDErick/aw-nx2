@@ -52,6 +52,15 @@ int main()
         const Extent columns = Cleared(1280, 0, 1280, 720, 16, 640, 720);
         Check(Is(columns, 640, 720) && !Whole(columns, 1280, 720), "the left half only is a part");
     }
+    // A tall surface, 1040 by 4096 at 13 tiles a row, and a rectangle over a
+    // strip at its top: what the last campaign mission clears once a frame.
+    Check(TilesPerRow(1040, 0) == 13, "1040 samples a row are 13 tiles");
+    {
+        const Extent strip = Cleared(1040, 0, 1040, 4096, 13, 960, 256);
+        Check(Is(strip, 960, 256) && !Whole(strip, 1040, 4096), "a strip of a tall image is a part");
+        const Extent other = Cleared(1040, 0, 1040, 4096, 16, 960, 256);
+        Check(!other.width && !other.height, "over a surface of another width it clears none of it");
+    }
     // An image narrower than its surface's pitch: 1264 of 1280.
     {
         const Extent whole = Cleared(1280, 0, 1264, 720, 16, 1280, 720);
