@@ -541,19 +541,21 @@ uint32_t kernel::Wait(Dispatcher* const* objects, uint32_t count, bool all,
         else
         {
             uint32_t i = 0;
+            // What let this wait go comes first: a set that did has taken its
+            // signal for this thread, so taking another object's as well
+            // would spend a signal nobody gets. A pulse leaves nothing to
+            // take, as a set would not.
+            if (block.pulsed)
+            {
+                while (i < count && objects[i] != block.pulsed) i++;
+                if (i < count) { result = i; break; }
+                i = 0;
+            }
             while (i < count && !objects[i]->Acquire(me)) i++;
             if (i < count)
             {
                 result = i;   // STATUS_WAIT_0 + i
                 break;
-            }
-            // A pulse ends the wait for one of several objects as a set
-            // would, and leaves nothing to take.
-            if (block.pulsed)
-            {
-                i = 0;
-                while (i < count && objects[i] != block.pulsed) i++;
-                if (i < count) { result = i; break; }
             }
         }
         if (timed && Clock::now() >= deadline) break;

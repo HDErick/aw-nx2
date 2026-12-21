@@ -287,6 +287,34 @@ namespace
         assert(result == X_STATUS_SUCCESS);
     }
 
+    // A set that lets a waiter go has handed over its signal: a wait for any of
+    // two auto-reset events, released by the first one's set, must not also
+    // take the second one's signal when that is set before the waiter runs. The
+    // second stays set for whoever waits next.
+    void SignalIsNotSwallowed()
+    {
+        for (int round = 0; round < 100; round++)
+        {
+            auto first = std::make_shared<Event>();
+            auto second = std::make_shared<Event>();
+            first->manualReset = second->manualReset = false;
+            std::atomic<uint32_t> result{ 99 };
+            std::thread waiter([&] {
+                Dispatcher* list[] = { first.get(), second.get() };
+                const int64_t timeout = Ms(300);
+                result = Wait(list, 2, false, &timeout);
+            });
+            while (first->waiting.load() == 0 || second->waiting.load() == 0) std::this_thread::yield();
+            first->Set();
+            second->Set();
+            waiter.join();
+            assert(result == 0);   // the first set let it go
+            // The first signal went to the waiter; the second is still set.
+            assert(WaitOne(*second, kPoll) == 0);
+            assert(WaitOne(*first, kPoll) == X_STATUS_TIMEOUT);
+        }
+    }
+
     void Handles()
     {
         auto e = std::make_shared<Event>();
@@ -420,6 +448,7 @@ int main()
     BlockedWaitIsWoken();
     Pulses();
     SetReleasesWaitersThatClearFollows();
+    SignalIsNotSwallowed();
     Handles();
     CloseLetsGoOutsideTheLock();
     GuestHeaders();
