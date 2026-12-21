@@ -192,6 +192,101 @@ namespace
         }
     }
 
+    // What a set does for the threads waiting at that moment: on the console it
+    // releases them (every one for a notification event, the first for a
+    // synchronization event) whatever becomes of the event afterwards. Another
+    // thread clearing it again straight away must not take the wake-up back.
+    // Each round starts a waiter, waits until it is asleep on the event, then
+    // sets and clears it back to back. The wait is bounded, so a missed
+    // wake-up ends the round as a timeout instead of hanging the test.
+    int MissedWakeups(const std::shared_ptr<Event>& e, int rounds)
+    {
+        int missed = 0;
+        for (int round = 0; round < rounds && missed < 5; round++)
+        {
+            e->Reset();
+            std::atomic<uint32_t> result{ 99 };
+            std::thread waiter([&] {
+                Dispatcher* list[] = { e.get() };
+                const int64_t timeout = Ms(300);
+                result = Wait(list, 1, false, &timeout);
+            });
+            while (e->waiting.load() == 0) std::this_thread::yield();
+            e->Set();
+            e->Reset();
+            waiter.join();
+            if (result != 0) missed++;
+        }
+        return missed;
+    }
+
+    void SetReleasesWaitersThatClearFollows()
+    {
+        for (const bool manual : { true, false })
+        {
+            auto bare = std::make_shared<Event>();
+            bare->manualReset = manual;
+            const int missedBare = MissedWakeups(bare, 100);
+            std::printf("%s event: %d rounds missed the wake-up\n", manual ? "manual-reset" : "auto-reset", missedBare);
+            std::fflush(stdout);
+            assert(missedBare == 0);
+
+            // The same for an event that has a header in guest memory, which
+            // takes the dispatcher lock to clear.
+            Header(0x3000, manual ? 0 : 1, 0);
+            auto headed = ObjectAtAs<Event>(0x3000);
+            assert(headed && headed->manualReset == manual);
+            const int missedHeaded = MissedWakeups(headed, 100);
+            std::printf("%s event with a header: %d rounds missed the wake-up\n",
+                        manual ? "manual-reset" : "auto-reset", missedHeaded);
+            std::fflush(stdout);
+            assert(missedHeaded == 0);
+        }
+
+        // Every waiter of a notification event is released, one of an
+        // auto-reset event's, and the latter is left not set.
+        for (const bool manual : { true, false })
+        {
+            auto e = std::make_shared<Event>();
+            e->manualReset = manual;
+            std::atomic<int> released{ 0 };
+            std::vector<std::thread> waiters;
+            for (int i = 0; i < 3; i++)
+                waiters.emplace_back([&] {
+                    const int64_t timeout = Ms(400);
+                    if (WaitOne(*e, timeout) == 0) released++;
+                });
+            while (e->waiting.load() < 3) std::this_thread::yield();
+            e->Set();
+            e->Reset();
+            for (auto& t : waiters) t.join();
+            assert(released == (manual ? 3 : 1));
+            assert(WaitOne(*e, kPoll) == X_STATUS_TIMEOUT);
+        }
+
+        // A wait for all is not released by a set that is undone before the
+        // other object is signalled.
+        auto e = std::make_shared<Event>();
+        auto other = std::make_shared<Event>();
+        std::atomic<uint32_t> result{ 99 };
+        std::thread all([&] {
+            Dispatcher* list[] = { e.get(), other.get() };
+            const int64_t timeout = Ms(5000);
+            result = Wait(list, 2, true, &timeout);
+        });
+        while (e->waiting.load() == 0 || other->waiting.load() == 0) std::this_thread::yield();
+        e->Set();
+        e->Reset();
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        assert(result == 99);
+        other->Set();
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        assert(result == 99);                         // the event is not set now
+        e->Set();
+        all.join();
+        assert(result == X_STATUS_SUCCESS);
+    }
+
     void Handles()
     {
         auto e = std::make_shared<Event>();
@@ -324,6 +419,7 @@ int main()
     WaitAnyAndAll();
     BlockedWaitIsWoken();
     Pulses();
+    SetReleasesWaitersThatClearFollows();
     Handles();
     CloseLetsGoOutsideTheLock();
     GuestHeaders();
