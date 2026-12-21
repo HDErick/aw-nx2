@@ -3,6 +3,7 @@
 #include "renderer_state.h"
 #include "../../log.h"
 #include "../../report.h"
+#include "aliased_clear.h"
 
 #include <algorithm>
 #include <cmath>
@@ -342,6 +343,52 @@ namespace vk::renderer::detail
                       VK_PIPELINE_STAGE_TRANSFER_BIT, kColourStages);
     }
 
+    // The first `width` by `height` pixels of a colour target filled with one
+    // value, outside any pass: a rendering instance over that area whose load
+    // op clears, and nothing drawn in it. The image stays in the layout the
+    // passes leave it in.
+    static void ClearColourPart(Target& target, uint32_t packed, uint32_t width, uint32_t height)
+    {
+        VkClearValue value{};
+        value.color.float32[0] = ((packed >> 16) & 0xFF) / 255.0f;
+        value.color.float32[1] = ((packed >>  8) & 0xFF) / 255.0f;
+        value.color.float32[2] = ((packed >>  0) & 0xFF) / 255.0f;
+        value.color.float32[3] = ((packed >> 24) & 0xFF) / 255.0f;
+        const VkImageView view = target.view;
+        const VkRect2D area{ { 0, 0 }, { width * target.scale, height * target.scale } };
+        Record([=](VkCommandBuffer command) {
+            // What a pass or a transfer before wrote is waited for, and what
+            // comes after waits for the clear.
+            VkMemoryBarrier entering{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+            entering.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                                     VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+            entering.dstAccessMask = kColourAccess | kDepthAccess;
+            vkCmdPipelineBarrier(command, kColourStages | kDepthStages | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 kColourStages | kDepthStages, 0, 1, &entering, 0, nullptr, 0, nullptr);
+            VkRenderingAttachmentInfoKHR attachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
+            attachment.imageView = view;
+            attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            attachment.clearValue = value;
+            VkRenderingInfoKHR info{ VK_STRUCTURE_TYPE_RENDERING_INFO_KHR };
+            info.renderArea = area;
+            info.layerCount = 1;
+            info.colorAttachmentCount = 1;
+            info.pColorAttachments = &attachment;
+            dispatch.beginRendering(command, &info);
+            dispatch.endRendering(command);
+            VkMemoryBarrier after{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+            after.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            after.dstAccessMask = kColourAccess | kDepthAccess | VK_ACCESS_TRANSFER_READ_BIT |
+                                  VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(command, kColourStages,
+                                 kColourStages | kDepthStages | VK_PIPELINE_STAGE_TRANSFER_BIT |
+                                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 0, 1, &after, 0, nullptr, 0, nullptr);
+        });
+    }
+
     // D3D's Clear of a colour surface is the depth-only idiom too: it
     // describes the colour surface's own tiles as a D24S8 depth surface, at
     // half the pitch and 4x, and draws one rectangle over them with the depth
@@ -351,10 +398,16 @@ namespace vk::renderer::detail
     // cleared this way and no other, once a frame; without it a menu is drawn
     // over whatever the menus before it left.
     //
-    // A colour image here is cleared when the rectangle's rows of tiles are
-    // its own: the same base tile, as many tiles a row, and all its rows.
-    // `packed` is what each sample is left holding.
-    void ClearAliasedColour(uint32_t baseTile, uint32_t tilesPerRow, uint32_t rows, uint32_t packed)
+    // A colour image here is cleared where the rectangle's tiles are its own:
+    // the same base tile and as many tiles a row. The rectangle is from the
+    // surface's first sample, `across` samples by `down`: all of the image
+    // where it reaches that far, and otherwise the part of it those samples
+    // are (aliased_clear.h). D3D clears a surface that is not a whole number
+    // of tiles so, and a Clear of less than a surface; the rule before wanted
+    // every tile of the image and made no clear of the others. `packed` is
+    // what each sample is left holding.
+    void ClearAliasedColour(uint32_t baseTile, uint32_t tilesPerRow, uint32_t across, uint32_t down,
+                            uint32_t packed)
     {
         bool ended = false;
         for (auto& [key, target] : g.targets)
@@ -362,13 +415,18 @@ namespace vk::renderer::detail
             if (target.depth || key.baseTile != baseTile) continue;
             // The formats whose 32 bits ClearColour reads.
             if (target.format != VK_FORMAT_R8G8B8A8_UNORM) continue;
-            // A tile is 80 samples by 16; 2x doubles the rows, 4x the columns too.
-            const uint32_t across = key.pitch << (key.samples == 2 ? 1 : 0);
-            const uint32_t down = target.height << (key.samples ? 1 : 0);
-            if ((across + 79) / 80 != tilesPerRow || (down + 15) / 16 > rows) continue;
+            const vk::aliased::Extent part = vk::aliased::Cleared(key.pitch, key.samples, target.width,
+                                                                  target.height, tilesPerRow, across, down);
+            if (!part.width || !part.height) continue;
+            const bool whole = vk::aliased::Whole(part, target.width, target.height);
+            // A part is cleared by a rendering instance's load op over it;
+            // without one it is left, as it was before.
+            if (!whole && (!dispatch.beginRendering || !dispatch.endRendering)) continue;
             if (!ended) { EndPass(); ended = true; }
-            ClearColour(target, packed);
-            PassTimesMark("colour cleared by the title's idiom %ux%u %ux", target.width * target.scale,
+            if (whole) ClearColour(target, packed);
+            else ClearColourPart(target, packed, part.width, part.height);
+            PassTimesMark("colour cleared by the title's idiom %ux%u of %ux%u %ux", part.width * target.scale,
+                          part.height * target.scale, target.width * target.scale,
                           target.height * target.scale, unsigned(target.samples));
         }
     }

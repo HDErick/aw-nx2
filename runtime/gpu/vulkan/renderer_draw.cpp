@@ -2,6 +2,7 @@
 // textures, the fixed-function state, and the command itself.
 #include "renderer_state.h"
 #include "shader_build.h"
+#include "aliased_clear.h"
 #include "../../diagnostics.h"
 #include "../../report.h"
 #include "texture_cache.h"
@@ -778,16 +779,16 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
             }
             if (viewportControl.ZScale()) z *= std::bit_cast<float>(r[gpu::PA_CL_VPORT_XSCALE + 4]);
             if (viewportControl.ZOffset()) z += std::bit_cast<float>(r[gpu::PA_CL_VPORT_XSCALE + 5]);
-            // A tile is 80 samples by 16; 2x doubles the rows, 4x the columns too.
-            const uint32_t across = surface.Pitch() << (surface.MsaaSamples() == 2 ? 1 : 0);
-            const uint32_t tilesPerRow = (across + 79) / 80;
-            if (left <= 0.0f && top <= 0.0f && right >= float(surface.Pitch()) &&
-                bottom > 0.0f && bottom <= 8192.0f)
+            // The rectangle is from the surface's first sample; how far it
+            // reaches is the part of a colour image there that it clears.
+            const uint32_t samples = uint32_t(surface.MsaaSamples());
+            if (left <= 0.0f && top <= 0.0f && right > 0.0f && bottom > 0.0f && bottom <= 8192.0f)
             {
-                const uint32_t down = uint32_t(bottom) << (surface.MsaaSamples() ? 1 : 0);
+                const uint32_t across = uint32_t(std::min(right, float(surface.Pitch()))) << vk::aliased::Wide(samples);
+                const uint32_t down = uint32_t(bottom) << vk::aliased::Tall(samples);
                 const uint32_t depth = uint32_t(std::lround(double(std::clamp(z, 0.0f, 1.0f)) * 0xFFFFFF));
-                ClearAliasedColour(depthInfo.BaseTile(), tilesPerRow, down / 16,
-                                   depth << 8 | stencil.Reference());
+                ClearAliasedColour(depthInfo.BaseTile(), vk::aliased::TilesPerRow(surface.Pitch(), samples), across,
+                                   down, depth << 8 | stencil.Reference());
             }
         }
         Skip("EDRAM depth clear");
