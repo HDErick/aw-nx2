@@ -8,12 +8,12 @@ port's changes, which this fork shares its runtime with, are in
 ## Unreleased
 
 - **The last campaign mission, Terminus, is no longer drawn nearly black.**
-  From the moment play began the mission's picture was almost black on the
-  Switch: the HUD and bright effects could be read and little else. The game
-  clears part of one colour surface there once a frame (a 960x256 part of a
-  1040x4096 surface) by drawing a clear rectangle over it, and the renderer
-  made that clear only when the rectangle covered the whole image, so this
-  part was never cleared. A rectangle that covers part of a colour image now
+  Within seconds of the start of play the mission's picture went almost
+  black on the Switch: the HUD and bright effects could be read and little
+  else. Once a frame there, the game sends a clear rectangle that covers a
+  960x256 part of the tiles of a 1040x4096 colour surface, and the renderer
+  made a clear only when a rectangle covered the whole image, so this part
+  was never cleared. A rectangle that covers part of a colour image now
   clears that part; it is the rule the Android port has had since its 0.1.17,
   found there for the same mission. On a Switch OLED: one program
   drew play dark with the rule switched off and lit with it on, the four runs
