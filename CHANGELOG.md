@@ -61,6 +61,26 @@ port's changes, which this fork shares its runtime with, are in
   `.bak`), then Resume Game again, which came back to the same objective and
   the same challenge counters.
 
+- **Setting an event lets go the threads that wait on it, even when it is
+  cleared straight after.** The title pulses its manual-reset events: it sets
+  one and clears it a few instructions later (`NtSetEvent`, then
+  `NtClearEvent`). The port's `Set` only raised the flag and woke the waiting
+  threads, and each of them looked at the flag again after it woke, so a
+  thread that woke after the clear went back to waiting, forever if nothing
+  set the event a second time. `Set` now lets go, at the set itself, every
+  thread that is waiting on a manual-reset event and one thread on an
+  auto-reset event, as the Xbox 360 kernel does; and a thread let go from a
+  wait on several objects no longer also takes another object's signal.
+  Both are covered by `kernel_objects_test`, whose new cases abort on the old
+  code. Why this was looked at: on a console, Save and Quit from the pause
+  menu ended on a black screen instead of the main menu in 2 of 44 runs of
+  the code before this change, with one of the title's threads waiting
+  forever on an event that had been set and cleared 241,866 times. With the
+  change, 24 of 24 runs of the same path reached the main menu. That count
+  is too small to say the black screen is gone. In both runs that showed it
+  the save had been written and closed before the screen went black, and
+  the HOME button closed the game.
+
 - **When Advanced Warfare stops itself with an error, the Switch now says what
   it was, and the launcher has a setting that opens the campaign's missions.**
   The title reports a fatal error (`Sys_Error`, about ninety call sites) by
@@ -285,6 +305,12 @@ port's changes, which this fork shares its runtime with, are in
   where the heap has a block for the copy; the log says what was written and
   when. [docs/rendering.md](docs/rendering.md#the-switchs-cache-a-main-file-and-a-delta-and-when-they-are-written)
   has the measurements.
+
+- **Known: the canal ride at the start of Terminus is far too dark.** In the
+  last campaign level the scene turns nearly black when the ride begins and
+  stays so for most of it; smoke, fire and the HUD keep their brightness.
+  0.3.4 shows the same, so this is not new in 0.3.5; the cause is not found
+  yet.
 
 ## 0.3.4
 
