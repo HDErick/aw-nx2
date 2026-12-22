@@ -7,6 +7,16 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **A build option leaves the watch's mark off the guest's stack stores**
+  (`AW_NX_SP_UNMARKED`, off by default, so nothing changes in a normal build).
+  On the Switch every guest store clears a byte that tells the renderer the
+  memory was written; stacks are in memory the renderer never asks about, so
+  with the option the stores at an offset from r1 skip it. On a Switch (Exo
+  Zombies, two runs each way, scene size held) the frame rate did not change
+  beyond the spread of the runs (34.0 and 33.6 fps with it, 34.8 and 32.3
+  without); the frames waited for the graphics chip, and the processor time
+  saved was not measured.
+
 - **Campaign: on hardware thread 1 the menus' Lua collection job tries the menus' lock and no longer waits for it with the database thread's gate shut.**
   A Save and Quit stalled on the loading screen in 4 of 116 runs on the
   Switch. The thread dump of one of them (the other three have none) shows

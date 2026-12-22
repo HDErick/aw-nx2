@@ -511,3 +511,32 @@ add_executable(console-clock-test
     "${MW2_RUNTIME}/console_queue.cpp")
 target_include_directories(console-clock-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME console-clock COMMAND console-clock-test)
+
+# ---- the dirty marks of the guest's stores, AW_NX_SP_UNMARKED off and on -------
+# runtime/mmio_hook.h as each console compiles it: a store at an offset from r1
+# clears its page's byte of mw2_dirty without the option and leaves it alone
+# with it, every other store clears it, and the check of a stack's address
+# (runtime/kernel/guest_stack.h) speaks once, with the option, of a stack that
+# reaches the memory the watch reads. The header's stores are GNU C.
+if(NOT MSVC)
+    foreach(console SWITCH SWITCH2)
+        foreach(unmarked 0 1)
+            string(TOLOWER "${console}" sp_name)
+            set(sp_name "sp-stores-${sp_name}-${unmarked}")
+            add_executable(${sp_name}-test "${CMAKE_CURRENT_SOURCE_DIR}/sp_unmarked_test.cpp")
+            target_include_directories(${sp_name}-test PRIVATE "${MW2_RUNTIME}")
+            target_compile_definitions(${sp_name}-test PRIVATE __SWITCH__=1)
+            if(console STREQUAL "SWITCH2")
+                target_compile_definitions(${sp_name}-test PRIVATE __SWITCH2__=1)
+            endif()
+            if(unmarked)
+                target_compile_definitions(${sp_name}-test PRIVATE AW_NX_SP_UNMARKED=1)
+            endif()
+        endforeach()
+    endforeach()
+    # One call a line, unindented: the CI counts `^add_test(` lines.
+add_test(NAME sp-stores-switch-0 COMMAND sp-stores-switch-0-test)
+add_test(NAME sp-stores-switch-1 COMMAND sp-stores-switch-1-test)
+add_test(NAME sp-stores-switch2-0 COMMAND sp-stores-switch2-0-test)
+add_test(NAME sp-stores-switch2-1 COMMAND sp-stores-switch2-1-test)
+endif()
