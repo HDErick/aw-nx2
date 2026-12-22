@@ -12,8 +12,10 @@ port's changes, which this fork shares its runtime with, are in
   the build now carries its aarch64 NEON MDCT and vector routines too, chosen at
   start by the switch. Under qemu on real Advanced Warfare streams 2,753 of
   35.5 million samples differ from the C paths, all by one step of 16 bits.
-  Not yet run or timed on a Switch. `MW2_XMA_STATS=1` logs the time spent in
-  FFmpeg's decode, for that comparison.
+  On a Switch (two campaign runs each way, stock program otherwise) one frame
+  decoded in about 70 µs with it and 76 µs without, 7% less; the frame rate and
+  the mixer's late frames did not change beyond the spread of the runs. Not
+  listened to. `MW2_XMA_STATS=1` logs the time spent in FFmpeg's decode.
 - **The last campaign mission, Terminus, is no longer drawn nearly black.**
   Within seconds of the start of play the mission's picture went almost
   black on the Switch: the HUD and bright effects could be read and little
