@@ -60,7 +60,9 @@ port's changes, which this fork shares its runtime with, are in
   stores to 9,246 with 84 (from the join to the table jump: 475 with 387, now
   76 with 4), and in awmp's file compiled alone from 18,294 with 3,860 to
   13,995 with 236. Needs the multiplayer code built again
-  (`switch/build.sh` compiles one file).
+  (`switch/build.sh` compiles one file). The script now says on stderr when a
+  tree does not end with the expected number of marks (the recompiler's
+  output changed); the build goes on.
 
 ## 0.3.5
 
