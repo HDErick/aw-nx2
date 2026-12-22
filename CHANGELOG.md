@@ -30,8 +30,8 @@ port's changes, which this fork shares its runtime with, are in
   on whole pixels give what they gave, and a clear of a whole image is made
   as it was. Whether such an edge means the next whole pixel, which would
   make 1280 by 720 and a whole clear, depends on where the game puts a
-  pixel's centre; this renderer does not read that and the edges the game
-  sends have not been logged, so it is open. And a part is cleared by a
+  pixel's centre; this renderer does not read that, so it is open (the runs
+  below logged whole edges only). And a part is cleared by a
   rendering instance, which a run in legacy mode (render passes:
   `MW2_FORCE_LEGACY_RENDERING`, or a device without dynamic rendering) does
   not use: there the part is now left as it was before the rule above,
@@ -43,8 +43,14 @@ port's changes, which this fork shares its runtime with, are in
   rectangle (`clear rectangle:`) in the frames `MW2_TRACE_PASSES` traces,
   which start at the frame `MW2_TRACE_RENDER_AFTER` names: its edges as the
   game sends them, the register with the pixel centre, and the size the
-  scene is drawn at; the normal log has nothing new. Host tests only, not
-  run on a console.
+  scene is drawn at; the normal log has nothing new. Run on a Switch OLED
+  (21 December 2026, one run each): Terminus is lit at the defaults, with
+  the scene held at 58% and with the dynamic scene off; its clear has the
+  same edges in all three, 480 by 128 pixels of a surface with four samples
+  (960 by 256 samples); the main menu's clear is 640 by 360 pixels (1280 by
+  720 samples); no edge on a half pixel was logged, so the half-pixel count
+  changed nothing in these runs; a run without the trace switches logged
+  none of the new lines. Legacy mode was not run.
 
 ## 0.3.5
 
