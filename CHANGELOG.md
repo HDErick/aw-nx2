@@ -7,6 +7,13 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **`MW2_XMA_NEON=1`: the XMA sound decoder's transform and vector loops in
+  NEON** (off unless set). On the Switch FFmpeg's decoder was built as plain C;
+  the build now carries its aarch64 NEON MDCT and vector routines too, chosen at
+  start by the switch. Under qemu on real Advanced Warfare streams 2,753 of
+  35.5 million samples differ from the C paths, all by one step of 16 bits.
+  Not yet run or timed on a Switch. `MW2_XMA_STATS=1` logs the time spent in
+  FFmpeg's decode, for that comparison.
 - **The last campaign mission, Terminus, is no longer drawn nearly black.**
   Within seconds of the start of play the mission's picture went almost
   black on the Switch: the HUD and bright effects could be read and little
