@@ -1590,8 +1590,18 @@ namespace vk::renderer::detail
     void PassTimesNoteDraw(bool lateZ, bool lateForAlphaTestOff);
     // A draw of the pass open that reached the recorder, for MW2_TIME_DRAWS:
     // its vertex shader, the forms of its pipeline's shaders, whether it
-    // writes no colour, its indices and the vertices they span.
-    void PassTimesDraw(uint64_t vertexShader, uint32_t forms, bool depthOnly, uint32_t indices, uint32_t vertices);
+    // writes no colour, its indices and the vertices they span; and what the
+    // draw is, which the log says of the first draw of each group.
+    struct DrawWhat
+    {
+        uint64_t pixelShader;
+        uint32_t primitive;       // the title's primitive type
+        uint32_t indexBits;       // 0 for a draw without indices, 16 or 32 as the title has them
+        bool keptIndices;         // 16-bit indices drawn as they are, not as 32-bit
+        uint32_t depthControl, blendControl, modeControl;
+    };
+    void PassTimesDraw(uint64_t vertexShader, uint32_t forms, bool depthOnly, uint32_t indices, uint32_t vertices,
+                       const DrawWhat& what);
     // MW2_PLAY_TURN: the arm that draws from the next frame on. The table of
     // the frames counted so far is written first, so a table is one arm's.
     void PassTimesArm(const char* arm);

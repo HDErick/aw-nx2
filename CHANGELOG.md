@@ -19,6 +19,9 @@ port's changes, which this fork shares its runtime with, are in
   the same by construction. Both are off by default and neither has run on a
   console: what `MW2_LEAN_INPUTS` is worth there is UNMEASURED. Checked on
   the PC by `tests/experiment_gate_test.cpp` and `tests/pixel_inputs_test.cpp`.
+  With `MW2_TIME_DRAWS=1` the log now also says, once for each group of
+  draws, what the group's first draw is: its pixel shader, primitive type,
+  index size and the title's depth, blend and mode control registers.
 
 - **The last campaign mission, Terminus, is no longer drawn nearly black.**
   Within seconds of the start of play the mission's picture went almost

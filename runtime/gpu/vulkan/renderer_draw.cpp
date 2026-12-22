@@ -1649,7 +1649,10 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
         if (every && ++made % every == 0) throw std::bad_alloc();
     }
     gpu::detail::SetCurrentDrawStage("Draw_Record");
-    PassTimesDraw(call.vertexHash, forms, depthOnly, op.count, highestVertex - lowestVertex + 1);
+    PassTimesDraw(call.vertexHash, forms, depthOnly, op.count, highestVertex - lowestVertex + 1,
+                  DrawWhat{ uint64_t(call.pixelHash), uint32_t(call.primitive),
+                            call.indexed ? (call.index32 ? 32u : 16u) : 0u, keptIndices,
+                            uint32_t(depthControl), uint32_t(key.blendControl), uint32_t(modeCntl) });
     vk::record::Joining(op);
     if (framePart) PostSceneDrew(call.pixelHash);
     colourTarget->draws++;
