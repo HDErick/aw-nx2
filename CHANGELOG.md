@@ -7,6 +7,23 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **Campaign: on hardware thread 1 the menus' Lua collection job tries the menus' lock and no longer waits for it with the database thread's gate shut.**
+  A Save and Quit stalled on the loading screen in 4 of 116 runs on the
+  Switch. The thread dump of one of them (the other three have none) shows
+  the game's own threads waiting for each other: the main thread, holding
+  the menus' lock, for an asset; the database thread for the gate, which only
+  threads on its hardware thread open; the job worker on that hardware thread,
+  in the collection job, for the menus' lock. There the job now tries the
+  lock and waits the game's own moment, which opens the gate, between tries
+  (`runtime/aw_gate_job.cpp`, `tests/gate_job_test.cpp`). The log says so in
+  a bounded number of `lui:` lines: the run's first wait and its length, the
+  count of waits at 10, 100, 1000, ..., a wait of 100 moments or more, and a
+  wait still going on at its 1000th moment and at each further power of ten.
+  With the change, 38 Save and Quit runs on a Switch reached the main menu
+  and none stalled; in two of them the log shows the job waiting hundreds of
+  moments with the gate open before the menu came. That is too few runs to
+  say the stall is gone (about 87 would be needed for a fault of this rate).
+
 - **`MW2_XMA_NEON=1`: the XMA sound decoder's transform and vector loops in
   NEON** (off unless set). On the Switch FFmpeg's decoder was built as plain C;
   the build now carries its aarch64 NEON MDCT and vector routines too, chosen at
