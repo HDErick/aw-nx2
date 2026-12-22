@@ -126,6 +126,11 @@ int main()
               "2x: a quarter pixel across is no sample");
         Check(reaches(Reached(0.0f, 0.0f, 639.625f, 359.625f, 640, 2), 1279, 719),
               "4x: an eighth past the half is no sample more");
+        // Nor is most of one: the count is cut, not rounded to the nearest sample.
+        Check(reaches(Reached(0.0f, 0.0f, 959.75f, 255.75f, 1040, 0), 959, 255),
+              "1x: three quarters of a pixel are no sample either");
+        Check(reaches(Reached(0.0f, 0.0f, 639.875f, 359.875f, 640, 2), 1279, 719),
+              "4x: seven eighths of a pixel are one sample, not the pixel");
     }
     // Across, no further than the surface's pitch.
     {
