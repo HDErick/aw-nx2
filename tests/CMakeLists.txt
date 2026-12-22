@@ -331,6 +331,17 @@ add_executable(stale-disconnect-test
 target_include_directories(stale-disconnect-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME stale-disconnect COMMAND stale-disconnect-test)
 
+# ---- a job's lock on the worker the database thread waits for ---------------
+# Advanced Warfare's campaign (runtime/aw_gate_job.h): three threads set up as
+# a stalled Save and Quit's were finish when the job takes its lock by the
+# rule and do not when it waits for it as the title's does, and on any other
+# hardware thread the job runs untouched. The stall itself needs the title;
+# the rule does not.
+add_executable(gate-job-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/gate_job_test.cpp")
+target_include_directories(gate-job-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME gate-job COMMAND gate-job-test)
+
 # ---- the warm-up's recorded pipelines and the Switch's heap -----------------
 # When the warm-up of a previous run's recorded pipelines asks how much of the
 # Switch's heap is free (runtime/gpu/vulkan/warmup_floor.h): seldom, and never
@@ -363,6 +374,7 @@ if(Threads_FOUND)
     target_link_libraries(warmup-list-test PRIVATE Threads::Threads)
     target_link_libraries(film-ahead-test PRIVATE Threads::Threads)
     target_link_libraries(log-queue-test PRIVATE Threads::Threads)
+    target_link_libraries(gate-job-test PRIVATE Threads::Threads)
 endif()
 add_test(NAME warmup-list-there COMMAND warmup-list-test there)
 add_test(NAME warmup-list-player COMMAND warmup-list-test player)
@@ -470,6 +482,7 @@ if(WIN32)
     target_link_options(mixer-timing-test PRIVATE -static)
     target_link_options(heap-zone-test PRIVATE -static)
     target_link_options(stale-disconnect-test PRIVATE -static)
+    target_link_options(gate-job-test PRIVATE -static)
     target_link_options(warmup-floor-test PRIVATE -static)
     target_link_options(warmup-list-test PRIVATE -static)
     target_link_options(film-ahead-test PRIVATE -static)
