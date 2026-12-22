@@ -7,6 +7,19 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **Two internal switches for finding what the scene's geometry costs the
+  graphics chip. Nothing changes unless one is set.**
+  `MW2_GPU_EXPERIMENT_AFTER=<seconds>` begins `MW2_GPU_EXPERIMENT` that far
+  into the run instead of at the first draw and logs once the frame and time
+  it began at, so one launch holds the same play without the experiment and
+  then with it. `MW2_LEAN_INPUTS=1` makes a pixel shader take as inputs only
+  the interpolators its program can read before it has written them, so a
+  vertex shader drawn in the form made for it writes fewer outputs; an input
+  it drops is a value the program overwrote before reading, so the picture is
+  the same by construction. Both are off by default and neither has run on a
+  console: what `MW2_LEAN_INPUTS` is worth there is UNMEASURED. Checked on
+  the PC by `tests/experiment_gate_test.cpp` and `tests/pixel_inputs_test.cpp`.
+
 - **The last campaign mission, Terminus, is no longer drawn nearly black.**
   Within seconds of the start of play the mission's picture went almost
   black on the Switch: the HUD and bright effects could be read and little

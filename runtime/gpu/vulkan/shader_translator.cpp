@@ -51,7 +51,7 @@ namespace
         Translator(shader::Type type, const uint32_t* words, size_t count, bool scaled,
                    shader::PixelRecord record, shader::PixelConstants constants,
                    shader::VertexOrder order, shader::VertexArena arena, shader::PixelArena pixels,
-                   shader::VertexConstants vertexConstants, uint32_t made)
+                   shader::VertexConstants vertexConstants, uint32_t made, shader::PixelInputs inputs)
             : m_type(type), m_words(words), m_count(count), m_scaled(scaled),
               m_waterfall(type == shader::Type::Pixel && record == shader::PixelRecord::Subgroup &&
                           Writes(made, shader::form::kRecord)),
@@ -60,7 +60,8 @@ namespace
                                        vertexConstants == shader::VertexConstants::Uniform),
               m_exchange(order == shader::VertexOrder::Guest),
               m_texels(type == shader::Type::Vertex && arena == shader::VertexArena::Texels),
-              m_pixelTexels(pixels == shader::PixelArena::Texels), m_made(made) {}
+              m_pixelTexels(pixels == shader::PixelArena::Texels), m_made(made),
+              m_liveInputs(type == shader::Type::Pixel && inputs == shader::PixelInputs::Live) {}
 
         // Whether a module of form `made` has the part `bit` names
         // (shader::form): the module that fits everything has every part.
@@ -198,6 +199,9 @@ namespace
         // The module's form (shader::form), 0 for the one that fits
         // everything.
         uint32_t m_made;
+        // shader::PixelInputs::Live: a pixel program's inputs are the
+        // interpolators it can read before it has written them.
+        bool m_liveInputs;
 
         Module m_module;
         shader::Translation m_result;
@@ -572,6 +576,69 @@ namespace
                     else if (dest == kExportDepth) m_result.writesDepth = true;
                 }
             }
+        }
+        // shader::PixelInputs::Live. `written` is what the program has put
+        // into a low temporary by this instruction whatever its conditions:
+        // the writes of instructions that are not predicated, in blocks that
+        // always run. A read counts wherever it stands, and as every
+        // component its operand's swizzle names, used by the operation or not.
+        if (m_type == shader::Type::Pixel && m_liveInputs && m_linear)
+        {
+            uint8_t written[kInterpolatorCount]{};
+            uint32_t live = 0;
+            bool plain = true;
+            const auto read = [&](uint32_t reg, uint32_t components) {
+                if (reg < kInterpolatorCount && (components & ~uint32_t(written[reg]))) live |= 1u << reg;
+            };
+            for (const ControlFlow& cf : m_flow)
+            {
+                const ControlFlowOpcode opcode = cf.Opcode();
+                if (!cf.IsExec())
+                {
+                    if (opcode != ControlFlowOpcode::Nop && opcode != ControlFlowOpcode::Alloc &&
+                        opcode != ControlFlowOpcode::MarkVsFetchDone)
+                        plain = false;
+                    continue;
+                }
+                const bool always = opcode == ControlFlowOpcode::Exec || opcode == ControlFlowOpcode::ExecEnd;
+                for (uint32_t n = 0; n < cf.Count() && plain; n++)
+                {
+                    const size_t at = size_t(cf.Address() + n) * 3;
+                    if (at + 3 > m_count) { plain = false; break; }
+                    if (cf.IsFetch(n))
+                    {
+                        Fetch f{ m_words[at], m_words[at + 1], m_words[at + 2] };
+                        // Either register addressed by the loop counter.
+                        if (((f.w0 >> 11) | (f.w0 >> 18)) & 1) { plain = false; break; }
+                        read(f.SourceRegister(), 0xF);
+                        if (always && !f.IsPredicated() && f.Opcode() == FetchOpcode::TextureFetch &&
+                            f.DestRegister() < kInterpolatorCount)
+                            for (uint32_t c = 0; c < 4; c++)
+                                if (f.DestComponent(c) < 6) written[f.DestRegister()] |= uint8_t(1u << c);
+                        continue;
+                    }
+                    Alu a{ m_words[at], m_words[at + 1], m_words[at + 2] };
+                    for (uint32_t s = 1; s <= 3; s++)
+                        if (a.SourceIsTemp(s))
+                        {
+                            const uint32_t reg = a.SourceRegister(s);
+                            if (reg & 0x40) { plain = false; break; }
+                            uint32_t components = 0;
+                            for (uint32_t c = 0; c < 4; c++)
+                                components |= 1u << a.SwizzledComponent(a.SourceSwizzle(s), c);
+                            read(reg & 0x3F, components);
+                        }
+                    if (a.Scalar() >= ScalarOpcode::Mulsc0 && a.Scalar() <= ScalarOpcode::Subsc1)
+                        read(a.ScalarConstantFormTemp(), 0xF);
+                    if (a.IsExport()) continue;
+                    if (a.VectorDestRelative() || a.ScalarDestRelative()) { plain = false; break; }
+                    if (!always || a.IsPredicated()) continue;
+                    if (a.VectorDest() < kInterpolatorCount) written[a.VectorDest()] |= uint8_t(a.VectorWriteMask());
+                    if (a.ScalarDest() < kInterpolatorCount) written[a.ScalarDest()] |= uint8_t(a.ScalarWriteMask());
+                }
+            }
+            // Never an input the program did not have before.
+            if (plain) m_result.interpolatorMask &= live;
         }
         // The fetch constants whose data the program fetches four dwords a
         // texel: only where the data is the renderer's copy in host byte
@@ -3321,10 +3388,10 @@ namespace
 shader::Translation shader::Translate(Type type, const uint32_t* words, size_t count,
                                       bool scaled, PixelRecord record, PixelConstants constants,
                                       VertexOrder order, VertexArena arena, PixelArena pixels,
-                                      VertexConstants vertexConstants, uint32_t made)
+                                      VertexConstants vertexConstants, uint32_t made, PixelInputs inputs)
 {
     Translator translator(type, words, count, scaled, record, constants, order, arena, pixels,
-                          vertexConstants, made);
+                          vertexConstants, made, inputs);
     return translator.Run();
 }
 

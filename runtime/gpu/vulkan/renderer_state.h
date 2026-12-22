@@ -1561,6 +1561,14 @@ namespace vk::renderer::detail
     void ExamineFrame(bool worldDrawn, const FrameReadBacks& plan);
     void SummariseTargets();
 
+    // ---- MW2_GPU_EXPERIMENT_AFTER (renderer_draw.cpp) ----
+    // MW2_GPU_EXPERIMENT begins that many seconds into the run, counted from
+    // ExperimentStart, instead of at the first draw; ExperimentFrame, at a
+    // frame's start, begins it with that frame once the time has come and
+    // says so once. Unset, one test of a flag a frame.
+    void ExperimentStart();
+    void ExperimentFrame();
+
     // ---- renderer_passtime.cpp ----
     // MW2_TIME_PASSES=<seconds>: from that far into the run, the GPU's time
     // over each rendering instance, by the target it draws into, and over the
