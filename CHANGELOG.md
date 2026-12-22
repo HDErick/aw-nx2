@@ -15,10 +15,13 @@ port's changes, which this fork shares its runtime with, are in
   threads on its hardware thread open; the job worker on that hardware thread,
   in the collection job, for the menus' lock. There the job now tries the
   lock and waits the game's own moment, which opens the gate, between tries
-  (`runtime/aw_gate_job.cpp`, `tests/gate_job_test.cpp`). Whether Save and
-  Quit still stalls is not shown: no console series long enough for a fault
-  of 4 in 116 exists, and the new path has not been seen at work on a
-  console.
+  (`runtime/aw_gate_job.cpp`, `tests/gate_job_test.cpp`). The log says so in
+  a bounded number of `lui:` lines: the run's first wait and its length, the
+  count of waits at 10, 100, 1000, ..., a wait of 100 moments or more, and a
+  wait still going on at its 1000th moment and at each further power of ten.
+  Whether Save and Quit still stalls is not shown: no console series long
+  enough for a fault of 4 in 116 exists, and the new path has not been seen
+  at work on a console.
 
 - **The last campaign mission, Terminus, is no longer drawn nearly black.**
   Within seconds of the start of play the mission's picture went almost

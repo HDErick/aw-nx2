@@ -57,6 +57,12 @@
 // 3); whether their owners can wait for the database thread is not shown, and
 // they are left as they are. The multiplayer executable has the same engine
 // and no entry in title.h.
+//
+// The log is told of the waits, in a bounded number of lines that
+// aw_gate_job.h decides: one while a wait is at its 1000th moment and at each
+// further power of ten, so that a wait that never ends is seen; one for the
+// run's first wait of a moment or more; one for a wait of 100 moments or
+// more; and one with the count of waits when it reaches 10, 100, 1000, ...
 #include <ppc_recomp_shared.h>
 #include "title.h"
 #include "guest.h"
@@ -68,10 +74,11 @@
 GUEST_HOOK(T_LUI_CollectJob)
 {
     constexpr uint32_t kProcessorOffset = 268;      // KPCR.CurrentProcessorNumber, as the title reads it
-    constexpr unsigned kWorthALine = 100;           // moments: a tenth of a second and more
+    static aw::gate_job::Waits waits;               // of this run of the program
 
     const uint64_t argument = ctx.r3.u64;
     const uint64_t caller = ctx.lr;
+    uint64_t waiting = 0;
     const unsigned moments = aw::gate_job::Run(*GuestPtr<uint8_t>(ctx.r13.u32 + kProcessorOffset),
         [&] {
             ctx.r3.u64 = T_CRITSECT_LUI;
@@ -82,15 +89,27 @@ GUEST_HOOK(T_LUI_CollectJob)
             ctx.r3.u64 = T_CRITSECT_LUI;
             GUEST_FUNC(T_Sys_LeaveCriticalSection)(ctx, base);
         },
-        [&] { GUEST_FUNC(T_Job_WaitAMoment)(ctx, base); },
+        [&] {
+            GUEST_FUNC(T_Job_WaitAMoment)(ctx, base);
+            if (aw::gate_job::StillWaitingLine(++waiting))
+                LOGI("lui: the collection job is still waiting for the menus' lock after %llu moments",
+                     (unsigned long long)waiting);
+        },
         [&] {
             ctx.r3.u64 = argument;
             ctx.lr = caller;
             GUEST_ORIG(T_LUI_CollectJob)(ctx, base);
         });
-    if (moments >= kWorthALine)
+    const aw::gate_job::Waits::Told told = waits.Ended(moments);
+    if (told.lengthy)
         LOGI("lui: the collection job waited %u moments for the menus' lock with the database thread's gate open",
              moments);
+    if (told.first)
+        LOGI("lui: the collection job's first wait for the menus' lock in this run took %u moments", moments);
+    if (told.counted)
+        LOGI("lui: the collection job has waited for the menus' lock %llu times in this run, %llu moments in all, "
+             "%u the longest",
+             (unsigned long long)told.count, (unsigned long long)told.moments, told.longest);
 }
 
 #endif
