@@ -19,10 +19,21 @@ port's changes, which this fork shares its runtime with, are in
   a bounded number of `lui:` lines: the run's first wait and its length, the
   count of waits at 10, 100, 1000, ..., a wait of 100 moments or more, and a
   wait still going on at its 1000th moment and at each further power of ten.
-  Whether Save and Quit still stalls is not shown: no console series long
-  enough for a fault of 4 in 116 exists, and the new path has not been seen
-  at work on a console.
+  With the change, 38 Save and Quit runs on a Switch reached the main menu
+  and none stalled; in two of them the log shows the job waiting hundreds of
+  moments with the gate open before the menu came. That is too few runs to
+  say the stall is gone (about 87 would be needed for a fault of this rate).
 
+- **`MW2_XMA_NEON=1`: the XMA sound decoder's transform and vector loops in
+  NEON** (off unless set). On the Switch FFmpeg's decoder was built as plain C;
+  the build now carries its aarch64 NEON MDCT and vector routines too, chosen at
+  start by the switch. Under qemu on real Advanced Warfare streams 2,753 of
+  35.5 million samples differ from the C paths, all by one step of 16 bits.
+  On a Switch (Exo Zombies, two runs each way of one program, scene size held)
+  one frame decoded in about 70 µs with it and 76 µs without, 7% less; the
+  frame rate and the mixer's late frames did not change beyond the spread of the
+  runs. Not listened to. `MW2_XMA_STATS=1` logs the time spent in FFmpeg's
+  decode.
 - **The last campaign mission, Terminus, is no longer drawn nearly black.**
   Within seconds of the start of play the mission's picture went almost
   black on the Switch: the HUD and bright effects could be read and little
@@ -67,6 +78,22 @@ port's changes, which this fork shares its runtime with, are in
   720 samples); no edge on a half pixel was logged, so the half-pixel count
   changed nothing in these runs; a run without the trace switches logged
   none of the new lines. Legacy mode was not run.
+
+- **The script interpreter of multiplayer and Exo Zombies gets the campaign's
+  compile-time hint.** On a Switch OLED the Exo Zombies frame rate did not
+  change (four runs each way, stock and maximum clocks); the game's Server
+  thread used a smaller share of a core (25.3 % to 21.4 % at stock clocks,
+  22.9 % to 20.1 % at maximum). One multiplayer match with the hint ran and
+  scored; its effect on the frame rate there was not measured.
+  `switch/tune_ppc.sh` now marks the dispatch join of
+  the interpreter in `ppc_aw_mp` and `ppc_aw_mp_tu17` too: in `awmp17.elf`
+  the function goes from 12,904 instructions with 3,050 stack-slot loads and
+  stores to 9,246 with 84 (from the join to the table jump: 475 with 387, now
+  76 with 4), and in awmp's file compiled alone from 18,294 with 3,860 to
+  13,995 with 236. Needs the multiplayer code built again
+  (`switch/build.sh` compiles one file). The script now says on stderr when a
+  tree does not end with the expected number of marks (the recompiler's
+  output changed); the build goes on.
 
 ## 0.3.5
 
