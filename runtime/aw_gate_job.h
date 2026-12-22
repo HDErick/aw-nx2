@@ -5,16 +5,16 @@
 // thread, 1, and has them take turns by an event, the gate: the worker opens
 // it while it has nothing to do and closes it before it runs a job, and the
 // database thread, after every block it reads, waits at it for as long as it
-// takes. A job that has to wait says so the title's own way: it opens the
-// gate, sleeps a moment and closes it again. A job that waits for a critical
+// takes. The title's own wait on that hardware thread (sub_825C2790) opens
+// the gate, sleeps a moment and closes it again. A wait for a critical
 // section does not, and when the lock's owner is itself waiting for the
-// database thread nothing ever opens the gate again.
+// database thread the worker does not open the gate again.
 //
 // So on that hardware thread the lock is tried and not waited for, and
 // between two tries the worker waits the title's moment, which opens the
 // gate. The job then runs as the title wrote it, with the lock already its
-// thread's. On every other hardware thread nothing changes: no gate is held
-// shut by a worker there.
+// thread's. On every other hardware thread nothing changes: the title's code
+// sets the gate only on hardware thread 1.
 //
 // No title's memory is touched here: the rule runs on a PC with a lock and
 // threads of its own (tests/gate_job_test.cpp).
