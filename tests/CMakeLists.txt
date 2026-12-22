@@ -138,6 +138,17 @@ add_executable(texture-answer-test
 target_include_directories(texture-answer-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME texture-answer COMMAND texture-answer-test)
 
+# ---- the sixteens of pages the write watch asks at once ---------------------
+# MW2_WATCH_WIDE's walk over a range (runtime/gpu/watch_wide.h): the same
+# answer as a page at a time for every range and written page, no sixteen
+# outside the range, and no page asked alone in a range of sixteen or more
+# with nothing written. The tables themselves are the console's
+# (runtime/gpu/memory_watch.cpp).
+add_executable(watch-wide-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/watch_wide_test.cpp")
+target_include_directories(watch-wide-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME watch-wide COMMAND watch-wide-test)
+
 # ---- the alternation of the levers inside one launch ------------------------
 # MW2_LEVER_ALTERNATE (runtime/gpu/lever_alternator.h): the window each arm
 # gets, and that nothing flips before the first window has run.

@@ -180,9 +180,12 @@ int main()
         Check(env::Flag("MW2_LEAN_VS"), title + ": MW2_LEAN_VS is on by default");
         Check(env::Flag("MW2_POST_SCENE"), title + ": MW2_POST_SCENE is on by default");
         Check(Value("MW2_CHIP_CUTS") == "all", title + ": MW2_CHIP_CUTS is all by default");
-        // The campaign has the cull, the two texture watches and the sharpening;
-        // multiplayer and Exo Zombies were not given them.
-        for (const char* name : { "MW2_VIEW_CULL", "MW2_TEXTURE_TRUST_WATCH", "MW2_WATCH_WIDE" })
+        // The write watch asks sixteen pages at a time in both.
+        Check(env::Flag("MW2_WATCH_WIDE"), title + ": MW2_WATCH_WIDE is on by default");
+        // The campaign has the cull, the watch trusted for a texture's written
+        // pages and the sharpening; multiplayer and Exo Zombies were not given
+        // them.
+        for (const char* name : { "MW2_VIEW_CULL", "MW2_TEXTURE_TRUST_WATCH" })
             Check(env::Flag(name) == !program.multiplayer,
                   title + ": " + name + (program.multiplayer ? " is off by default" : " is on by default"));
         Check(Value("MW2_SCENE_SHARPEN") == (program.multiplayer ? "" : "40"),
