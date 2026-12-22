@@ -1219,7 +1219,8 @@ namespace vk::renderer::detail
                           VkImage into, VkImageView intoView, VkImageLayout before, VkPipelineStageFlags usedBy,
                           VkImageLayout after, VkAccessFlags readAs, VkPipelineStageFlags readBy);
     void ClearAliasedDepth(uint32_t fromTile);
-    void ClearAliasedColour(uint32_t baseTile, uint32_t tilesPerRow, uint32_t rows, uint32_t packed);
+    void ClearAliasedColour(uint32_t baseTile, uint32_t tilesPerRow, uint32_t across, uint32_t down,
+                            uint32_t packed);
     void ClearAfterResolve(const gpu::RegisterFile& r, const gpu::CopyControl& control);
     // Depth targets cleared by rendering instances of their own, so that NVK
     // keeps ZCULL for them (MW2_ZCULL); and a frame finished, which takes

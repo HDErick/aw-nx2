@@ -247,6 +247,14 @@ add_executable(anisotropy-test
 target_include_directories(anisotropy-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME anisotropy COMMAND anisotropy-test)
 
+# ---- D3D's Clear of part of a colour surface ---------------------------------
+# How much of a colour image the depth-only rectangle of a Clear clears, whole
+# or in part (runtime/gpu/vulkan/aliased_clear.h).
+add_executable(aliased-clear-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/aliased_clear_test.cpp")
+target_include_directories(aliased-clear-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME aliased-clear COMMAND aliased-clear-test)
+
 # ---- the temporary CPU boost -----------------------------------------------
 # When the game takes the Switch's CPU to Nintendo's highest on its own and
 # when it gives the console's own back (runtime/load_boost.h): at the start-up,
