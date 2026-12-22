@@ -7,6 +7,16 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **Campaign: the menus' Lua collection job no longer waits for the menus' lock with the database thread's gate shut.**
+  One stalled Save and Quit's thread dump (the fault was seen in 4 of 116 runs
+  on the Switch) shows the game's own threads waiting for each other: the
+  main thread, holding the menus' lock, for an asset; the database thread for
+  the gate its job worker opens; that worker, in the collection job, for the
+  menus' lock. On that worker the job now tries the lock and waits the game's
+  own moment, which opens the gate, between tries (`runtime/aw_gate_job.cpp`,
+  `tests/gate_job_test.cpp`). Not yet run on a console: whether Save and Quit
+  still stalls is not measured.
+
 - **The last campaign mission, Terminus, is no longer drawn nearly black.**
   Within seconds of the start of play the mission's picture went almost
   black on the Switch: the HUD and bright effects could be read and little
