@@ -534,6 +534,8 @@ bool gpu::watch::Unwritten(uint32_t physical, uint32_t bytes, uint64_t since)
         const uint8x16_t watched = vdupq_n_u8(kWatched);
         const uint64x2_t stamp = vdupq_n_u64(since);
         q = wide::Walk(first, last, [&](uint32_t at) {
+            // Read as sixteen bytes: a state is one byte and nothing more.
+            static_assert(sizeof(std::atomic<uint8_t>) == 1, "g_state is read sixteen states to a register");
             const uint8x16_t state = vld1q_u8(reinterpret_cast<const uint8_t*>(&g_state[at]));
             // The states before the dirty bytes, as StateOf's acquire has it.
             std::atomic_thread_fence(std::memory_order_acquire);

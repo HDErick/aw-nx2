@@ -1278,9 +1278,10 @@ void horizon::ApplyDefaults()
     setenv("MW2_TEXTURE_DESTROYER", "1", 0);
     // The write watch asks sixteen pages at a time here as in the campaign
     // (MW2_WATCH_WIDE, docs/switches.md): asked a page at a time, its tables
-    // were about 8% of the ring consumer's running samples in Exo Zombies at
-    // the highest clocks, where that thread held the frame (18.6 ms of its
-    // 19.8, the chip's 15.2; a profile of 97 s of play, 22 December 2026).
+    // were about 8% of the ring consumer's running samples in a profile of
+    // Exo Zombies at the highest clocks (115 s long, about 67 s of it play,
+    // 22 December 2026). In that run the thread held the frame: 18.6 ms of
+    // its 19.8, the chip's 15.2, the game's own figures over 97 s of play.
     // The answers are the same ones. What it gives here is not measured. 0
     // in .env turns it off.
     setenv("MW2_WATCH_WIDE", "1", 0);

@@ -8,21 +8,30 @@ port's changes, which this fork shares its runtime with, are in
 ## Unreleased
 
 - **The write watch asks sixteen pages at a time in multiplayer and Exo
-  Zombies too, and a range's last pages with them.** A profile of 97 s of
-  Exo Zombies play at the highest clocks (22 December 2026) had the
-  renderer's thread hold the frame (18.6 ms of the frame's 19.8, the
-  graphics chip's 15.2), and about 8% of that thread's running samples were
-  in the tables that say whether a page of guest memory was written since
-  the renderer last read it, asked one page at a time (about 5% of the
-  thread's samples for textures, the rest for vertex windows and index
-  ranges). The campaign already asked sixteen pages at once
-  (`MW2_WATCH_WIDE`, 0.5 ms of that thread's frame at Atlas's funeral);
-  multiplayer and Exo Zombies now do by default as well, and the pages past
-  a range's last whole sixteen, which were still asked one by one, are asked
-  with the sixteen that end at the range's last page. The answers are the
-  same ones (`tests/watch_wide_test.cpp`), so the picture does not change.
-  Not run on a console: what it gives in frames a second is not measured.
-  `MW2_WATCH_WIDE=0` in `.env` turns it off.
+  Zombies too, and a range's last pages with them.** In a run of Exo
+  Zombies at the highest clocks (22 December 2026) the renderer's thread
+  held the frame: 18.6 ms of the frame's 19.8, the graphics chip's 15.2,
+  the game's own figures over 97 s of play. The profile of that run is
+  115 s long, about 67 s of it play, and about 8% of that thread's running
+  samples in it were in the tables that say whether a page of guest memory
+  was written since the renderer last read it, asked one page at a time
+  (about 5% of the thread's samples for textures, the rest for vertex
+  windows and index ranges). The campaign already asked sixteen pages at
+  once (`MW2_WATCH_WIDE`, 0.5 ms of that thread's frame at Atlas's
+  funeral); multiplayer and Exo Zombies now do by default as well, and the
+  pages past a range's last whole sixteen, which were still asked one by
+  one, are asked with the sixteen that end at the range's last page. The
+  answers are meant to be the same ones, so the picture should not change.
+  What is tested in the repository is the walk over a range, which pages
+  are asked as a sixteen and where the page-at-a-time loop takes over
+  (`tests/watch_wide_test.cpp`), and that the player's
+  `MW2_WATCH_WIDE=0` is kept (`tests/switch_defaults_test.cpp`). The NEON
+  half, which reads the sixteen pages' states, bytes and stamps at once, is
+  built for the Switch alone and is not compiled by any test in the
+  repository; a review ran it under qemu-aarch64 outside the repository and
+  found no wrong answer. Not run on a console: neither the picture there
+  nor what it gives in frames a second is measured. `MW2_WATCH_WIDE=0` in
+  `.env` turns it off.
 
 - **The last campaign mission, Terminus, is no longer drawn nearly black.**
   Within seconds of the start of play the mission's picture went almost
