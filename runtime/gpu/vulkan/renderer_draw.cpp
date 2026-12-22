@@ -782,13 +782,13 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
             // The rectangle is from the surface's first sample; how far it
             // reaches is the part of a colour image there that it clears.
             const uint32_t samples = uint32_t(surface.MsaaSamples());
-            if (left <= 0.0f && top <= 0.0f && right > 0.0f && bottom > 0.0f && bottom <= 8192.0f)
+            const vk::aliased::Reach reach =
+                vk::aliased::Reached(left, top, right, bottom, surface.Pitch(), samples);
+            if (reach.across && reach.down)
             {
-                const uint32_t across = uint32_t(std::min(right, float(surface.Pitch()))) << vk::aliased::Wide(samples);
-                const uint32_t down = uint32_t(bottom) << vk::aliased::Tall(samples);
                 const uint32_t depth = uint32_t(std::lround(double(std::clamp(z, 0.0f, 1.0f)) * 0xFFFFFF));
-                ClearAliasedColour(depthInfo.BaseTile(), vk::aliased::TilesPerRow(surface.Pitch(), samples), across,
-                                   down, depth << 8 | stencil.Reference());
+                ClearAliasedColour(depthInfo.BaseTile(), vk::aliased::TilesPerRow(surface.Pitch(), samples),
+                                   reach.across, reach.down, depth << 8 | stencil.Reference());
             }
         }
         Skip("EDRAM depth clear");
