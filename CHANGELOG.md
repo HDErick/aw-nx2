@@ -7,6 +7,13 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **A build option leaves the watch's mark off the guest's stack stores**
+  (`AW_NX_SP_UNMARKED`, off by default, so nothing changes in a normal build).
+  On the Switch every guest store clears a byte that tells the renderer the
+  memory was written; stacks are in memory the renderer never asks about, so
+  with the option the stores at an offset from r1 skip it. The effect on
+  frame time has not been measured on a console.
+
 - **The last campaign mission, Terminus, is no longer drawn nearly black.**
   Within seconds of the start of play the mission's picture went almost
   black on the Switch: the HUD and bright effects could be read and little
