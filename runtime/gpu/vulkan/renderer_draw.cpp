@@ -784,6 +784,15 @@ void vk::renderer::detail::DrawInSlot(const gpu::RegisterFile& r, const DrawCall
             const uint32_t samples = uint32_t(surface.MsaaSamples());
             const vk::aliased::Reach reach =
                 vk::aliased::Reached(left, top, right, bottom, surface.Pitch(), samples);
+            // For a run that has to settle what an edge on half a pixel means
+            // (aliased_clear.h): the edges as the title sends them, the
+            // register with its pixel centre, and what the scene is drawn as.
+            if (diag::kOn && TracePasses() && DiagnoseHere() && g.passFrames <= TracePasses())
+                LOGK("clear rectangle: %.3f,%.3f to %.3f,%.3f at depth %.6f, surface %u wide %ux at tile %u,"
+                     " %ux%u samples, vertex control %08X, scene %ux%u drawn %ux%u",
+                     left, top, right, bottom, z, surface.Pitch(), 1u << samples, depthInfo.BaseTile(),
+                     reach.across, reach.down, r[gpu::PA_SU_VTX_CNTL], g.scene.width, g.scene.height,
+                     g.scene.drawnWidth, g.scene.drawnHeight);
             if (reach.across && reach.down)
             {
                 const uint32_t depth = uint32_t(std::lround(double(std::clamp(z, 0.0f, 1.0f)) * 0xFFFFFF));

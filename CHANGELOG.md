@@ -39,7 +39,11 @@ port's changes, which this fork shares its runtime with, are in
   Not changed: with the scene drawn smaller than its surface, a part clear
   still covers the game's rectangle and more, as on Android; the code does
   not show which part such a clear should have, and a run has to log it.
-  Host tests only, not run on a console.
+  For that run, a diagnostic build with `MW2_TRACE_PASSES` set logs one
+  more line at each such rectangle (`clear rectangle:`): its edges as the
+  game sends them, the register with the pixel centre, and the size the
+  scene is drawn at; the normal log has nothing new. Host tests only, not
+  run on a console.
 
 ## 0.3.5
 
