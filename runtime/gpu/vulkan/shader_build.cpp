@@ -23,22 +23,6 @@ namespace
 
     VkDevice Device() { return static_cast<VkDevice>(vk::pipeline::Device()); }
 
-    // MW2_LEAN_INPUTS=1: a pixel shader's module takes as inputs only the
-    // interpolators its program can read before it has written them
-    // (shader::PixelInputs::Live), and so a vertex shader's form made for it
-    // (MW2_LEAN_VS) writes only those. Read once, before the first shader.
-    shader::PixelInputs PixelInputs()
-    {
-        static const bool live = [] {
-            const bool on = env::Flag("MW2_LEAN_INPUTS");
-            if (on)
-                LOGI("shaders: MW2_LEAN_INPUTS: a pixel shader takes as inputs only the interpolators it can"
-                     " read before it has written them");
-            return on;
-        }();
-        return live ? shader::PixelInputs::Live : shader::PixelInputs::Named;
-    }
-
     // Diagnostics builds: how many of the programs translated so far took each
     // control-flow form, every 64th, so a level's share through the
     // dispatcher shows in the log.
@@ -216,7 +200,7 @@ vk::shaders::Built vk::shaders::Build(shader::Type type, const uint32_t* code, s
                                               ? shader::PixelArena::Texels : shader::PixelArena::Storage,
                                           vk::pipeline::UniformVertexConstants()
                                               ? shader::VertexConstants::Uniform : shader::VertexConstants::Arena,
-                                          made, PixelInputs());
+                                          made);
     if (!built.translation.ok) return built;
     CountForm(built.translation.controlFlow);
     VkShaderModuleCreateInfo info{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };

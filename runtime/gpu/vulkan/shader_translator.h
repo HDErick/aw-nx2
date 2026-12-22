@@ -188,17 +188,6 @@ namespace shader
     // operands of a constant bank instead of a fetch.
     enum class VertexConstants { Arena, Uniform };
 
-    // Which interpolators a pixel program's module takes as inputs, and so
-    // which a vertex shader's form made for it writes (form::kInterpolators).
-    // Named: every low temporary one of its instructions names as a source.
-    // Live: of the low temporaries, those with a component the program can
-    // read before it has itself written that component whatever its
-    // conditions; a register it only uses as scratch is no input, and starts
-    // as zero, which nothing reads. Only for a program whose instructions
-    // run at most once each in the order they stand and address no register
-    // by the loop counter; any other program keeps Named.
-    enum class PixelInputs { Named, Live };
-
     // A module made for what it is drawn with rather than for anything
     // (docs/shaders.md, "A vertex shader made for the pixel shader it is
     // drawn with"). 0 is the module that fits everything: a vertex program
@@ -235,8 +224,7 @@ namespace shader
                           VertexArena arena = VertexArena::Storage,
                           PixelArena pixels = PixelArena::Storage,
                           VertexConstants vertexConstants = VertexConstants::Arena,
-                          uint32_t made = 0,
-                          PixelInputs inputs = PixelInputs::Named);
+                          uint32_t made = 0);
 
     std::string Describe(const Translation& result);
 }
