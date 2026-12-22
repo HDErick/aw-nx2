@@ -52,6 +52,16 @@ port's changes, which this fork shares its runtime with, are in
   changed nothing in these runs; a run without the trace switches logged
   none of the new lines. Legacy mode was not run.
 
+- **The script interpreter of multiplayer and Exo Zombies gets the campaign's
+  compile-time hint (compiled code compared only; not run on a console, fps
+  effect not measured).** `switch/tune_ppc.sh` now marks the dispatch join of
+  the interpreter in `ppc_aw_mp` and `ppc_aw_mp_tu17` too: in `awmp17.elf`
+  the function goes from 12,904 instructions with 3,050 stack-slot loads and
+  stores to 9,246 with 84 (from the join to the table jump: 475 with 387, now
+  76 with 4), and in awmp's file compiled alone from 18,294 with 3,860 to
+  13,995 with 236. Needs the multiplayer code built again
+  (`switch/build.sh` compiles one file).
+
 ## 0.3.5
 
 - **Setup on a fresh clone gets past the recompiler's build again.** Since
