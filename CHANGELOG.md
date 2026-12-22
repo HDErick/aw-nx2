@@ -53,8 +53,12 @@ port's changes, which this fork shares its runtime with, are in
   none of the new lines. Legacy mode was not run.
 
 - **The script interpreter of multiplayer and Exo Zombies gets the campaign's
-  compile-time hint (compiled code compared only; not run on a console, fps
-  effect not measured).** `switch/tune_ppc.sh` now marks the dispatch join of
+  compile-time hint.** On a Switch OLED the Exo Zombies frame rate did not
+  change (four runs each way, stock and maximum clocks); the game's Server
+  thread used a smaller share of a core (25.3 % to 21.4 % at stock clocks,
+  22.9 % to 20.1 % at maximum). One multiplayer match with the hint ran and
+  scored; its effect on the frame rate there was not measured.
+  `switch/tune_ppc.sh` now marks the dispatch join of
   the interpreter in `ppc_aw_mp` and `ppc_aw_mp_tu17` too: in `awmp17.elf`
   the function goes from 12,904 instructions with 3,050 stack-slot loads and
   stores to 9,246 with 84 (from the join to the table jump: 475 with 387, now
