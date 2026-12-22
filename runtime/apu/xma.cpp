@@ -647,7 +647,7 @@ namespace
 
         bool DecodePacket()
         {
-            static const bool stats = env::Flag("MW2_XMA_STATS");
+            static const bool stats = diag::Flag("MW2_XMA_STATS");
             if (!stats) return SendAndReceive();
             const auto began = std::chrono::steady_clock::now();
             const bool decoded = SendAndReceive();

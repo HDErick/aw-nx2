@@ -254,7 +254,7 @@ if(MW2_FFMPEG_PORTABLE)
 #undef  HAVE_RVV
 #define HAVE_RVV 0
 
-/* Set only on float_dsp.c, tx.c and their aarch64 files (MW2_FFMPEG_NEON):
+/* Set only on float_dsp.c, tx.c and their aarch64 files (MW2_FFMPEG_NEON_DSP):
  * these two dispatch sites have their NEON. */
 #ifdef MW2_FFMPEG_NEON_DSP
 #undef  ARCH_AARCH64
