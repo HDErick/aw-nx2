@@ -97,6 +97,10 @@ namespace
         ins.w0 |= 1u << 15;
         return ins;
     }
+    // dest.x = the last scalar result, where there was none: nothing is stored.
+    Ins KeepScalar(uint32_t dest) { return { (dest << 8) | (1u << 20) | (50u << 26), 0, 0 }; }
+    Ins RelativeDestination(Ins ins) { ins.w0 |= 1u << 6; return ins; }
+    Ins LoopAddressed(Ins fetch) { fetch.w0 |= 1u << 11; return fetch; }
     // dest.x = c0.x * temp, the scalar operation that names its temporary in
     // bits of its own: an odd temporary below 4 here.
     Ins MultiplyByConstant(uint32_t dest, uint32_t temp)
@@ -181,6 +185,12 @@ int main()
           { { kExecEnd, { Sample(5, 1, true), Colour(5, 5) } } }, 0x0022, 0x0022 },
         { "nothing but inputs",
           { { kExecEnd, { Colour(0, 3) } } }, 0x0009, 0x0009 },
+        { "a scalar retain_prev with no result to keep",
+          { { kExecEnd, { KeepScalar(1), Colour(1, 1, kXxxx) } } }, 0x0002, 0x0002 },
+        { "a relative destination",
+          { { kExecEnd, { RelativeDestination(Add(5, 0xF, 0, 1)), Colour(5, 5) } } }, 0x0023, 0x0023 },
+        { "a fetch whose register the loop counter addresses",
+          { { kExecEnd, { LoopAddressed(Sample(5, 1)), Colour(5, 5) } } }, 0x0022, 0x0022 },
     };
 
     // One exec of a full vertex fetch from slot 0 into r1 (tests/shader_vertex_test.cpp).

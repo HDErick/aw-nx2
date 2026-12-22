@@ -634,7 +634,10 @@ namespace
                     if (a.VectorDestRelative() || a.ScalarDestRelative()) { plain = false; break; }
                     if (!always || a.IsPredicated()) continue;
                     if (a.VectorDest() < kInterpolatorCount) written[a.VectorDest()] |= uint8_t(a.VectorWriteMask());
-                    if (a.ScalarDest() < kInterpolatorCount) written[a.ScalarDest()] |= uint8_t(a.ScalarWriteMask());
+                    // A scalar retain_prev with no earlier scalar result stores nothing
+                    // (ScalarOperation), so it never counts as a write.
+                    if (a.ScalarDest() < kInterpolatorCount && a.Scalar() != ScalarOpcode::RetainPrev)
+                        written[a.ScalarDest()] |= uint8_t(a.ScalarWriteMask());
                 }
             }
             // Never an input the program did not have before.

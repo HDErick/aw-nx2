@@ -8,7 +8,9 @@ port's changes, which this fork shares its runtime with, are in
 ## Unreleased
 
 - **Two internal switches for finding what the scene's geometry costs the
-  graphics chip. Nothing changes unless one is set.**
+  graphics chip. With neither set the drawing is the same; the shader build's
+  id changes, so some installs say once that the shaders are of another
+  build.**
   `MW2_GPU_EXPERIMENT_AFTER=<seconds>` begins `MW2_GPU_EXPERIMENT` that far
   into the run instead of at the first draw and logs once the frame and time
   it began at, so one launch holds the same play without the experiment and
