@@ -449,6 +449,15 @@ add_executable(shader-vertex-test
 target_include_directories(shader-vertex-test PRIVATE "${MW2_RUNTIME}")
 add_test(NAME shader-vertex COMMAND shader-vertex-test)
 
+# ---- a GPU experiment that begins some way into the run -------------------------
+# MW2_GPU_EXPERIMENT_AFTER's rule (runtime/gpu/vulkan/experiment_gate.h): no
+# delay is the experiment from the first draw, as before; with one, nothing
+# until the first frame at or past it, which is said once.
+add_executable(experiment-gate-test
+    "${CMAKE_CURRENT_SOURCE_DIR}/experiment_gate_test.cpp")
+target_include_directories(experiment-gate-test PRIVATE "${MW2_RUNTIME}")
+add_test(NAME experiment-gate COMMAND experiment-gate-test)
+
 # ---- the order the shader workers and the optimiser take their jobs in -------
 # runtime/gpu/vulkan/job_order.h: a shader a draw waits for, newest first, then
 # a vertex shader's form (MW2_LEAN_VS), then the load's; a fast link's
@@ -491,6 +500,7 @@ if(WIN32)
     target_link_options(shader-forms-test PRIVATE -static)
     target_link_options(shader-vertex-test PRIVATE -static)
     target_link_options(job-order-test PRIVATE -static)
+    target_link_options(experiment-gate-test PRIVATE -static)
 endif()
 
 # ---- the title's launch data, the notice, "Unlock everything" ----------------

@@ -7,6 +7,18 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **A GPU experiment can begin some way into the run**
+  (`MW2_GPU_EXPERIMENT_AFTER=<seconds>`, an internal switch, off by default;
+  without it the drawing is the same). `MW2_GPU_EXPERIMENT` then begins that
+  far into the run instead of at the first draw and logs once the frame and
+  time it began at, so one launch holds the same play without the experiment
+  and then with it. On a Switch (Exo Zombies, one run each) `scissor` and
+  `trim` both began at 178.0 s where 178 was asked for. The rule is checked on
+  the PC by `tests/experiment_gate_test.cpp`. With `MW2_TIME_DRAWS=1` the log
+  now also says, once for each group of draws, what the group's first draw is:
+  its pixel shader, primitive type, index size and the title's depth, blend
+  and mode control registers.
+
 - **A build option leaves the watch's mark off the guest's stack stores**
   (`AW_NX_SP_UNMARKED`, off by default, so nothing changes in a normal build).
   On the Switch every guest store clears a byte that tells the renderer the
