@@ -1276,12 +1276,20 @@ void horizon::ApplyDefaults()
     // turns each off.
     setenv("MW2_BALANCE", "1", 0);
     setenv("MW2_TEXTURE_DESTROYER", "1", 0);
+    // The write watch asks sixteen pages at a time here as in the campaign
+    // (MW2_WATCH_WIDE, docs/switches.md): asked a page at a time, its tables
+    // were about 8% of the ring consumer's running samples in a profile of
+    // Exo Zombies at the highest clocks (115 s long, about 67 s of it play,
+    // 22 December 2026). In that run the thread held the frame: 18.6 ms of
+    // its 19.8, the chip's 15.2, the game's own figures over 97 s of play.
+    // The answers are the same ones. What it gives here is not measured. 0
+    // in .env turns it off.
+    setenv("MW2_WATCH_WIDE", "1", 0);
     // Left off: MW2_VIEW_CULL leaves draws out, and MW2_TEXTURE_TRUST_WATCH
-    // and MW2_WATCH_WIDE are not measured here on their own. In play in the
-    // hand (the chip's 18.9 ms of the frame's 21.4) all of the thread's
-    // levers and the cull with the balance made no difference to the frame
-    // (+0.1 +- 0.8 and +0.2 +- 0.9 ms, the same Terrace twice, 14 December
-    // 2026).
+    // is not measured here on its own. In play in the hand (the chip's 18.9
+    // ms of the frame's 21.4) all of the thread's levers and the cull with
+    // the balance made no difference to the frame (+0.1 +- 0.8 and +0.2 +-
+    // 0.9 ms, the same Terrace twice, 14 December 2026).
 #endif
     LOGI("switch: pipeline cache %s, shader cache %s, async pipelines %s, post effects %s, no MSAA %s, no shadow %s,"
          " host-order vertices %s, adaptive %s, detail bias %s",

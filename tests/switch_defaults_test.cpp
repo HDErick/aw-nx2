@@ -9,13 +9,16 @@
 // start does (runtime/main.cpp): .env through settings::Load, the defaults
 // after it, and the answer read as the runtime reads it (env::Flag).
 //
-//   * Multiplayer and Exo Zombies: MW2_BALANCE and MW2_TEXTURE_DESTROYER are
-//     on with nothing set, and so are the three levers they had before.
-//   * The cull and the two texture watches stay off there.
+//   * Multiplayer and Exo Zombies: MW2_BALANCE, MW2_TEXTURE_DESTROYER and
+//     MW2_WATCH_WIDE are on with nothing set, and so are the three levers
+//     they had before.
+//   * The cull and the watch trusted for a texture's written pages stay off
+//     there.
 //   * The campaign's own defaults are the ones it had.
-//   * `MW2_BALANCE=0` or `MW2_TEXTURE_DESTROYER=0` in .env turns that one off
-//     and leaves the other on, in both programs; so does 0 given on the
-//     command line.
+//   * `MW2_BALANCE=0`, `MW2_TEXTURE_DESTROYER=0` or `MW2_WATCH_WIDE=0` in .env
+//     turns that one off and leaves the others on, in both programs; so does
+//     0 given on the command line. A default that overwrote the player's 0
+//     would fail here.
 #include "env.h"
 #include "settings.h"
 
@@ -118,7 +121,15 @@ namespace
         return {};
     }
 
-    const char* const kLevers[] = { "MW2_BALANCE", "MW2_TEXTURE_DESTROYER" };
+    const char* const kLevers[] = { "MW2_BALANCE", "MW2_TEXTURE_DESTROYER", "MW2_WATCH_WIDE" };
+
+    // .env with every lever at one value.
+    std::string AllAt(const char* value, const char* lineEnd)
+    {
+        std::string file;
+        for (const char* lever : kLevers) file += std::string(lever) + "=" + value + lineEnd;
+        return file;
+    }
 
     // What the start does: the command line's switches are in the environment
     // already, .env's are added, the program's defaults come last.
@@ -180,16 +191,19 @@ int main()
         Check(env::Flag("MW2_LEAN_VS"), title + ": MW2_LEAN_VS is on by default");
         Check(env::Flag("MW2_POST_SCENE"), title + ": MW2_POST_SCENE is on by default");
         Check(Value("MW2_CHIP_CUTS") == "all", title + ": MW2_CHIP_CUTS is all by default");
-        // The campaign has the cull, the two texture watches and the sharpening;
-        // multiplayer and Exo Zombies were not given them.
-        for (const char* name : { "MW2_VIEW_CULL", "MW2_TEXTURE_TRUST_WATCH", "MW2_WATCH_WIDE" })
+        // The write watch asks sixteen pages at a time in both.
+        Check(env::Flag("MW2_WATCH_WIDE"), title + ": MW2_WATCH_WIDE is on by default");
+        // The campaign has the cull, the watch trusted for a texture's written
+        // pages and the sharpening; multiplayer and Exo Zombies were not given
+        // them.
+        for (const char* name : { "MW2_VIEW_CULL", "MW2_TEXTURE_TRUST_WATCH" })
             Check(env::Flag(name) == !program.multiplayer,
                   title + ": " + name + (program.multiplayer ? " is off by default" : " is on by default"));
         Check(Value("MW2_SCENE_SHARPEN") == (program.multiplayer ? "" : "40"),
               title + ": MW2_SCENE_SHARPEN is " + (program.multiplayer ? "not set" : "40") + " by default");
 
         // The player's 0, in .env and on the command line: that lever is off,
-        // the other one still on.
+        // the others still on.
         for (const char* off : kLevers)
             for (const bool inFile : { true, false })
             {
@@ -201,13 +215,13 @@ int main()
                               + (std::string(lever) != off ? " on" : " off"));
             }
 
-        // Both at 0 in .env, as Windows writes the file (CR LF).
-        Start(*program.defaults, names, "", "MW2_BALANCE=0\r\nMW2_TEXTURE_DESTROYER=0\r\n");
+        // All at 0 in .env, as Windows writes the file (CR LF).
+        Start(*program.defaults, names, "", AllAt("0", "\r\n"));
         for (const char* lever : kLevers)
-            Check(!env::Flag(lever), title + ": both at 0 in .env leaves " + lever + " off");
+            Check(!env::Flag(lever), title + ": all at 0 in .env leaves " + lever + " off");
 
         // 1 in .env is the default said aloud.
-        Start(*program.defaults, names, "", "MW2_BALANCE=1\nMW2_TEXTURE_DESTROYER=1\n");
+        Start(*program.defaults, names, "", AllAt("1", "\n"));
         for (const char* lever : kLevers)
             Check(env::Flag(lever), title + ": 1 in .env leaves " + lever + " on");
     }
