@@ -5,6 +5,7 @@
 #include "../load_boost.h"
 #include "home.h"
 #include "home_watch.h"
+#include "../env.h"
 #include "../platform.h"
 #include "../log.h"
 #include "../run.h"
@@ -1139,18 +1140,24 @@ void horizon::ApplyDefaults()
     // hand, with no dynamic resolution. Advanced Warfare's frame is the
     // console's 1280x720 (render_size.cpp: the title takes no other frame)
     // and the renderer draws it a whole number of times larger. By default
-    // once: 720p in a 1280x720 window, which the system scales to the screen.
+    // once, with the 3D scene as large as the frame instead of the Xbox's
+    // 1024x600 stretched to it (render_size.cpp), and FSR 1 enlarges that to a
+    // 1920x1080 window (MW2_FSR, gpu/vulkan/sharpen.cpp). MW2_FSR=0 (the
+    // launcher's Upscaling) leaves it in a 1280x720 window, which the system
+    // stretches to the screen.
     // MW2_SCALE=2 (the launcher's Resolution) draws it twice as wide and tall
     // -- 2560x1440, the title's every pass -- and the presenter takes that down
-    // to a 1920x1080 window (ScreenSize). The adaptive governor and the
-    // dynamic scene are off whatever .env or the launcher says, and the scene
-    // is the console's own share of the frame.
+    // to a 1920x1080 window (ScreenSize). Its scene is the console's own
+    // share of the frame, 2048x1200. The adaptive governor and the dynamic
+    // scene are off whatever .env or the launcher says.
     setenv("MW2_ADAPTIVE", "0", 1);
     setenv("MW2_SCENE_DYNAMIC", "0", 1);
-    unsetenv("MW2_SCENE");
     unsetenv("MW2_SCENE_SHARE");
     unsetenv("MW2_RENDER");
     setenv("MW2_SCALE", "1", 0);
+    if (std::atoi(std::getenv("MW2_SCALE")) >= 2) unsetenv("MW2_SCENE");
+    else setenv("MW2_SCENE", "1280x720", 1);
+    setenv("MW2_FSR", "1", 0);
     // The title draws its frame with no multisampling; MW2_FXAA=1 (the
     // launcher's Anti-aliasing) smooths its edges on the way to the window
     // (gpu/vulkan/sharpen.cpp). Off by default.
@@ -1649,9 +1656,10 @@ void* horizon::Window() { return nwindowGetDefault(); }
 void horizon::ScreenSize(uint32_t& width, uint32_t& height)
 {
 #ifdef MW2_SWITCH2
-    // 720p by default, 1080p for the frame drawn at 2x (ApplyDefaults).
+    // 1080p for the frame FSR 1 enlarges, the default, and for the one drawn
+    // at 2x (ApplyDefaults); else the frame's own 720p.
     const char* scale = std::getenv("MW2_SCALE");
-    const bool large = scale && std::atoi(scale) >= 2;
+    const bool large = (scale && std::atoi(scale) >= 2) || env::Flag("MW2_FSR");
     width = large ? 1920 : 1280;
     height = large ? 1080 : 720;
 #else

@@ -481,12 +481,17 @@ namespace
                   "pause, at HOME and when docked. With Clocks set to Nintendo's highest or Overclock it does nothing.",
                   { { "", "Off" }, { "1", "On" } }, "" },
 #else
-                // The Switch 2's fixed resolution and its edge smoothing
+                // The Switch 2's fixed resolution, its upscaling and its edge smoothing
                 // (runtime/switch/system_switch.cpp, gpu/vulkan/sharpen.cpp).
                 { "MW2_SCALE", "Resolution",
-                  "720p draws the game at the console's own size. 1080p draws it at 2560x1440 and shows it at "
-                  "1920x1080: sharper, and the graphics chip has more to do.",
+                  "720p draws the whole game, its 3D scene included, at 1280x720. 1080p draws it at 2560x1440 and "
+                  "shows it at 1920x1080: sharper, and the graphics chip has more to do.",
                   { { "", "720p" }, { "2", "1080p" } }, "" },
+                { "MW2_FSR", "Upscaling",
+                  "How the 720p picture fills the 1080p screen. FSR 1 (the default) enlarges it along its edges and "
+                  "sharpens it. Off leaves it to the console, which stretches it: softer. With Resolution at 1080p "
+                  "there is nothing to enlarge and it does nothing.",
+                  { { "", "FSR 1" }, { "0", "Off" } }, "" },
                 { "MW2_FXAA", "Anti-aliasing",
                   "FXAA smooths the jagged edges the game draws, for a fraction of a millisecond a frame, and "
                   "softens the picture a little.",

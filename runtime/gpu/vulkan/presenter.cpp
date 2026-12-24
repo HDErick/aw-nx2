@@ -1387,12 +1387,14 @@ namespace
             // paints over the middle, which is cheaper than working out the bars.
             vk::sharpen::Draw sharpened{};
             sharpened.device = g.device;
+            sharpened.physical = g.physical;
             sharpened.commands = frame.commands;
             sharpened.slot = g.frameIndex;
             sharpened.target = image;
             sharpened.targetFormat = g.swapchainFormat;
             sharpened.extent = g.extent;
             sharpened.frame = shown.image;
+            sharpened.frameExtent = { shown.width, shown.height };
             sharpened.from = { frameFrom.x, frameFrom.y };
             sharpened.to = { frameTo.x, frameTo.y };
             if (!vk::sharpen::Record(sharpened))

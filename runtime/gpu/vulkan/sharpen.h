@@ -7,9 +7,14 @@
 // frame, the frame's to the window -- and costs a third to half a
 // millisecond of GPU a frame on an Adreno 650 or 740.
 //
-// The two shaders are GLSL beside this file (shaders/sharpen.vert and
-// .frag), compiled by tools/gen_sharpen_shaders.py into
-// shaders/sharpen_shaders.inc.
+// MW2_FSR=1 is the whole of FSR 1 where the window is larger than the frame:
+// its EASU enlarges the frame to its place into an image between, and RCAS
+// sharpens that into the window, in place of the linear stretch (the
+// Switch 2's default, 1280x720 to 1920x1080).
+//
+// The shaders are GLSL beside this file (shaders/sharpen.vert and .frag,
+// easu.frag), compiled by tools/gen_sharpen_shaders.py into
+// shaders/sharpen_shaders.inc and easu_shaders.inc.
 #ifdef MW2_HAVE_VULKAN
 #include <cstdint>
 #include <vulkan/vulkan.h>
@@ -27,16 +32,18 @@ namespace vk::sharpen
     struct Draw
     {
         VkDevice device;
+        VkPhysicalDevice physical;
         VkCommandBuffer commands;
         uint32_t slot;                // the presenter's frame in flight
         VkImage target;               // TRANSFER_DST, and left so
         VkFormat targetFormat;
         VkExtent2D extent;
         VkImage frame;                // TRANSFER_SRC, and left so
+        VkExtent2D frameExtent;
         VkOffset2D from, to;          // the frame's place on the target
     };
-    // The whole target: the frame sharpened into its place and black around
-    // it. False with no sharpening asked for, or where it cannot be made on
+    // The whole target: the frame sharpened, or enlarged and sharpened, into
+    // its place and black around it. False with neither asked for, or where it cannot be made on
     // this device: nothing was recorded, and the caller copies the frame.
     bool Record(const Draw& draw);
 

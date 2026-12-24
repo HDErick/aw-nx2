@@ -1224,6 +1224,17 @@ compiles them with `glslc` into `shaders/sharpen_shaders.inc`, which is
 committed, so no build needs a GLSL compiler; `--check` says whether the file
 is what the shaders compile to.
 
+#### FSR 1 on the way to the window
+
+`MW2_FSR=1` (the Switch 2's default) is both passes of FSR 1 where the window
+is larger than the frame: EASU (`shaders/easu.frag`), twelve taps of the frame
+through a kernel turned along the edge under the pixel, draws the frame at its
+size in the window into an image between, and RCAS sharpens that into the
+window texel for texel, 88% of its most unless `MW2_SHARPEN` says another
+(0 leaves RCAS out). A frame as large as its place or larger (`MW2_SCALE=2`)
+is taken there as without it, and where the image or the pipeline cannot be
+made the frame goes the linear way and the log says so.
+
 **What it costs**, measured 2026-11-24 with `MW2_REPORT=1` (the GPU's time in
 the window's submissions over the frames of a run), Modern Warfare 2, Team
 Player's three heavy views, a 1920x1080 window, Turnip v27.0.0-R2:
@@ -1284,7 +1295,7 @@ technique would need, and what was measured of the ones tried:
 | technique | needs | licence | here |
 |---|---|---|---|
 | [Snapdragon GSR 1](https://github.com/SnapdragonStudios/snapdragon-gsr) (spatial, one pass, twelve taps of luminance) | the picture | BSD-3-Clause | tried: as much GPU as RCAS, a lower SSIM in both tables above and the harsher picture; not kept |
-| [FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) EASU + RCAS (spatial, two passes) | the picture | MIT | tried: two to two and a half times RCAS's GPU for the same PSNR; EASU not kept, RCAS is the sharpening above. Tried again on the Switch (December 2026) in the scene's own stretch to the frame (`MW2_POST_SCENE`), from the 594x348 the street below Induction's checkpoint is drawn at to 1280x720: 6.13 ms of the chip a frame at the console's own 307.2 MHz against 0.49 ms for the linear stretch (`MW2_TIME_PASSES`), on a chip that already holds those frames back; not kept |
+| [FSR 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) EASU + RCAS (spatial, two passes) | the picture | MIT | tried: two to two and a half times RCAS's GPU for the same PSNR; EASU not kept, RCAS is the sharpening above. Tried again on the Switch (December 2026) in the scene's own stretch to the frame (`MW2_POST_SCENE`), from the 594x348 the street below Induction's checkpoint is drawn at to 1280x720: 6.13 ms of the chip a frame at the console's own 307.2 MHz against 0.49 ms for the linear stretch (`MW2_TIME_PASSES`), on a chip that already holds those frames back; not kept there. The Nintendo Switch 2 uses it whole, from the frame to the window (`MW2_FSR`, above) |
 | FidelityFX CAS | the picture | MIT | not built: RCAS is its successor in FSR 1 and the same five taps |
 | [Snapdragon GSR 2](https://github.com/SnapdragonStudios/snapdragon-gsr/tree/main/sgsr/v2), FSR 2 and 3 upscaling, [Arm ASR](https://github.com/arm/accuracy-super-resolution) (temporal) | the scene before the HUD, its depth, motion vectors (the camera's can be made from depth and the two frames' matrices; a moving object's cannot), and the projection moved by a part of a pixel every frame | BSD-3-Clause, MIT, MIT | not built: the title's view matrices would have to be found and jittered in four executables, and the scene taken before its own stretch to the frame |
 | TAA, TAAU | the same | | not built, for the same reason |

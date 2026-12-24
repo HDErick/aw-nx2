@@ -42,6 +42,19 @@ namespace render
     // the rest beside it is not known.
     constexpr bool SceneFits(Size scene) { return Tiles(scene, 2) <= Tiles(kConsoleScene, 2); }
 
+    // A scene past that, drawn at one sample instead of two: the title that is
+    // handed its sizes with their count of samples (Advanced Warfare,
+    // T_R_SetVidConfigOfSizes) lays its surfaces out by it, and at one sample
+    // the whole 1280x720 frame fits as a scene, 720 tiles of colour and 720 of
+    // depth, where the frame's own two are. Nothing is lost where every
+    // surface is drawn at one sample anyway (MW2_NO_MSAA).
+#if defined(AW_TITLE)
+    inline constexpr bool kSceneAtOneSample = true;
+#else
+    inline constexpr bool kSceneAtOneSample = false;
+#endif
+    constexpr bool SceneFitsOnce(Size scene) { return kSceneAtOneSample && 2 * Tiles(scene, 1) <= 2048; }
+
     // A frame the title can be given: as large as the console's at most in
     // either direction, and no smaller than its standard-definition 640 wide,
     // a whole number of 16 pixels wide and 4 tall, and fitting EDRAM.
@@ -66,13 +79,14 @@ namespace render
     }
 
     // A scene asked for by itself (MW2_SCENE), under a frame that keeps its
-    // size: no larger than the one that goes with the frame, no smaller than
-    // a quarter of the console's, a whole number of 16 pixels wide and 2 tall.
+    // size: no larger than the one that goes with the frame -- than the frame
+    // itself in a title that can draw it at one sample -- no smaller than a
+    // quarter of the console's, a whole number of 16 pixels wide and 2 tall.
     // Its shape is free: the title stretches the scene over the frame, as it
     // does the console's 1024x600 over 1280x720.
     constexpr bool SceneValid(Size scene, Size frame)
     {
-        const Size most = Scene(frame);
+        const Size most = SceneFitsOnce(frame) ? frame : Scene(frame);
         return scene.width >= 512 && scene.height >= 300 && scene.width <= most.width &&
                scene.height <= most.height && scene.width % 16 == 0 && scene.height % 2 == 0;
     }

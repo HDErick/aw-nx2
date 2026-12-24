@@ -156,7 +156,8 @@ opens in its place) and choose *Call of Duty: Advanced Warfare*.
 
 | Setting | Default | |
 | --- | --- | --- |
-| Resolution | **720p** | the game's own 1280x720 in a 720p window, which the system scales to the screen (`MW2_SCALE=1`). 1080p draws the frame at twice the size and shows it in a 1920x1080 window: sharper, and more for the graphics chip (`MW2_SCALE=2`) |
+| Resolution | **720p** | the whole game at 1280x720, its 3D scene included: the Xbox drew the scene at 1024x600 and stretched it (`MW2_SCALE=1`). 1080p draws the frame at twice the size and shows it in a 1920x1080 window: sharper, and more for the graphics chip (`MW2_SCALE=2`) |
+| Upscaling | **FSR 1** | AMD's FSR 1 enlarges the 720p frame to a 1920x1080 window along its edges (EASU) and sharpens it there (RCAS) (`MW2_FSR=1`). Off keeps a 1280x720 window, which the system stretches to the screen (`MW2_FSR=0`). With Resolution at 1080p it does nothing |
 | Anti-aliasing | **Off** | the title draws with no multisampling; FXAA (`MW2_FXAA=1`) smooths its edges on the way to the screen |
 | Button layout | **Switch** | in play, the layout picked in the game's options with A and B, and X and Y, swapped (B jumps where the Xbox's A is), through the game's own `bind_swap`; the menus keep A to confirm. Default leaves the layout as it is (`MW2_BUTTONS=letters`) |
 | Frame rate counter | Off | frames shown in the last second, the longest frame, a graph (`MW2_SHOW_FPS=1`) |

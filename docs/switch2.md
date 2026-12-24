@@ -14,7 +14,9 @@ Switch build.
 | Vulkan | NVK, `switch/build_mesa.sh` or the nvk-sdk release | the Switch 2 Horizon Mesa 26.2.7 SDK's NVK (`portlibs/switch2`) |
 | Recompiled code | `-mcpu=cortex-a57` | `-mcpu=cortex-a78c+crypto` (`switch/cmake/switch-clang.cmake`, `AW_NX_SWITCH2`) |
 | Guest memory | mapped with the loader's SVCs, the bank at two addresses | **one 4 GB block of the heap; the bank's second window folded at every access** (below) |
-| Window | 1280x720 | **1280x720 by default, 1920x1080 with Resolution 1080p**, handheld and docked (`nwindowSetModeDimensions`) |
+| Window | 1280x720 | **1920x1080**, handheld and docked (`nwindowSetModeDimensions`); 1280x720 with Upscaling off at 720p |
+| 3D scene | the console's 1024x600, stretched to the frame | **1280x720, the whole frame** (below); 2048x1200 with Resolution 1080p |
+| Upscaling | none (the dock's) | **FSR 1** from the 1280x720 frame to the window (`MW2_FSR`, `gpu/vulkan/sharpen.cpp`); off when asked for (`MW2_FSR=0`) |
 | Drawing | the console's 1280x720, Adaptive by default | **720p by default; 1080p draws the frame at twice the size and takes it down to the window; no dynamic resolution** |
 | Anti-aliasing | none (the title draws with no multisampling) | FXAA in the presenter's pass when asked for (`MW2_FXAA=1`, `gpu/vulkan/shaders/sharpen.frag`); off by default |
 | Buttons | by letter | by letter in the menus; **in play the Switch layout**: the game's bindings with A and B, X and Y swapped (`bind_swap`, `runtime/console.cpp`; `MW2_BUTTONS=letters` leaves them) |
@@ -31,9 +33,29 @@ frame), and the renderer draws it a whole number of times larger
 (`MW2_SCALE`, 1 to 3). 1.5 would be exactly 1080p but needs a fractional
 scale through the renderer and its shaders; 2 is the path the PC build
 already plays at, and the presenter's pass takes it to the window. The
-default is 1 (720p in a 720p window, which the system scales to the screen):
-the console's own picture, and the lightest for the graphics chip. At 2 both
-the campaign and Exo Zombies measured about 59.5 frames a second in play.
+default is 1, enlarged to the window by FSR 1: the lightest for the graphics
+chip. At 2 both the campaign and Exo Zombies measured about 59.5 frames a
+second in play.
+
+**The scene at the whole 720p.** The title draws its 3D scene at 1024x600 with
+two samples a pixel and stretches it over the 1280x720 frame, because that is
+what the Xbox 360's 10 MB of video memory holds: 975 of its 2048 tiles of
+colour and as many of depth. At 1280x720 with two samples it would be 1440 of
+each. The title lays its surfaces out by the sizes and the sample count it is
+started with, so the port starts it with a 1280x720 scene at one sample
+(`MW2_SCENE=1280x720`, `T_R_SetVidConfigOfSizes` in `runtime/render_size.cpp`):
+720 tiles of each, which fits. No anti-aliasing is lost by it: the renderer
+draws every surface at one sample here already (`MW2_NO_MSAA`). The scene has
+half as many pixels again. At Resolution 1080p the scene keeps the console's
+share of the frame, drawn at 2048x1200.
+
+**FSR 1.** Two passes of AMD's FidelityFX Super Resolution 1.0 in the
+presenter: EASU enlarges the frame to 1920x1080 into an image of its own
+(`shaders/easu.frag`), RCAS sharpens that into the window
+(`shaders/sharpen.frag`, 88% of its most unless `MW2_SHARPEN` says another).
+The game's HUD and menus are in the frame, so they are enlarged with it; the
+frame rate counter and the pop-ups are drawn on the window afterwards. With
+FXAA on, the frame is smoothed before it is enlarged.
 
 ## Guest memory under kaiHEN
 

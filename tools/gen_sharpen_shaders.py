@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes the SPIR-V of the fixed shaders in runtime/gpu/vulkan/shaders as
 arrays of words: sharpen_shaders.inc, the two that sharpen the frame on its
-way to the window (runtime/gpu/vulkan/sharpen.cpp), toast_shaders.inc, the
+way to the window (runtime/gpu/vulkan/sharpen.cpp), easu_shaders.inc, the one
+that enlarges it to the window before that, toast_shaders.inc, the
 two that lay the achievement popup over the window
 (runtime/gpu/vulkan/toast_draw.cpp), and scene_sharpen_shaders.inc, the
 compute shader that sharpens the scene's part before it is stretched over the
@@ -40,6 +41,10 @@ OUTPUTS = [
     ("sharpen_shaders.inc", [
         ("kSharpenVertex", "sharpen.vert"),
         ("kSharpenFragment", "sharpen.frag"),
+    ]),
+    # The frame enlarged to the window before that (MW2_FSR).
+    ("easu_shaders.inc", [
+        ("kEasuFragment", "easu.frag"),
     ]),
     ("toast_shaders.inc", [
         ("kToastVertex", "sharpen.vert"),

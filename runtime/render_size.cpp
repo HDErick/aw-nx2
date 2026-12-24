@@ -61,6 +61,7 @@ namespace
     constexpr uint32_t kAspect = 28, kScenePixelAspect = 32, kFramePixelAspect = 36;
     // R_VideoSizes's
     constexpr uint32_t kHiDef = 1, kScene = 8, kFrame = 16;
+    [[maybe_unused]] constexpr uint32_t kSceneSamples = 24;
     // A Material's and a GfxImage's, on the 360 (launcher/zone/defs/iw4_assets.h)
     constexpr uint32_t kMaterialTextureCount = 57, kMaterialTextureTable = 68;
     constexpr uint32_t kTextureDefSize = 12, kTextureDefImage = 8;
@@ -257,14 +258,16 @@ render::Size render::SceneAsked()
         const std::optional<Size> size = Parse(asked);
         if (!size || !SceneValid(*size, frame))
         {
+            const Size most = SceneFitsOnce(frame) ? frame : own;
             LOGW("render: MW2_SCENE=%s is not a scene the title can draw under a %ux%u frame (512x300 to "
                  "%ux%u, a whole number of 16 pixels wide and 2 tall); it draws %ux%u",
-                 asked, frame.width, frame.height, own.width, own.height, own.width, own.height);
+                 asked, frame.width, frame.height, most.width, most.height, own.width, own.height);
             return own;
         }
         if (*size != own)
-            LOGI("render: the title draws a %ux%u scene under its %ux%u frame (MW2_SCENE)",
-                 size->width, size->height, frame.width, frame.height);
+            LOGI("render: the title draws a %ux%u scene under its %ux%u frame (MW2_SCENE)%s",
+                 size->width, size->height, frame.width, frame.height,
+                 SceneFits(*size) ? "" : ", at one sample a pixel to fit its video memory");
         return *size;
 #endif
     }();
@@ -293,7 +296,20 @@ GUEST_HOOK(T_R_VideoSizes)
 // the vidConfig of them (title.h): the scene is put into what that is handed,
 // and the function and what the start-up does with the same sizes after it
 // then see it. The frame keeps the console's size.
+//
+// The sizes carry the scene's count of samples, the console's 2, which the
+// start-up makes D3D's multisample type of right after: R_InitRenderTargets
+// puts the scene's depth at 2048 tiles less its own and its colour below that,
+// by the type. A scene too large for that at two samples -- the frame's whole
+// 1280x720 would put its colour below tile 0 -- is given one, the title's own
+// 1x path: depth at tile 1328, colour at 608, the frame's own places, which
+// it draws into only once the scene has been resolved out of them, as the
+// console's overlapping surfaces were.
 #ifdef T_R_SetVidConfigOfSizes
+
+// The Switch 2 starts it with this one (system_switch.cpp).
+static_assert(render::SceneValid(render::kConsoleFrame, render::kConsoleFrame) &&
+              !render::SceneFits(render::kConsoleFrame));
 
 GUEST_HOOK(T_R_SetVidConfigOfSizes)
 {
@@ -303,6 +319,7 @@ GUEST_HOOK(T_R_SetVidConfigOfSizes)
     {
         PPC_STORE_U32(sizes + kScene, scene.width);
         PPC_STORE_U32(sizes + kScene + 4, scene.height);
+        if (!render::SceneFits(scene)) PPC_STORE_U32(sizes + kSceneSamples, 1);
     }
     GUEST_ORIG(T_R_SetVidConfigOfSizes)(ctx, base);
 }

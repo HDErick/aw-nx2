@@ -7,6 +7,14 @@ port's changes, which this fork shares its runtime with, are in
 
 ## Unreleased
 
+- **Nintendo Switch 2: the 3D scene at the whole 720p, and FSR 1 to the
+  screen's 1080p.** The scene was drawn at the Xbox's 1024x600 and stretched
+  to the 1280x720 frame, which the system stretched again to the screen. The
+  title is now started with a 1280x720 scene at one sample a pixel, which its
+  own layout of the console's video memory has room for, and the frame is
+  enlarged to a 1920x1080 window by FSR 1 (EASU and RCAS, `MW2_FSR`). Both
+  are the default; the launcher's new **Upscaling** setting turns FSR 1 off.
+
 - **The write watch asks sixteen pages at a time in multiplayer and Exo
   Zombies too, and a range's last pages with them.** In a run of Exo
   Zombies at the highest clocks (22 December 2026) the renderer's thread
